@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Keep a `state/tmp` entry for its own time, set by `cache.tmp_retention_hours` (default 168). `cache_retention_hours` no longer changes its time, but a `null` `cache_retention_hours` still turns the sweep off. Add `llmenv clean --tmp-older-than <duration>` to set the time for one run, and show the age of each entry in `--dry-run`. See [the clean command](https://phaedrus1992.github.io/llmenv/docs/commands). [feat:doctor] [#4046]
 
 - Deny a Bash, Monitor, Write, Edit, MultiEdit, or NotebookEdit call that writes under `/tmp`, `/var/tmp`, or `/dev/shm`, and name `$TMPDIR` as the fix, in every Claude Code, opencode, and Crush session. A read of `/tmp` is allowed. The new `llmenv tmp-guard` command does it. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4045]
+- Warn in `llmenv doctor` when `CLAUDE_CONFIG_DIR` is set and Claude Code is older than 2.1.334, because `/memory` and `/statusline` ignore the variable before that release. An unreadable Claude Code version gives an info line, not a warning. [fix:doctor] [#4188]
 
 ### Changed
 
@@ -46,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Shorten the notices of a hook output to whole notices when they pass the point where Claude Code cuts a hook output, so a flood of notices on `PreCompact` no longer makes compaction fail. [fix:hook] [#3357]
 - Stop a second code index job of one project while the first runs. Each job holds a lock file beside its checkpoint. [fix:hook] [#3914]
 - Match an opencode `Notification` hook's `matcher` against the `permission_prompt` type. A `matcher` on an event that passes no tool name is rejected when the opencode config is generated. [fix:opencode] [#3003]
+- Show the statusline usage delta only against a sample from the same usage window. A sample from an earlier window, or one dated after now, gives no delta. [fix:statusline] [#3911]
 
 ## [3.14.1] - 2026-11-20
 
