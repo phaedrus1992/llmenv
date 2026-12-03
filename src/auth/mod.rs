@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// Top-level key in `.claude.json` that carries OAuth tokens.
 const OAUTH_ACCOUNT_KEY: &str = "oauthAccount";
 /// `.claude.json` path relative to `CLAUDE_CONFIG_DIR`.
-const CLAUDE_JSON_FILE: &str = ".claude.json";
+pub(crate) const CLAUDE_JSON_FILE: &str = ".claude.json";
 /// Subdirectory under the adapter's stable state dir for cached auth files.
 const AUTH_SUBDIR: &str = "auth";
 
