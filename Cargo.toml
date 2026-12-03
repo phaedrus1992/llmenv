@@ -132,6 +132,15 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
+# Local installs only (`cargo install --path . --profile local`, #4199). GitHub builds the release
+# binary with the `release` profile. Without LTO and with many codegen units, the final compile
+# runs in parallel and builds incrementally.
+[profile.local]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+
 [[bench]]
 name = "cli_benchmark"
 harness = false

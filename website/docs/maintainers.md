@@ -54,3 +54,22 @@ The workflows are in `.github/workflows/`.
 - `.config/nextest.toml` sets a 2 s `leak-timeout`, because the 100 ms default flags file-I/O tests
   under full parallel load.
   CI runs `cargo nextest run --profile ci`, where a leaked handle fails the run.
+
+## Fast local installs
+
+(added in v3.15.0)
+
+The `release` profile uses full LTO and one codegen unit, so a cold local install takes 2 to 5 minutes.
+GitHub builds the shipped binary with that profile.
+For a binary that you install on your own machine, use the `local` profile:
+
+```bash
+CARGO_TARGET_DIR=~/.cache/llmenv-install-target \
+  cargo +stable install --path . --locked --force --profile local
+```
+
+The `local` profile turns LTO off, uses 256 codegen units, and builds incrementally.
+`CARGO_TARGET_DIR` keeps the build between installs, because `cargo install` otherwise builds in a temporary folder.
+The first install is cold.
+A later install after a small change recompiles only the crates that the change touches.
+The optimization level is the same as `release`, because hooks and the statusline run the binary often.
