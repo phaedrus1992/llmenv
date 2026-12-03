@@ -266,6 +266,7 @@ pub(crate) fn resume_pending(
         return 0;
     };
     let mut resumed = 0;
+    let mut gave_up = 0;
     for entry in list(state_dir) {
         let Entry::Ready(path, checkpoint) = entry else {
             continue;
@@ -278,10 +279,7 @@ pub(crate) fn resume_pending(
             continue;
         }
         if checkpoint.attempts >= MAX_ATTEMPTS {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: background job {} gave up after {MAX_ATTEMPTS} attempts. Fix: run `llmenv doctor`, then start the job again.",
-                path.display()
-            ));
+            gave_up += 1;
             continue;
         }
         if resumed >= MAX_RESUMED_PER_START {
@@ -293,6 +291,9 @@ pub(crate) fn resume_pending(
         if restart(&path, &checkpoint, now, &mut spawn) {
             resumed += 1;
         }
+    }
+    if gave_up > 0 {
+        crate::agent_notice::record_logged(gave_up_notice(gave_up, &dir(state_dir)));
     }
     resumed
 }
@@ -426,6 +427,7 @@ pub(crate) fn begin(
 
 mod describe;
 pub(crate) use describe::describe;
+use describe::gave_up_notice;
 mod inputs;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};

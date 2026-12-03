@@ -32,3 +32,48 @@ fn a_job_whose_spawn_fails_names_the_attempt_and_the_fix() {
     assert!(!started);
     assert!(notices().contains("not resumed (attempt"), "{}", notices());
 }
+
+#[test]
+fn the_give_up_notice_counts_the_jobs_and_names_the_folder_and_the_fix() {
+    let folder = Path::new("/state/checkpoints");
+    let one = describe::gave_up_notice(1, folder);
+    assert!(
+        one.contains("1 background job gave up after 3 attempts"),
+        "{one}"
+    );
+    let many = describe::gave_up_notice(4, folder);
+    assert!(many.contains("4 background jobs gave up"), "{many}");
+    assert!(many.contains("/state/checkpoints"), "{many}");
+    assert!(many.contains("llmenv doctor"), "{many}");
+}
+
+// #4182: three jobs that used all their attempts give one notice, not one line for each.
+#[test]
+fn several_given_up_jobs_give_one_notice_and_keep_their_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut paths = Vec::new();
+    for seed in [31, 32, 33] {
+        let mut capped = cp(JobKind::IcmStore, seed);
+        capped.started_at = 1;
+        capped.attempts = MAX_ATTEMPTS;
+        paths.push(write(dir.path(), &capped).unwrap().unwrap());
+    }
+    let resumed = resume_pending(dir.path(), 1 + 100_000, |_, _| Ok(()));
+    assert_eq!(resumed, 0);
+    let text = notices();
+    assert!(
+        text.contains("3 background jobs gave up after 3 attempts"),
+        "{text}"
+    );
+    for path in &paths {
+        assert!(
+            path.exists(),
+            "a given-up checkpoint must stay: {}",
+            path.display()
+        );
+        assert!(
+            !text.contains(&path.display().to_string()),
+            "no line for each file: {text}"
+        );
+    }
+}
