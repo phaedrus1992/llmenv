@@ -32,11 +32,8 @@ fn describe_claude_json(config_dir: &Path) -> String {
         Err(e) => return format!("{} cannot be read: {e}", path.display()),
     };
     match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(doc) => {
-            let mut keys: Vec<&str> = doc
-                .as_object()
-                .map(|map| map.keys().map(String::as_str).collect())
-                .unwrap_or_default();
+        Ok(serde_json::Value::Object(map)) => {
+            let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
             keys.sort_unstable();
             format!(
                 "{} exists and has no oauthAccount; its top-level keys are [{}]",
@@ -44,6 +41,7 @@ fn describe_claude_json(config_dir: &Path) -> String {
                 keys.join(", ")
             )
         }
+        Ok(_) => format!("{} is not a JSON object", path.display()),
         Err(e) => format!("{} is not valid JSON: {e}", path.display()),
     }
 }
@@ -64,15 +62,20 @@ fn status_summary(claude: &Path, config_dir: &Path) -> String {
     match serde_json::from_slice::<serde_json::Value>(&out.stdout) {
         Ok(status) => format!(
             "`claude auth status` reports loggedIn={} and configDirectory={}",
+            // Only a bool is printed, so a value of another type never reaches the message.
             status
                 .get("loggedIn")
-                .map_or("missing".into(), ToString::to_string),
+                .and_then(serde_json::Value::as_bool)
+                .map_or("unknown".into(), |logged_in| logged_in.to_string()),
             status
                 .get("configDirectory")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or("missing"),
+                .unwrap_or("unknown"),
         ),
-        Err(e) => format!("`claude auth status` printed no JSON ({e})"),
+        Err(e) => format!(
+            "`claude auth status` exited with {} and printed no JSON ({e})",
+            out.status
+        ),
     }
 }
 
@@ -104,6 +107,32 @@ mod tests {
         assert!(text.contains("has no oauthAccount"), "{text}");
         assert!(text.contains("[numStartups, projects, userID]"), "{text}");
         assert!(!text.contains("secret"), "no value may appear: {text}");
+    }
+
+    #[test]
+    fn a_file_whose_top_level_is_not_an_object_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".claude.json"), "[1, 2]").unwrap();
+        let text = describe_claude_json(dir.path());
+        assert!(text.contains("is not a JSON object"), "{text}");
+    }
+
+    proptest::proptest! {
+        /// The description lists the sorted top-level keys and never a value.
+        #[test]
+        fn the_description_lists_the_keys_and_no_value(
+            entries in proptest::collection::btree_map("[a-z]{1,8}", "[A-Z0-9]{8,16}", 0..6),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let json = serde_json::to_string(&entries).unwrap();
+            std::fs::write(dir.path().join(".claude.json"), json).unwrap();
+            let text = describe_claude_json(dir.path());
+            let keys: Vec<&str> = entries.keys().map(String::as_str).collect();
+            proptest::prop_assert!(text.contains(&format!("[{}]", keys.join(", "))), "{}", text);
+            for value in entries.values() {
+                proptest::prop_assert!(!text.contains(value.as_str()), "{}", text);
+            }
+        }
     }
 
     #[test]
