@@ -1741,22 +1741,7 @@ fn write_cache_manifest(
         && let Some(previous) = previous?
     {
         for ghost in previous.stale_against(current) {
-            // The previous manifest is deserialized raw, bypassing
-            // `CacheManifest::new`'s filter — a tampered dotfile could carry a
-            // `..`/absolute path that `join` would resolve outside the cache.
-            // Re-check here so reconciliation can never delete a foreign file.
-            if crate::paths::is_unsafe_join_target(&ghost) {
-                tracing::warn!("refusing to delete unsafe owned path from manifest: {ghost}");
-                continue;
-            }
-            let victim = cache_path.join(&ghost);
-            if let Err(e) = std::fs::remove_file(&victim) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::error!("removing stale cache file {}: {e}", victim.display());
-                }
-            } else {
-                tracing::debug!("removed stale cache file {}", victim.display());
-            }
+            crate::materialize::ghost::remove_ghost(cache_path, &ghost, current);
         }
     }
 
