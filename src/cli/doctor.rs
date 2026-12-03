@@ -1414,12 +1414,10 @@ pub(super) fn run_doctor(
         }
     }
 
-    let detected_version = crate::adapter::claude_code::version::detected();
-    let config_dir_check = claude_config_dir::config_dir_version_check(
+    if let Some(check) = claude_config_dir::config_dir_version_check(
         std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
-        detected_version.as_deref(),
-    );
-    if let Some(check) = config_dir_check {
+        crate::adapter::claude_code::version::detected().as_deref(),
+    ) {
         print_check(check, &pass, &warn, &super::doctor_info(use_color));
     }
 

@@ -23,7 +23,8 @@ pub(super) fn config_dir_version_check(
         return Some((
             CheckLevel::Info,
             "CLAUDE_CONFIG_DIR is set, but the Claude Code version cannot be read, so the \
-             /memory and /statusline fix cannot be checked"
+             /memory and /statusline fix cannot be checked. Fix: run `claude --version` in this \
+             shell, and put claude on PATH if it fails"
                 .to_string(),
         ));
     };
@@ -49,59 +50,79 @@ pub(super) fn config_dir_version_check(
 mod tests {
     use super::{CheckLevel, config_dir_version_check};
 
-    fn level(check: Option<(CheckLevel, String)>) -> Option<u8> {
-        check.map(|(l, _)| match l {
-            CheckLevel::Pass => 0,
-            CheckLevel::Warn => 1,
-            CheckLevel::Info => 2,
-        })
-    }
-
     #[test]
     fn no_check_when_the_variable_is_unset() {
-        assert_eq!(
-            level(config_dir_version_check(false, Some("2.1.333"))),
-            None
-        );
+        assert_eq!(config_dir_version_check(false, Some("2.1.333")), None);
     }
 
     #[test]
     fn warns_below_the_release_that_honours_the_variable() {
+        let warn = Some(CheckLevel::Warn);
         assert_eq!(
-            level(config_dir_version_check(true, Some("2.1.333"))),
-            Some(1)
+            config_dir_version_check(true, Some("2.1.333")).map(|c| c.0),
+            warn
         );
         assert_eq!(
-            level(config_dir_version_check(true, Some("2.0.99"))),
-            Some(1)
+            config_dir_version_check(true, Some("2.0.99")).map(|c| c.0),
+            warn
         );
     }
 
     #[test]
     fn silent_at_and_above_the_release() {
-        assert_eq!(level(config_dir_version_check(true, Some("2.1.334"))), None);
-        assert_eq!(level(config_dir_version_check(true, Some("2.1.335"))), None);
-        assert_eq!(level(config_dir_version_check(true, Some("3.0.0"))), None);
+        assert_eq!(config_dir_version_check(true, Some("2.1.334")), None);
+        assert_eq!(config_dir_version_check(true, Some("2.1.335")), None);
+        assert_eq!(config_dir_version_check(true, Some("3.0.0")), None);
     }
 
     #[test]
     fn an_unreadable_version_gives_info_not_a_warning() {
-        assert_eq!(level(config_dir_version_check(true, None)), Some(2));
+        assert_eq!(
+            config_dir_version_check(true, None).map(|c| c.0),
+            Some(CheckLevel::Info)
+        );
     }
 
     #[test]
     fn a_pre_release_of_the_release_is_below_it() {
         assert_eq!(
-            level(config_dir_version_check(true, Some("2.1.334-beta"))),
-            Some(1)
+            config_dir_version_check(true, Some("2.1.334-beta")).map(|c| c.0),
+            Some(CheckLevel::Warn)
         );
     }
 
     #[test]
     fn a_version_that_is_not_a_number_gives_info() {
         assert_eq!(
-            level(config_dir_version_check(true, Some("nightly"))),
-            Some(2)
+            config_dir_version_check(true, Some("nightly")).map(|c| c.0),
+            Some(CheckLevel::Info)
         );
+    }
+
+    proptest::proptest! {
+        /// The level follows the version: a warning below 2.1.334 or on a pre-release of it, and
+        /// silence on the release and above.
+        #[test]
+        fn the_level_follows_the_version(
+            major in 0u64..4,
+            minor in 0u64..3,
+            patch in 0u64..400,
+            pre in proptest::bool::ANY,
+        ) {
+            let text = if pre {
+                format!("{major}.{minor}.{patch}-beta")
+            } else {
+                format!("{major}.{minor}.{patch}")
+            };
+            let base = (major, minor, patch);
+            let below = base < (2, 1, 334) || (base == (2, 1, 334) && pre);
+            let expected = below.then_some(CheckLevel::Warn);
+            proptest::prop_assert_eq!(
+                config_dir_version_check(true, Some(&text)).map(|c| c.0),
+                expected,
+                "version {}",
+                text
+            );
+        }
     }
 }
