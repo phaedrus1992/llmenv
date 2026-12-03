@@ -6,6 +6,8 @@
     reason = "a test fails loudly when its fixture cannot be set up"
 )]
 
+use super::super::RateLimitWindow;
+use super::super::usage::{self, UsageArgs, render_usage};
 use super::usage_delta;
 
 #[test]
@@ -107,4 +109,26 @@ proptest::proptest! {
         let inside = prev_ts >= start && prev_ts <= now;
         proptest::prop_assert_eq!(!delta.is_empty(), inside, "delta {:?}", delta);
     }
+}
+
+/// A reset that has already passed names no current window, so an old sample gives the unknown
+/// marker, not a delta across the reset.
+#[test]
+fn a_passed_reset_gives_the_marker_not_a_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("usage_5h"), "20 999000").unwrap();
+    let window = RateLimitWindow {
+        used_percentage: Some(24.5),
+        resets_at: Some(999_000),
+    };
+    let args = UsageArgs {
+        window: Some(&window),
+        now: 1_000_120,
+        window_secs: usage::FIVE_HOUR_SECS,
+        thresholds: [70, 90],
+        state_dir: Some(dir.path()),
+        state_key: "usage_5h",
+        use_color: false,
+    };
+    assert_eq!(render_usage(&args, None, "{delta}"), " (?)");
 }
