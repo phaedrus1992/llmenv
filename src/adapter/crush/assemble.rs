@@ -26,7 +26,7 @@ pub(super) fn materialize(manifest: &MergedManifest, out: &Path) -> anyhow::Resu
     let hooks = compatible_hooks(manifest);
     let (owned, has_skills) = write_skills(manifest, out)?;
     // The gate that the Claude Code adapter runs too: frontmatter and the hardcoded-path scan.
-    crate::adapter::skills::validate_skills(out)?;
+    crate::adapter::skills::validate_written_skills(out, &owned)?;
     let doc = build_doc(manifest, out, has_skills, &hooks)?;
     let json_bytes = serde_json::to_vec_pretty(&doc)?;
     crate::paths::write_owner_only(&out.join(CRUSH_JSON_FILE), &json_bytes)?;

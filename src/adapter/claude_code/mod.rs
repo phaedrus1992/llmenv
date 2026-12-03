@@ -464,7 +464,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
         )?);
 
         // Validate that skills are properly structured with SKILL.md frontmatter
-        crate::adapter::skills::validate_skills(out)?;
+        crate::adapter::skills::validate_written_skills(out, &owned)?;
 
         // Generate settings.json from hook/permission bundles
         generate_settings_json(out, manifest)?;

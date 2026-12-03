@@ -66,7 +66,7 @@ pub(crate) fn reject_hardcoded_config_path(content: &str, label: &str) -> anyhow
 }
 
 #[cfg(test)]
-mod leftover_tests;
+mod written_tests;
 mod yaml_quote;
 pub(crate) use yaml_quote::quote_yaml_scalar;
 use yaml_quote::requote_name_and_description;
@@ -128,47 +128,40 @@ fn scan_skill_files_for_hardcoded_paths(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether `dir` holds no entry. A folder that cannot be listed is an error, not an empty folder.
-fn is_empty_dir(dir: &Path) -> std::io::Result<bool> {
-    Ok(std::fs::read_dir(dir)?.next().is_none())
+/// The names of the skill folders that `owned` names: each path `skills/<name>` or
+/// `skills/<name>/...`. A path outside `skills/` names none.
+fn written_skill_names(owned: &[PathBuf]) -> std::collections::BTreeSet<std::ffi::OsString> {
+    owned
+        .iter()
+        .filter_map(|path| {
+            let mut parts = path.components();
+            let (first, name) = (parts.next()?, parts.next()?);
+            (first.as_os_str() == "skills").then(|| name.as_os_str().to_owned())
+        })
+        .collect()
 }
 
-/// Remove `dir` when it holds nothing, and say whether it was removed. A removed plugin leaves
-/// an empty `skills/<plugin>` folder, which is a leftover and not a broken skill (#4184).
-/// `remove_dir` fails on a folder with any entry, so a skill that holds a file is never removed.
-fn remove_if_empty(dir: &Path) -> bool {
-    // A link is not a folder that llmenv made, so it stays.
-    if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return false;
-    }
-    match is_empty_dir(dir) {
-        Ok(true) => {}
-        Ok(false) => return false,
-        Err(e) => {
-            tracing::warn!("cannot list the skill folder {}: {e}", dir.display());
-            return false;
-        }
-    }
-    match std::fs::remove_dir(dir) {
-        Ok(()) => {
-            tracing::info!("removed the empty skill folder {}", dir.display());
-            true
-        }
-        Err(e) => {
-            tracing::warn!(
-                "cannot remove the empty skill folder {}: {e}",
-                dir.display()
-            );
-            false
-        }
-    }
+/// Validates the skills that a render wrote, named by `owned` (#4184). A reused cache folder can
+/// hold a `skills/<name>` folder that this render did not write, such as the leftover of a bundle
+/// that is no longer active. It is not llmenv's to validate, and it used to stop every adapter
+/// with "missing SKILL.md" before the reconcile step could remove its files.
+pub(crate) fn validate_written_skills(out: &Path, owned: &[PathBuf]) -> anyhow::Result<()> {
+    validate_skills_in(out, Some(&written_skill_names(owned)))
 }
 
 /// Validates that all skills in the materialized directory have SKILL.md with
 /// required frontmatter and carry no hardcoded `~/.claude` paths (#311).
-///
-/// Called by both `ClaudeCodeAdapter` and `CrushAdapter` after writing skills.
+#[cfg(test)]
 pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
+    validate_skills_in(out, None)
+}
+
+/// The shared walk of [`validate_skills`] and [`validate_written_skills`]. With `written`, a
+/// folder whose name is not in the set is skipped.
+fn validate_skills_in(
+    out: &Path,
+    written: Option<&std::collections::BTreeSet<std::ffi::OsString>>,
+) -> anyhow::Result<()> {
     let skills_dir = out.join("skills");
     // #918: a missing skills dir → nothing to validate; a permission error on
     // it propagates instead of an exists() stat masking it as absent, which
@@ -185,16 +178,19 @@ pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
         if !path.is_dir() {
             continue;
         }
+        if written.is_some_and(|names| !path.file_name().is_some_and(|name| names.contains(name))) {
+            tracing::debug!(
+                "skipping the skill folder {}: this render did not write it",
+                path.display()
+            );
+            continue;
+        }
         let canonical = path.canonicalize()?;
         if !canonical.starts_with(&skills_root) {
             anyhow::bail!(
                 "skill path {} escapes the skills directory (symlink?); refusing to validate",
                 path.display()
             );
-        }
-
-        if remove_if_empty(&path) {
-            continue;
         }
 
         // #556: llmenv's own synthetic LSP plugin dir is a skills-directory plugin
@@ -286,16 +282,6 @@ pub(crate) fn write_first_class_skills(
                 );
             }
         };
-        // Validation removes an empty skill folder as a leftover of a removed plugin (#4184), so a
-        // configured skill with an empty source is refused here, where the cause is known.
-        if is_empty_dir(src).unwrap_or(false) {
-            anyhow::bail!(
-                "skill '{}': the source folder '{}' is empty. Fix: add a SKILL.md to it, or \
-                 remove the skill",
-                skill.name,
-                skill.path
-            );
-        }
         let dest = skills_dir.join(&skill.name);
         let written = super::claude_code::copy_dir_owner_only(src, &dest)?;
         // Track relative paths (relative to `out`) in the owned set.

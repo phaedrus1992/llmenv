@@ -531,7 +531,7 @@ impl AgentAdapter for OpencodeAdapter {
         owned.extend(plugin_skill_paths);
 
         // 5. Validate skills (frontmatter + hardcoded-path scan).
-        crate::adapter::skills::validate_skills(out)?;
+        crate::adapter::skills::validate_written_skills(out, &owned)?;
 
         // 6. Build opencode.json with what we have so far
         // 7. MCP servers
