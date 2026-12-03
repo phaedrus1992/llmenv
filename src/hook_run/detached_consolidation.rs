@@ -75,7 +75,8 @@ fn run_consolidation_at(
     let cache = crate::hook_run::mcp_client::SessionCache::for_url(&url);
     let client = McpHttpClient::new(url, CONSOLIDATION_TIMEOUT)
         .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))?
-        .with_session_cache(cache);
+        .with_session_cache(cache)
+        .with_recall_breaker(crate::hook_run::recall_breaker::default_path());
 
     // The parent starts this child in the session's directory, the same one the
     // scope detection above reads.
