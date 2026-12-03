@@ -1740,9 +1740,8 @@ fn write_cache_manifest(
     if !matches!(mode, crate::config::HashingMode::Strict)
         && let Some(previous) = previous?
     {
-        for ghost in previous.stale_against(current) {
-            crate::materialize::ghost::remove_ghost(cache_path, &ghost, current);
-        }
+        return crate::materialize::ghost::reconcile(cache_path, &previous, current)
+            .write(cache_path);
     }
 
     current.write(cache_path)
