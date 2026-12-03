@@ -36,6 +36,7 @@ use crate::hook_run::mcp_client::McpHttpClient;
 
 mod bullets;
 mod phase;
+mod recent;
 mod store_new;
 use phase::{note_phase, notice, notice_with_fix, saved_summary, settle};
 mod dedup;
@@ -548,21 +549,7 @@ async fn distill(
     checkpoint: Option<&std::path::Path>,
 ) -> Distilled {
     let recall_result = tracing::debug_span!("consolidation_recall")
-        .in_scope(|| async {
-            client
-                .call_tool(
-                    "icm_memory_recall",
-                    serde_json::json!({
-                        "query": "",
-                        "project": project,
-                        "limit": 50,
-                        // Without a budget icm clamps the limit to 20 (#3419).
-                        "max_tokens": crate::memory::recall_json::MAX_TOKENS,
-                        "format": crate::memory::recall_json::FORMAT,
-                    }),
-                )
-                .await
-        })
+        .in_scope(|| recent::recall_recent(client, project))
         .await;
 
     let output = match recall_result {

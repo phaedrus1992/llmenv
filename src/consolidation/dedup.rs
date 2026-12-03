@@ -251,6 +251,38 @@ mod tests {
         assert_eq!(server.received_requests().await.unwrap().len(), calls);
     }
 
+    // #4041: once the breaker is open, the rule loop stops. No rule prints a "could not check"
+    // notice, and no rule counts as stored or as a duplicate, so the checkpoint stays for a retry.
+    #[tokio::test]
+    async fn an_open_breaker_stops_the_rule_loop_without_a_notice_per_rule() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2))
+            .unwrap()
+            .with_recall_breaker(Some(dir.path().join("recall-breaker.json")));
+        for _ in 0..3 {
+            assert!(is_stored(&client, "p", "open the breaker").await.is_err());
+        }
+        crate::agent_notice::forget_containing("could not check a rule for duplicates");
+        let run = crate::consolidation::RunScope {
+            project: "p",
+            run_id: "run-1",
+        };
+        let rules = ["Rule one about formatting", "Rule two about commits"];
+        let counts =
+            crate::consolidation::store_new::store_new_rules(&client, None, &run, &rules).await;
+        assert_eq!(counts, (0, 0));
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            !notices.contains("could not check a rule for duplicates"),
+            "{notices}"
+        );
+    }
+
     #[tokio::test]
     async fn a_rule_in_another_topic_is_not_a_duplicate() {
         // ICM matches a topic filter as a substring, so a longer project name can leak in.
