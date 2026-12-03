@@ -39,7 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Stop a second code index job of one project while the first runs. Each job holds a lock file beside its checkpoint. [fix:hook] [#3914]
 - Match an opencode `Notification` hook's `matcher` against the `permission_prompt` type. A `matcher` on an event that passes no tool name is rejected when the opencode config is generated. [fix:opencode] [#3003]
 - Show the statusline usage delta only against a sample from the same usage window. A sample from an earlier window, or one dated after now, gives no delta. [fix:statusline] [#3911]
-- Judge the readable entries of a cache folder when one subfolder cannot be read, so the unreadable subfolder no longer keeps the whole entry. The read error is logged. [fix:cache] [#4132]
 
 ## [3.14.1] - 2026-11-20
 

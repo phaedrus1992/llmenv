@@ -105,16 +105,7 @@ fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result
         let stamp = file_stamp(&meta, age).with_context(|| format!("mtime {}", p.display()))?;
         newest.any = newest.any.max(stamp);
         if meta.is_dir() {
-            // An unreadable folder costs its own contents, not the age of its siblings. The
-            // readable entries still get a verdict (#4132). The error is logged, so the cause is
-            // not hidden.
-            if let Err(e) = walk_mtime(&p, newest, age) {
-                tracing::error!(
-                    "cannot read {} while judging its age, so its contents do not count: {e:#}. \
-                     Fix: check the permissions of that folder.",
-                    p.display()
-                );
-            }
+            walk_mtime(&p, newest, age)?;
         } else {
             newest.non_dir = Some(newest.non_dir.map_or(stamp, |n| n.max(stamp)));
         }
@@ -249,27 +240,6 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(got, None);
         assert_eq!(recorded, vec![locked]);
-    }
-
-    // #4132: an unreadable folder inside a readable tree costs its own contents only.
-    #[cfg(unix)]
-    #[test]
-    fn an_unreadable_subfolder_does_not_hide_its_readable_siblings() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("root");
-        std::fs::create_dir_all(root.join("locked")).unwrap();
-        std::fs::write(root.join("readable.txt"), b"x").unwrap();
-        std::fs::set_permissions(root.join("locked"), std::fs::Permissions::from_mode(0o000))
-            .unwrap();
-        let mut recorded = Vec::new();
-        let got = newest_file_mtime_or_record(&root, AgeSource::MtimeOrCtime, |path, _| {
-            recorded.push(path);
-        });
-        std::fs::set_permissions(root.join("locked"), std::fs::Permissions::from_mode(0o700))
-            .unwrap();
-        assert!(got.is_some(), "the readable sibling must still give an age");
-        assert!(recorded.is_empty(), "{recorded:?}");
     }
 
     #[cfg(unix)]
