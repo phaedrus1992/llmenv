@@ -30,7 +30,7 @@ pub(crate) fn reconcile(
 ///
 /// Returns `true` when the removal failed, so the caller keeps `ghost` in the manifest and the
 /// next render tries again.
-pub(crate) fn remove_ghost(cache_path: &Path, ghost: &str, current: &CacheManifest) -> bool {
+fn remove_ghost(cache_path: &Path, ghost: &str, current: &CacheManifest) -> bool {
     // The previous manifest is deserialized raw, bypassing `CacheManifest::new`'s filter. A
     // tampered dotfile could carry a `..` or absolute path that `join` resolves outside the
     // cache, so reconciliation can never delete a foreign file.
