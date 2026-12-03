@@ -77,3 +77,27 @@ fn several_given_up_jobs_give_one_notice_and_keep_their_files() {
         );
     }
 }
+
+// #4182: the loop goes on after the resume cap, so a job that gave up later in the list is
+// counted, and the cap notice says how many jobs wait.
+#[test]
+fn a_given_up_job_after_the_resume_cap_is_still_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    for seed in 100..121 {
+        let mut stale = cp(JobKind::IcmStore, seed);
+        stale.started_at = 1;
+        stale.attempts = 1;
+        write(dir.path(), &stale).unwrap();
+    }
+    for seed in [201, 202] {
+        let mut capped = cp(JobKind::IcmStore, seed);
+        capped.started_at = 1;
+        capped.attempts = MAX_ATTEMPTS;
+        write(dir.path(), &capped).unwrap();
+    }
+    let resumed = resume_pending(dir.path(), 1 + 100_000, |_, _| Ok(()));
+    assert_eq!(resumed, MAX_RESUMED_PER_START);
+    let text = notices();
+    assert!(text.contains("2 background jobs gave up"), "{text}");
+    assert!(text.contains("so 1 wait for the next session"), "{text}");
+}

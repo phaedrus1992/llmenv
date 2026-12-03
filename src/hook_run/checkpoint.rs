@@ -266,7 +266,7 @@ pub(crate) fn resume_pending(
         return 0;
     };
     let mut resumed = 0;
-    let mut gave_up = 0;
+    let (mut gave_up, mut waiting) = (0, 0);
     for entry in list(state_dir) {
         let Entry::Ready(path, checkpoint) = entry else {
             continue;
@@ -282,19 +282,16 @@ pub(crate) fn resume_pending(
             gave_up += 1;
             continue;
         }
+        // The loop goes on after the cap, so a job that gave up later in the list is counted too.
         if resumed >= MAX_RESUMED_PER_START {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: more than {MAX_RESUMED_PER_START} unfinished background jobs, so the rest wait for the next session. Fix: finish or remove the older jobs with `llmenv doctor`."
-            ));
-            break;
+            waiting += 1;
+            continue;
         }
         if restart(&path, &checkpoint, now, &mut spawn) {
             resumed += 1;
         }
     }
-    if gave_up > 0 {
-        crate::agent_notice::record_logged(gave_up_notice(gave_up, &dir(state_dir)));
-    }
+    record_unrun_notices(gave_up, waiting, &dir(state_dir));
     resumed
 }
 
@@ -427,7 +424,7 @@ pub(crate) fn begin(
 
 mod describe;
 pub(crate) use describe::describe;
-use describe::gave_up_notice;
+use describe::record_unrun_notices;
 mod inputs;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};

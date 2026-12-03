@@ -3,7 +3,21 @@
 
 use std::path::Path;
 
-use super::{Checkpoint, MAX_ATTEMPTS, PRUNE_DAYS};
+use super::{Checkpoint, MAX_ATTEMPTS, MAX_RESUMED_PER_START, PRUNE_DAYS};
+
+/// Record the notices for the jobs that did not run: one for the jobs that gave up, and one for
+/// the jobs that wait because a start runs at most [`MAX_RESUMED_PER_START`] of them.
+pub(super) fn record_unrun_notices(gave_up: usize, waiting: usize, folder: &Path) {
+    if gave_up > 0 {
+        crate::agent_notice::record_logged(gave_up_notice(gave_up, folder));
+    }
+    if waiting > 0 {
+        crate::agent_notice::record_logged(format!(
+            "llmenv: more than {MAX_RESUMED_PER_START} unfinished background jobs, so {waiting} \
+             wait for the next session. Fix: finish or remove the older jobs with `llmenv doctor`."
+        ));
+    }
+}
 
 /// The one notice for every checkpoint that used all its attempts. One line for the set keeps a
 /// long outage from printing a line for each job at every session start (#4182). The files stay
