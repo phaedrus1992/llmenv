@@ -164,8 +164,19 @@ A checkpoint that is not yet old enough to be stale shows as info, because its c
 At each new session start, llmenv runs a stale job again, up to 3 attempts, and at most 20 jobs.
 A job runs in the directory of its first run. If that directory is gone, llmenv does not run it.
 After the third attempt the file stays, so doctor keeps showing it.
+Each session start prints one notice with the number of jobs that gave up, not one line for each job (changed in v3.15.0).
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
+
+## llmenv login says no oauthAccount was found (changed in v3.15.0)
+
+`llmenv login` runs `claude auth login` in a temporary config folder, and then reads `.claude.json` there.
+When the file has no `oauthAccount`, the error names the file, says whether it exists, and lists its top-level keys.
+The error never prints a value from the file.
+It also prints what `claude auth status` reports for that folder: `loggedIn` and `configDirectory`.
+A `configDirectory` that is not the temporary folder means that Claude Code wrote the login somewhere else.
+Report the full error in the issue for this failure (#3997), with the output of `claude --version`.
+As a workaround, run `claude auth login` directly.
 
 ## settings.json.corrupt appears in the config folder
 
