@@ -12,6 +12,16 @@ use proptest::prelude::*;
 
 use super::*;
 
+/// Validates every skill folder under `out`, as if a render had written each one.
+pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
+    let names = crate::paths::read_dir_optional(&out.join("skills"))?
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.map(|e| PathBuf::from("skills").join(e.file_name())))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_written_skills(out, &names)
+}
+
 fn owned(paths: &[&str]) -> Vec<PathBuf> {
     paths.iter().map(PathBuf::from).collect()
 }
@@ -50,6 +60,29 @@ fn the_folder_entry_alone_names_a_written_skill() {
     leftover(tmp.path(), "mine");
     let err = validate_written_skills(tmp.path(), &owned(&["skills/mine"])).unwrap_err();
     assert!(err.to_string().contains("missing SKILL.md"), "got: {err}");
+}
+
+// A configured skill whose source folder is empty is written as a folder with no SKILL.md. The
+// render must fail and name the skill.
+#[test]
+fn a_configured_skill_with_an_empty_source_is_an_error_that_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src-skill");
+    std::fs::create_dir(&src).unwrap();
+    let skill = crate::config::SkillSource {
+        name: "mine".into(),
+        path: src.to_string_lossy().into_owned(),
+        when: Vec::new(),
+    };
+    let out = tmp.path().join("out");
+    let owned = write_first_class_skills(&out, &[skill]).unwrap();
+    let err = validate_written_skills(&out, &owned)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("missing SKILL.md") && err.contains("mine"),
+        "got: {err}"
+    );
 }
 
 #[test]

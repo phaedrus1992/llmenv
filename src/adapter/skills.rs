@@ -67,6 +67,8 @@ pub(crate) fn reject_hardcoded_config_path(content: &str, label: &str) -> anyhow
 
 #[cfg(test)]
 mod written_tests;
+#[cfg(test)]
+pub(crate) use written_tests::validate_skills;
 mod yaml_quote;
 pub(crate) use yaml_quote::quote_yaml_scalar;
 use yaml_quote::requote_name_and_description;
@@ -145,22 +147,16 @@ fn written_skill_names(owned: &[PathBuf]) -> std::collections::BTreeSet<std::ffi
 /// hold a `skills/<name>` folder that this render did not write, such as the leftover of a bundle
 /// that is no longer active. It is not llmenv's to validate, and it used to stop every adapter
 /// with "missing SKILL.md" before the reconcile step could remove its files.
+/// Each skill must have a `SKILL.md` with the required frontmatter, and no hardcoded `~/.claude`
+/// path (#311).
 pub(crate) fn validate_written_skills(out: &Path, owned: &[PathBuf]) -> anyhow::Result<()> {
-    validate_skills_in(out, Some(&written_skill_names(owned)))
+    validate_skills_in(out, &written_skill_names(owned))
 }
 
-/// Validates that all skills in the materialized directory have SKILL.md with
-/// required frontmatter and carry no hardcoded `~/.claude` paths (#311).
-#[cfg(test)]
-pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
-    validate_skills_in(out, None)
-}
-
-/// The shared walk of [`validate_skills`] and [`validate_written_skills`]. With `written`, a
-/// folder whose name is not in the set is skipped.
+/// The walk of [`validate_written_skills`]: a folder whose name is not in `written` is skipped.
 fn validate_skills_in(
     out: &Path,
-    written: Option<&std::collections::BTreeSet<std::ffi::OsString>>,
+    written: &std::collections::BTreeSet<std::ffi::OsString>,
 ) -> anyhow::Result<()> {
     let skills_dir = out.join("skills");
     // #918: a missing skills dir → nothing to validate; a permission error on
@@ -178,7 +174,7 @@ fn validate_skills_in(
         if !path.is_dir() {
             continue;
         }
-        if written.is_some_and(|names| !path.file_name().is_some_and(|name| names.contains(name))) {
+        if !path.file_name().is_some_and(|name| written.contains(name)) {
             tracing::debug!(
                 "skipping the skill folder {}: this render did not write it",
                 path.display()
