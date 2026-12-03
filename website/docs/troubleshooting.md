@@ -139,6 +139,15 @@ Four token-efficiency checks also changed in v3.12.0:
   `ENABLE_PROMPT_CACHING_1H`. When neither is set, it prints an info line instead of a warning:
   subscription plans get the 1-hour TTL on the main conversation without any variable.
 
+## Claude Code before 2.1.334 ignores CLAUDE_CONFIG_DIR (added in v3.14.2)
+
+Before Claude Code 2.1.334, `/memory` and `/statusline` ignore `CLAUDE_CONFIG_DIR`.
+An edit made there lands in `~/.claude`, which llmenv does not manage, and the managed settings ignore it.
+When `CLAUDE_CONFIG_DIR` is set, `llmenv doctor` reads the Claude Code version and warns when it is older than 2.1.334.
+Update Claude Code to 2.1.334 or newer.
+If the version cannot be read, doctor prints an info line.
+Run `claude --version` in the shell. If that fails, put `claude` on `PATH`.
+
 ## Background work that did not finish
 
 (added in v3.12.0)
