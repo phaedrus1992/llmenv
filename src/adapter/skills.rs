@@ -65,76 +65,11 @@ pub(crate) fn reject_hardcoded_config_path(content: &str, label: &str) -> anyhow
     Ok(())
 }
 
-/// `name`/`description` are freeform one-line text per the SKILL.md spec, never
-/// nested mappings — so a plain scalar value containing `: ` (e.g. `description:
-/// Do X. Triggers on: Y, Z.`) is valid *intent* even though it isn't valid plain
-/// YAML (an unquoted `: ` mid-scalar reads as a nested mapping key). Auto-quote
-/// those two fields' values before reparsing so real-world descriptions aren't
-/// rejected for using a colon (#568).
-///
-/// C0 control characters other than `\n`/`\r`/`\t` are not valid unescaped
-/// inside a YAML double-quoted scalar, so they're hex-escaped (`\uXXXX`)
-/// rather than passed through literally. Unicode noncharacters (see
-/// [`is_yaml_noncharacter`]) get the same treatment.
-pub(crate) fn quote_yaml_scalar(value: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() || is_yaml_noncharacter(c) => {
-                let cp = c as u32;
-                // YAML's `\u` escape is fixed at 4 hex digits; code points
-                // above the BMP (only reachable via noncharacters here, since
-                // `is_control()` never exceeds U+009F) need the 8-digit `\U`
-                // form instead, or the extra digits leak out as literal text.
-                if cp > 0xFFFF {
-                    let _ = write!(out, "\\U{cp:08x}");
-                } else {
-                    let _ = write!(out, "\\u{cp:04x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// Unicode noncharacters (`U+FDD0..=U+FDEF` and `U+xFFFE`/`U+xFFFF` for every
-/// plane `0..=0x10`, per the Unicode standard). Not `char::is_control()`, but
-/// `serde_yaml`'s parser rejects at least U+FFFE as a bare control character
-/// (#873), so `quote_yaml_scalar` hex-escapes them too.
-fn is_yaml_noncharacter(c: char) -> bool {
-    let cp = c as u32;
-    matches!(cp, 0xFDD0..=0xFDEF) || (cp & 0xFFFE) == 0xFFFE
-}
-
-fn requote_name_and_description(frontmatter: &str) -> String {
-    frontmatter
-        .lines()
-        .map(|line| {
-            for key in ["name", "description"] {
-                let Some(value) = line.strip_prefix(key).and_then(|r| r.strip_prefix(':')) else {
-                    continue;
-                };
-                let value = value.trim_start();
-                if value.is_empty() || matches!(value.as_bytes()[0], b'"' | b'\'' | b'|' | b'>') {
-                    return line.to_string();
-                }
-                return format!("{key}: {}", quote_yaml_scalar(value));
-            }
-            line.to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+#[cfg(test)]
+mod leftover_tests;
+mod yaml_quote;
+pub(crate) use yaml_quote::quote_yaml_scalar;
+use yaml_quote::requote_name_and_description;
 
 /// Validate a single skill's `SKILL.md` frontmatter (name + description present).
 fn validate_skill_frontmatter(skill_md: &Path, skill_dir: &Path) -> anyhow::Result<()> {
@@ -193,13 +128,26 @@ fn scan_skill_files_for_hardcoded_paths(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether `dir` holds no entry. A folder that cannot be listed is an error, not an empty folder.
+fn is_empty_dir(dir: &Path) -> std::io::Result<bool> {
+    Ok(std::fs::read_dir(dir)?.next().is_none())
+}
+
 /// Remove `dir` when it holds nothing, and say whether it was removed. A removed plugin leaves
 /// an empty `skills/<plugin>` folder, which is a leftover and not a broken skill (#4184).
 /// `remove_dir` fails on a folder with any entry, so a skill that holds a file is never removed.
 fn remove_if_empty(dir: &Path) -> bool {
-    let empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
-    if !empty {
+    // A link is not a folder that llmenv made, so it stays.
+    if std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return false;
+    }
+    match is_empty_dir(dir) {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(e) => {
+            tracing::warn!("cannot list the skill folder {}: {e}", dir.display());
+            return false;
+        }
     }
     match std::fs::remove_dir(dir) {
         Ok(()) => {
@@ -338,6 +286,16 @@ pub(crate) fn write_first_class_skills(
                 );
             }
         };
+        // Validation removes an empty skill folder as a leftover of a removed plugin (#4184), so a
+        // configured skill with an empty source is refused here, where the cause is known.
+        if is_empty_dir(src).unwrap_or(false) {
+            anyhow::bail!(
+                "skill '{}': the source folder '{}' is empty. Fix: add a SKILL.md to it, or \
+                 remove the skill",
+                skill.name,
+                skill.path
+            );
+        }
         let dest = skills_dir.join(&skill.name);
         let written = super::claude_code::copy_dir_owner_only(src, &dest)?;
         // Track relative paths (relative to `out`) in the owned set.
@@ -457,30 +415,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use proptest::prelude::*;
 
+    use super::yaml_quote::is_yaml_noncharacter;
     use super::*;
-
-    // #4184: a folder that a removed plugin left empty is removed, and validation passes.
-    #[test]
-    fn validate_skills_removes_an_empty_skill_folder() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leftover = tmp.path().join("skills").join("coordinator");
-        std::fs::create_dir_all(&leftover).unwrap();
-        validate_skills(tmp.path()).unwrap();
-        assert!(!leftover.exists(), "the empty folder must be removed");
-    }
-
-    // #4184: a folder that holds a file but no SKILL.md is a broken skill. It is kept, and the
-    // error stays.
-    #[test]
-    fn validate_skills_keeps_a_skill_folder_that_holds_a_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let broken = tmp.path().join("skills").join("coordinator");
-        std::fs::create_dir_all(&broken).unwrap();
-        std::fs::write(broken.join("notes.txt"), "x").unwrap();
-        let err = validate_skills(tmp.path()).unwrap_err();
-        assert!(err.to_string().contains("missing SKILL.md"), "got: {err}");
-        assert!(broken.exists(), "a folder with a file must not be removed");
-    }
 
     // #918: an unreadable skills dir must make validation FAIL LOUDLY, not be
     // silently skipped the way the old `exists()` guard did (which would let an
