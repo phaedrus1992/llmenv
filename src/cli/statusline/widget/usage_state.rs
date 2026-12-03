@@ -6,8 +6,16 @@ use super::*;
 /// `" (+4.5)"`. Best-effort: reads/writes a small `<state_dir>/<key>` file
 /// (`"<pct> <unix_ts>"`), rewriting at most once a minute so the delta
 /// reflects real change rather than per-render noise. Empty when there's no
-/// state dir, no prior sample, or the change rounds to zero.
-pub(super) fn usage_delta(state_dir: Option<&Path>, key: &str, pct: f64, now: i64) -> String {
+/// state dir, no prior sample, the change rounds to zero, or the prior sample is not in the same
+/// usage zone as `now`. `zone_start` is the start of the zone that holds `now`; `None` when the
+/// window has no reset time, so no zone is known.
+pub(super) fn usage_delta(
+    state_dir: Option<&Path>,
+    key: &str,
+    pct: f64,
+    now: i64,
+    zone_start: Option<i64>,
+) -> String {
     let Some(dir) = state_dir else {
         return String::new();
     };
@@ -21,12 +29,21 @@ pub(super) fn usage_delta(state_dir: Option<&Path>, key: &str, pct: f64, now: i6
         write_usage_state(&path, pct, now);
     }
     match prev {
-        UsageState::Sample(prev_pct, _) => format_delta(pct - prev_pct),
-        UsageState::First => String::new(),
+        UsageState::Sample(prev_pct, ts) if in_zone(ts, now, zone_start) => {
+            format_delta(pct - prev_pct)
+        }
+        UsageState::Sample(..) | UsageState::First => String::new(),
         // The marker takes the value, so an unreadable state does not look like no change
         // (#3745). The write above replaces the file for the next render.
         UsageState::Unreadable => format!(" ({})", crate::cli::statusline::UNKNOWN_MARKER),
     }
+}
+
+/// Whether a sample taken at `ts` is comparable with `now` inside the zone that starts at
+/// `zone_start`. A sample from an earlier zone, or one dated after `now`, is not comparable.
+/// The zone itself is the reset window, so no extra age constant is needed.
+fn in_zone(ts: i64, now: i64, zone_start: Option<i64>) -> bool {
+    zone_start.is_some_and(|start| ts >= start && ts <= now)
 }
 
 /// What the state file holds.
