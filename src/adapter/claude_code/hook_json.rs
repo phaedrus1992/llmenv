@@ -50,10 +50,7 @@ pub(super) fn hook_handler_value(
 ///   and in the log; the agent does not, because a render is not a hook.
 ///
 /// `named` is empty when no hook asks for the key, and the version is not read then.
-pub(super) fn write_on_failure_for(
-    named: &[String],
-    version: impl FnOnce() -> Option<String>,
-) -> bool {
+fn write_on_failure_for(named: &[String], version: impl FnOnce() -> Option<String>) -> bool {
     if named.is_empty() {
         return false;
     }
