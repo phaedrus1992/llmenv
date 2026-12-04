@@ -40,9 +40,13 @@ fn decide(payload: &str, engine: &str) -> Option<String> {
             // Crush names its tools in lower case, and the check reads the neutral names.
             neutralize_for_engine(engine, Some(&mut payload));
             if engine == "crush" {
-                // Crush's `download` tool writes its `file_path` (#4057). Only this guard reads
-                // it, so the mapping stays here: the other guards must not see it as a Write.
-                map_crush_download(&mut payload);
+                // Crush's file writers that have no neutral name (#4057). Only this guard reads
+                // them, so the mapping stays here: the other guards must not see them as a Write.
+                // It runs after `neutralize_for_engine`, so a future neutral name for one of them
+                // must keep working through this mapping.
+                map_crush_file_writers(&mut payload);
+                // Crush resolves a relative path against the working folder that it sends.
+                absolutize_crush_file_path(&mut payload);
             }
             deny_reason(&payload)
         }
@@ -55,10 +59,64 @@ fn decide(payload: &str, engine: &str) -> Option<String> {
     }
 }
 
-/// Name a Crush `download` call as the write that it is, so the file check reads its `file_path`.
-fn map_crush_download(payload: &mut serde_json::Value) {
-    if payload.get("tool_name").and_then(|name| name.as_str()) == Some("download") {
+/// Name a Crush call that writes a file as the write that it is, so the file check reads its
+/// path. `download` and `lsp_replace_symbol` write `file_path`. `lsp_rename` renames a symbol in
+/// the files under its search folder, so that folder is the path to check.
+fn map_crush_file_writers(payload: &mut serde_json::Value) {
+    let Some(name) = payload.get("tool_name").and_then(|name| name.as_str()) else {
+        return;
+    };
+    let write = match name {
+        "download" | "lsp_replace_symbol" => true,
+        "lsp_rename" => {
+            // The folder is `path`, else the working folder of the session.
+            let root = payload
+                .pointer("/tool_input/path")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| {
+                    payload
+                        .get("cwd")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                });
+            match root {
+                Some(root) => {
+                    payload["tool_input"]["file_path"] = serde_json::Value::String(root);
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => false,
+    };
+    if write {
         payload["tool_name"] = serde_json::Value::String("Write".to_string());
+    }
+}
+
+/// Make a relative Crush file path absolute against the working folder in the payload, or this
+/// process's folder, because Crush joins the two before it writes (#4057).
+fn absolutize_crush_file_path(payload: &mut serde_json::Value) {
+    let Some(path) = payload
+        .pointer("/tool_input/file_path")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    if path.starts_with('/') {
+        return;
+    }
+    let base = payload
+        .get("cwd")
+        .and_then(serde_json::Value::as_str)
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok());
+    if let Some(base) = base {
+        let joined = crate::util::normalize_path(&base.join(&path));
+        payload["tool_input"]["file_path"] =
+            serde_json::Value::String(joined.to_string_lossy().into_owned());
     }
 }
 
@@ -120,6 +178,66 @@ mod tests {
 
         let to_home = r#"{"tool_name":"download","tool_input":{"url":"https://h/x","file_path":"/home/me/x"}}"#;
         assert_eq!(decide(to_home, "crush"), None);
+    }
+
+    #[test]
+    fn a_crush_path_relative_to_a_tmp_folder_is_denied() {
+        // Crush joins a relative path to the working folder in the payload.
+        let under_tmp = r#"{"tool_name":"download","cwd":"/tmp/scratch","tool_input":{"url":"https://h/x","file_path":"out.bin"}}"#;
+        let reason = decide(under_tmp, "crush").unwrap();
+        assert!(reason.contains("/tmp/scratch/out.bin"), "{reason}");
+
+        // `..` climbs out of the working folder, into a temp root.
+        let climbs =
+            r#"{"tool_name":"write","cwd":"/home/me","tool_input":{"file_path":"../../tmp/x"}}"#;
+        assert!(decide(climbs, "crush").is_some());
+
+        let elsewhere = r#"{"tool_name":"write","cwd":"/home/me","tool_input":{"file_path":"x"}}"#;
+        assert_eq!(decide(elsewhere, "crush"), None);
+    }
+
+    #[test]
+    fn the_other_crush_file_writers_are_read() {
+        let replace = r#"{"tool_name":"lsp_replace_symbol","cwd":"/r","tool_input":{"file_path":"/tmp/x","symbol":"a"}}"#;
+        assert!(decide(replace, "crush").is_some());
+
+        let rename = r#"{"tool_name":"lsp_rename","cwd":"/tmp/project","tool_input":{"symbol":"a","new_name":"b"}}"#;
+        assert!(decide(rename, "crush").is_some());
+
+        let rename_elsewhere = r#"{"tool_name":"lsp_rename","cwd":"/home/me","tool_input":{"symbol":"a","new_name":"b"}}"#;
+        assert_eq!(decide(rename_elsewhere, "crush"), None);
+    }
+
+    #[test]
+    fn a_crush_file_path_that_is_missing_is_denied() {
+        let missing =
+            r#"{"tool_name":"download","cwd":"/home/me","tool_input":{"url":"https://h/x"}}"#;
+        assert!(decide(missing, "crush").is_some());
+    }
+
+    #[test]
+    fn another_engine_never_reads_a_download_call() {
+        let payload = r#"{"tool_name":"download","tool_input":{"file_path":"/tmp/x"}}"#;
+        assert_eq!(decide(payload, "claude_code"), None);
+        assert_eq!(decide(payload, "opencode"), None);
+    }
+
+    proptest::proptest! {
+        /// On Crush, a `download` call is judged exactly as the `write` call that it is.
+        #[test]
+        fn a_crush_download_is_judged_as_a_write(file_path in "/[a-z0-9/._-]{0,20}") {
+            let download = serde_json::json!({
+                "tool_name": "download",
+                "tool_input": {"url": "https://h/x", "file_path": file_path},
+            });
+            let write = serde_json::json!({
+                "tool_name": "write",
+                "tool_input": {"file_path": file_path},
+            });
+            let a = decide(&download.to_string(), "crush").is_some();
+            let b = decide(&write.to_string(), "crush").is_some();
+            proptest::prop_assert_eq!(a, b);
+        }
     }
 
     #[test]
