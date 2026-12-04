@@ -339,7 +339,10 @@ capabilities:
   When two bundles add the same hook and one of them sets `on_failure: block`, the one merged hook blocks.
   llmenv checks the hooks of a bundle when it loads the bundle, so a bundle hook that sets `on_failure` on an `mcp_tool` handler is an error that names the bundle.
   Crush and opencode do not read it: the hook still runs there, and llmenv warns that it fails open.
-  llmenv sets it on none of its own hooks: a broken llmenv binary would then block every matched tool call.
+  llmenv sets it on one of its own hooks, the /tmp guard (#4062), and on none of the others.
+  On Claude Code 2.1.295 and later, a run of the /tmp guard that cannot start blocks every call that its matcher names: `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit`.
+  A broken `llmenv` binary therefore blocks those calls until it is fixed, and `llmenv regenerate` writes the setting again after the fix.
+  The other hooks set it on none of theirs, because a broken `llmenv` binary would then block calls that no guard protects.
   Use it on a deny-only guard, such as a script that refuses a commit on the main branch, where a failure that lets the action through is worse than a blocked action.
 - `plugins` are `<marketplace>:<plugin>` strings.
 - `env` is a map of environment variables that llmenv exports for the session.

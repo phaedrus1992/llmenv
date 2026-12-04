@@ -41,27 +41,16 @@ pub(super) fn hook_handler_value(
     serde_json::Value::Object(m)
 }
 
-/// Whether the render writes `onFailure` for the hooks that set `on_failure`. Claude Code reads
-/// the key from 2.1.295 (#3101).
+/// Whether the render writes `onFailure` for the named hooks. Claude Code reads the key from
+/// 2.1.295 (#3101).
 ///
 /// - A known older version gets no key, and an error names the hooks that then fail open.
-/// - An unknown version gets the key, because the user asked the hook to fail closed. A warning
-///   says that the version was not read.
+/// - An unknown version gets the key, because the user asked the hook to fail closed. An error
+///   line says that the version was not read. The person sees the error on the render's stderr,
+///   and in the log; the agent does not, because a render is not a hook.
 ///
-/// `version` runs only when a hook sets `on_failure`, so a render with no such hook, such as each
-/// test render, never runs `claude --version`.
-pub(super) fn on_failure_allowed(
-    hooks: &[crate::config::Hook],
-    version: impl FnOnce() -> Option<String>,
-) -> bool {
-    let named: Vec<String> = hooks
-        .iter()
-        .filter(|h| h.handler.on_failure.is_some())
-        .map(|h| {
-            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
-            format!("{} ({})", h.event, what.unwrap_or("no command"))
-        })
-        .collect();
+/// `named` is empty when no hook asks for the key, and the version is not read then.
+fn write_on_failure_for(named: &[String], version: impl FnOnce() -> Option<String>) -> bool {
     if named.is_empty() {
         return false;
     }
@@ -72,7 +61,9 @@ pub(super) fn on_failure_allowed(
     {
         Some(true) => true,
         Some(false) => {
-            // The agent sees the drop too, because it changes what the hooks do (#3506).
+            // The person sees this on the render's stderr and in the log, because dropping the
+            // key changes what the hooks do (#3506). A render is not a hook, so the agent does
+            // not see it.
             crate::agent_notice::record_logged(format!(
                 "llmenv: the hooks {} set on_failure: block, but Claude Code {} does not read \
                  onFailure before 2.1.295, so llmenv leaves it out and these hooks fail open. Fix: \
@@ -94,6 +85,41 @@ pub(super) fn on_failure_allowed(
             true
         }
     }
+}
+
+/// Whether the render writes `onFailure` on the built-in /tmp guard (#4062).
+///
+/// Only a version known to read the key gets it. An unknown version may be older than 2.1.295,
+/// and that engine may refuse the settings file, which would drop every llmenv hook. The guard
+/// then fails open, as it does on Crush, and one notice names the reason and the fix.
+pub(super) fn builtin_on_failure_allowed(version: Option<&str>) -> bool {
+    let allowed = version.and_then(super::version::supports_on_failure) == Some(true);
+    if !allowed {
+        crate::agent_notice::record_logged(format!(
+            "llmenv: the /tmp guard does not block a call when its command cannot start, because \
+             Claude Code {} does not read onFailure before 2.1.295. Fix: upgrade Claude Code, \
+             then run `llmenv regenerate`.",
+            version.unwrap_or("(version not read)")
+        ));
+    }
+    allowed
+}
+
+/// Whether the render writes `onFailure` for the named hooks of the manifest. See
+/// [`write_on_failure_for`].
+pub(super) fn on_failure_allowed(
+    hooks: &[crate::config::Hook],
+    version: impl FnOnce() -> Option<String>,
+) -> bool {
+    let named: Vec<String> = hooks
+        .iter()
+        .filter(|h| h.handler.on_failure.is_some())
+        .map(|h| {
+            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
+            format!("{} ({})", h.event, what.unwrap_or("no command"))
+        })
+        .collect();
+    write_on_failure_for(&named, version)
 }
 
 #[cfg(test)]

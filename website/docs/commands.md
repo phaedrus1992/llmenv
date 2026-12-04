@@ -1269,8 +1269,15 @@ No config setting is needed.
 Claude Code, opencode, and Crush run it.
 The command takes `--engine`, and for Crush it reads the lower-case tool names (`bash`, `write`, `edit`, `multiedit`).
 On opencode, the hook is a gate: a run that cannot start, or that times out, blocks the call.
-On Claude Code and Crush, a run that cannot start, such as a missing `llmenv` binary,
-does not block the call, so the write goes through.
+On Claude Code 2.1.295 and later, the hook also fails closed: llmenv writes `onFailure: block`,
+so a run that cannot start blocks every call that the matcher names, and not only a call that
+writes under `/tmp`.
+A broken `llmenv` binary therefore blocks `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and
+`NotebookEdit` calls until it is fixed; run `llmenv regenerate` after the fix.
+An older Claude Code may reject that key, so llmenv leaves it out there, and the hook fails open,
+with an error that names the fix.
+Crush has no fail-closed setting for a hook.
+A missing `llmenv` binary there prints the shell's `command not found` error, and the call runs.
 
 The deny message is `Use "$TMPDIR" for scratch files. /tmp is not cleaned up.`, with the path that the call writes.
 
