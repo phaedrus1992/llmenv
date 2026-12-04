@@ -343,159 +343,17 @@ impl AgentAdapter for ClaudeCodeAdapter {
         // Every path llmenv writes into `out`, relative to `out`. Returned as
         // the owned set so the orchestrator can reconcile ghost files on a
         // version-mode re-render (#196) without touching foreign state.
-        let mut owned: Vec<PathBuf> = Vec::new();
-
         std::fs::create_dir_all(out)?;
         reject_hardcoded_config_path(&manifest.agents_md, "CLAUDE.md")?;
 
-        let claude_md_content = claude_md_content(manifest);
-
-        // #1262: skip the file entirely when nothing resolved, rather than
-        // leaving a 0-byte CLAUDE.md. Staying out of `owned` also means a copy
-        // written by an earlier render is reconciled away as a ghost.
-        if !claude_md_content.trim().is_empty() {
-            crate::paths::write_owner_only(&out.join("CLAUDE.md"), claude_md_content.as_bytes())?;
-            owned.push(PathBuf::from("CLAUDE.md"));
-        }
-
-        // Claude Code has a native rules-directory convention, so write each
-        // `rules/*.md` file verbatim (frontmatter preserved) into `<out>/rules/`.
-        // Adapters that lack this convention should instead use
-        // `merge::agents_md::concat_with_rules` to inline the bodies.
-        for r in &manifest.rules {
-            if crate::paths::is_unsafe_join_target(r.rel.to_string_lossy().as_ref()) {
-                anyhow::bail!("path traversal in rules file: {}", r.rel.display());
-            }
-            reject_hardcoded_config_path(&r.raw, &r.rel.to_string_lossy())?;
-            let dest = out.join(&r.rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            crate::paths::write_owner_only(&dest, r.raw.as_bytes())?;
-            owned.push(r.rel.clone());
-        }
-
-        // Copy all files from the manifest. JSON hook templates get
-        // `{{ICM_MCP}}` substituted so bundle hooks can reference the MCP
-        // server by name without hard-coding it.
-        for (rel, abs) in &manifest.files {
-            if crate::paths::is_unsafe_join_target(rel.to_string_lossy().as_ref()) {
-                anyhow::bail!("path traversal in bundle file: {}", rel.display());
-            }
-            let dest = out.join(rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            // A bundle file is user content, so a FIFO or a huge file must not hang the render.
-            if is_hook_json(rel) {
-                let raw = crate::paths::bounded::asset_text(abs)?;
-                let rendered = raw.replace("{{ICM_MCP}}", MEMORY_MCP_NAME);
-                crate::paths::write_owner_only(&dest, rendered.as_bytes())?;
-            } else {
-                let bytes = crate::paths::bounded::asset(abs)?;
-                crate::paths::write_owner_only_like(&dest, &bytes, abs)?;
-            }
-            owned.push(rel.clone());
-        }
-
-        // Write first-class skills (declared via `capabilities.skills`) before
-        // validating, so `validate_skills` covers them along with plugin-sourced ones.
-        let skill_owned =
-            crate::adapter::skills::write_first_class_skills(out, &manifest.capabilities.skills)?;
-        owned.extend(skill_owned);
-
-        // Built-in `llmenv` skill: one reference file per enabled first-party
-        // feature (task tracker, memory, context-mode, codebase-memory),
-        // replacing the old task-tracker CLAUDE.md fragment. No-op when none
-        // are enabled.
-        owned.extend(crate::adapter::llmenv_skill::materialize_llmenv_skill(
-            out, manifest,
-        )?);
-
-        // #317: write /diagnose skill when slippage is enabled with diagnose_command.
-        if let Some(s) = manifest
-            .capabilities
-            .features
-            .as_ref()
-            .and_then(|f| f.slippage.as_ref())
-            && s.enabled
-            && s.diagnose_command
-        {
-            let diagnose_dir = out.join("skills").join("diagnose");
-            crate::adapter::skills::create_dir_owner_only(&diagnose_dir)?;
-            crate::paths::write_owner_only(
-                &diagnose_dir.join("SKILL.md"),
-                DIAGNOSE_SKILL_CONTENT.as_bytes(),
-            )?;
-            owned.push(PathBuf::from("skills").join("diagnose"));
-        }
-
-        // #556: LSP servers render into a synthetic skills-directory plugin named
-        // `LSP_PLUGIN_NAME`. A first-class skill of the same name would silently
-        // lose its SKILL.md to this directory (validate_skills treats any
-        // `LSP_PLUGIN_NAME` dir as the LSP plugin, not a skill) — reject it instead.
-        if manifest
-            .capabilities
-            .skills
-            .iter()
-            .any(|s| s.name == LSP_PLUGIN_NAME)
-        {
-            anyhow::bail!(
-                "skill name '{LSP_PLUGIN_NAME}' is reserved for llmenv's synthetic \
-                 LSP plugin; rename the skill to avoid the conflict"
-            );
-        }
-
-        // #556: LSP servers render into a synthetic skills-directory plugin. Written
-        // before validate_skills so the plugin dir it creates is in place first.
-        if let Some(lsp_owned) = write_lsp_plugin(out, &manifest.capabilities.lsp)? {
-            owned.push(lsp_owned);
-        }
-
-        // #1130: output styles render natively for Claude Code. Written before
-        // validate_skills purely for consistency with the other capability
-        // writes above — output-styles/ is a sibling of skills/, not covered
-        // by that scan. The `outputStyle` settings key is set independently
-        // inside generate_settings_json below, recomputed from the same
-        // manifest rather than threaded through as extra state.
-        owned.extend(crate::adapter::output_styles::write_native_output_styles(
-            out,
-            &manifest.capabilities.output_styles,
-        )?);
+        let mut owned = write_render_files(out, manifest)?;
 
         // Validate that skills are properly structured with SKILL.md frontmatter
         crate::adapter::skills::validate_written_skills(out, &owned)?;
 
-        // Generate settings.json from hook/permission bundles
         generate_settings_json(out, manifest)?;
         owned.push(PathBuf::from("settings.json"));
-
-        // Write installed_plugins.json for external-sourced plugins so Claude Code
-        // treats them as pre-installed and loads them from the stable cache path.
-        // First-party plugins (install_path is None) are served directly from the
-        // marketplace directory and don't need an installed_plugins.json entry.
-        let external_plugins: Vec<_> = manifest
-            .plugins
-            .iter()
-            .filter(|p| p.install_path.is_some())
-            .collect();
-        if !external_plugins.is_empty() {
-            generate_installed_plugins_json(out, &external_plugins)?;
-        }
-
-        // #244: merge resolved MCP servers (and any per-engine `native_mcp`
-        // fragment, #97) into the top-level `mcpServers` of `.claude.json` — the
-        // only surface Claude Code actually reads for user-scoped servers. The
-        // legacy `mcp.json` was never ingested. `.claude.json` is overwhelmingly
-        // foreign Claude state, so it is deliberately NOT added to the owned set:
-        // llmenv only upserts `mcpServers`, and must never reconcile-delete the
-        // file.
-        let native_mcp = manifest.capabilities.native_mcp.get("claude_code");
-        // Always called — the companion file may have previously-owned servers
-        // that need pruning even when the current server set is empty.
-        merge_mcp_into_claude_json(out, &manifest.mcps, native_mcp)?;
-
-        crate::materialize::prune_empty_dirs(out)?;
+        finish_render(out, manifest)?;
 
         Ok(owned)
     }
@@ -509,6 +367,176 @@ impl AgentAdapter for ClaudeCodeAdapter {
             super::SessionStartContext::Accepted,
         )
     }
+}
+
+/// Write the files that follow `settings.json`: the plugin list, the MCP servers of
+/// `.claude.json`, and the empty-folder prune.
+fn finish_render(out: &Path, manifest: &MergedManifest) -> anyhow::Result<()> {
+    write_installed_plugins(out, manifest)?;
+
+    // #244: merge resolved MCP servers (and any per-engine `native_mcp` fragment, #97) into the
+    // top-level `mcpServers` of `.claude.json` — the only surface Claude Code reads for
+    // user-scoped servers. The legacy `mcp.json` was never ingested. `.claude.json` is mostly
+    // foreign Claude state, so it is deliberately not in the owned set: llmenv only upserts
+    // `mcpServers`, and must never reconcile-delete the file.
+    let native_mcp = manifest.capabilities.native_mcp.get("claude_code");
+    // Always called — the companion file may hold previously-owned servers that need pruning
+    // even when the current server set is empty.
+    merge_mcp_into_claude_json(out, &manifest.mcps, native_mcp)?;
+
+    crate::materialize::prune_empty_dirs(out)
+}
+
+/// Write every file that the manifest renders, before the skill validation.
+fn write_render_files(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let mut owned = Vec::new();
+    owned.extend(write_agents_md(out, manifest)?);
+    owned.extend(write_rules(out, manifest)?);
+    owned.extend(write_bundle_files(out, manifest)?);
+    owned.extend(write_capability_files(out, manifest)?);
+    Ok(owned)
+}
+
+/// Write the capability files: skills, the `/diagnose` skill, the LSP plugin, and the output
+/// styles. They are written before the skill validation, so it covers them.
+fn write_capability_files(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let mut owned = write_skill_files(out, manifest)?;
+    owned.extend(write_diagnose_skill(out, manifest)?);
+    reject_reserved_skill_name(manifest)?;
+    if let Some(lsp_owned) = write_lsp_plugin(out, &manifest.capabilities.lsp)? {
+        owned.push(lsp_owned);
+    }
+    owned.extend(write_output_styles(out, manifest)?);
+    Ok(owned)
+}
+
+/// Write `CLAUDE.md` when the manifest resolves content, and return its owned path.
+fn write_agents_md(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let content = claude_md_content(manifest);
+    // #1262: skip the file entirely when nothing resolved, rather than leaving a 0-byte
+    // CLAUDE.md. Staying out of `owned` also means a copy written by an earlier render is
+    // reconciled away as a ghost.
+    if content.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::paths::write_owner_only(&out.join("CLAUDE.md"), content.as_bytes())?;
+    Ok(vec![PathBuf::from("CLAUDE.md")])
+}
+
+/// Write each `rules/*.md` file verbatim into `<out>/rules/`.
+fn write_rules(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let mut owned = Vec::new();
+    for rule in &manifest.rules {
+        if crate::paths::is_unsafe_join_target(rule.rel.to_string_lossy().as_ref()) {
+            anyhow::bail!("path traversal in rules file: {}", rule.rel.display());
+        }
+        reject_hardcoded_config_path(&rule.raw, &rule.rel.to_string_lossy())?;
+        let dest = out.join(&rule.rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::paths::write_owner_only(&dest, rule.raw.as_bytes())?;
+        owned.push(rule.rel.clone());
+    }
+    Ok(owned)
+}
+
+/// Copy each bundle file, with `{{ICM_MCP}}` substituted in a JSON hook template.
+fn write_bundle_files(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let mut owned = Vec::new();
+    for (rel, abs) in &manifest.files {
+        if crate::paths::is_unsafe_join_target(rel.to_string_lossy().as_ref()) {
+            anyhow::bail!("path traversal in bundle file: {}", rel.display());
+        }
+        write_bundle_file(out, rel, abs)?;
+        owned.push(rel.clone());
+    }
+    Ok(owned)
+}
+
+/// Write one bundle file.
+fn write_bundle_file(out: &Path, rel: &Path, abs: &Path) -> anyhow::Result<()> {
+    let dest = out.join(rel);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // A bundle file is user content, so a FIFO or a huge file must not hang the render.
+    if is_hook_json(rel) {
+        let raw = crate::paths::bounded::asset_text(abs)?;
+        let rendered = raw.replace("{{ICM_MCP}}", MEMORY_MCP_NAME);
+        crate::paths::write_owner_only(&dest, rendered.as_bytes())?;
+    } else {
+        let bytes = crate::paths::bounded::asset(abs)?;
+        crate::paths::write_owner_only_like(&dest, &bytes, abs)?;
+    }
+    Ok(())
+}
+
+/// Write the first-class skills and the built-in `llmenv` skill.
+fn write_skill_files(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let mut owned =
+        crate::adapter::skills::write_first_class_skills(out, &manifest.capabilities.skills)?;
+    owned.extend(crate::adapter::llmenv_skill::materialize_llmenv_skill(
+        out, manifest,
+    )?);
+    Ok(owned)
+}
+
+/// Write the `/diagnose` skill when slippage is enabled with `diagnose_command` (#317).
+fn write_diagnose_skill(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    let enabled = manifest
+        .capabilities
+        .features
+        .as_ref()
+        .and_then(|features| features.slippage.as_ref())
+        .is_some_and(|slippage| slippage.enabled && slippage.diagnose_command);
+    if !enabled {
+        return Ok(Vec::new());
+    }
+    let diagnose_dir = out.join("skills").join("diagnose");
+    crate::adapter::skills::create_dir_owner_only(&diagnose_dir)?;
+    crate::paths::write_owner_only(
+        &diagnose_dir.join("SKILL.md"),
+        DIAGNOSE_SKILL_CONTENT.as_bytes(),
+    )?;
+    Ok(vec![PathBuf::from("skills").join("diagnose")])
+}
+
+/// Reject a first-class skill that takes the name of the synthetic LSP plugin (#556).
+fn reject_reserved_skill_name(manifest: &MergedManifest) -> anyhow::Result<()> {
+    if manifest
+        .capabilities
+        .skills
+        .iter()
+        .any(|skill| skill.name == LSP_PLUGIN_NAME)
+    {
+        anyhow::bail!(
+            "skill name '{LSP_PLUGIN_NAME}' is reserved for llmenv's synthetic \
+             LSP plugin; rename the skill to avoid the conflict"
+        );
+    }
+    Ok(())
+}
+
+/// Write the native output styles (#1130).
+fn write_output_styles(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
+    crate::adapter::output_styles::write_native_output_styles(
+        out,
+        &manifest.capabilities.output_styles,
+    )
+}
+
+/// Write `installed_plugins.json` for the plugins that an external source installs.
+fn write_installed_plugins(out: &Path, manifest: &MergedManifest) -> anyhow::Result<()> {
+    let external: Vec<_> = manifest
+        .plugins
+        .iter()
+        .filter(|plugin| plugin.install_path.is_some())
+        .collect();
+    if external.is_empty() {
+        return Ok(());
+    }
+    generate_installed_plugins_json(out, &external)
 }
 
 /// Deep-merge a per-engine `native_*` fragment (opaque YAML) into an
@@ -589,55 +617,66 @@ fn build_mcp_servers(
         std::collections::BTreeMap::new();
 
     for (idx, m) in mcps.iter().enumerate() {
-        let mut entry = match &m.kind {
-            ResolvedKind::Stdio { command, args, env } => {
-                let mut obj = json!({ "command": command, "args": args });
-                if !env.is_empty() {
-                    obj["env"] = json!(env);
-                }
-                // #506: disabled_tools consumed by CrushAdapter
-                obj
-            }
-            ResolvedKind::Remote { url, transport } => {
-                let mut obj =
-                    json!({ "type": super::remote_transport_type_str(*transport), "url": url });
-                if !m.headers.is_empty() {
-                    obj["headers"] = json!(m.headers);
-                }
-                if let Some(secs) = m.timeout {
-                    obj["timeout"] = json!(secs);
-                }
-                // #506: disabled_tools consumed by CrushAdapter
-                obj
-            }
-        };
-
-        // #2356: the key is written only when set, so existing configs render unchanged.
-        if let Some(always_load) = m.always_load {
-            entry["alwaysLoad"] = json!(always_load);
-        }
-
-        // #103: detect true same-identity-different-content conflicts.
-        // If the server name already exists and the content differs, hard-error.
-        if let Some(&prev_idx) = server_sources.get(&m.name)
-            && let Some(existing_entry) = servers.get(&m.name)
-            && existing_entry != &entry
-        {
-            anyhow::bail!(
-                "true semantic conflict: MCP server '{}' defined twice with \
-                 different content. First definition (entry #{}) differs from \
-                 second definition (entry #{}). Resolve by removing or renaming \
-                 one server definition.",
-                m.name,
-                prev_idx,
-                idx,
-            );
-        }
-
+        let entry = mcp_server_entry(m);
+        reject_mcp_conflict(&servers, &server_sources, &m.name, &entry, idx)?;
         server_sources.insert(m.name.clone(), idx);
         servers.insert(m.name.clone(), entry);
     }
     Ok(servers)
+}
+
+/// The `mcpServers` entry of one resolved server.
+fn mcp_server_entry(m: &ResolvedMcp) -> serde_json::Value {
+    let mut entry = match &m.kind {
+        ResolvedKind::Stdio { command, args, env } => {
+            let mut obj = json!({ "command": command, "args": args });
+            if !env.is_empty() {
+                obj["env"] = json!(env);
+            }
+            // #506: disabled_tools consumed by CrushAdapter
+            obj
+        }
+        ResolvedKind::Remote { url, transport } => {
+            let mut obj =
+                json!({ "type": super::remote_transport_type_str(*transport), "url": url });
+            if !m.headers.is_empty() {
+                obj["headers"] = json!(m.headers);
+            }
+            if let Some(secs) = m.timeout {
+                obj["timeout"] = json!(secs);
+            }
+            // #506: disabled_tools consumed by CrushAdapter
+            obj
+        }
+    };
+
+    // #2356: the key is written only when set, so existing configs render unchanged.
+    if let Some(always_load) = m.always_load {
+        entry["alwaysLoad"] = json!(always_load);
+    }
+    entry
+}
+
+/// Reject a server name that is defined twice with different content (#103).
+fn reject_mcp_conflict(
+    servers: &serde_json::Map<String, serde_json::Value>,
+    sources: &std::collections::BTreeMap<String, usize>,
+    name: &str,
+    entry: &serde_json::Value,
+    idx: usize,
+) -> anyhow::Result<()> {
+    if let Some(&prev_idx) = sources.get(name)
+        && let Some(existing_entry) = servers.get(name)
+        && existing_entry != entry
+    {
+        anyhow::bail!(
+            "true semantic conflict: MCP server '{name}' defined twice with \
+             different content. First definition (entry #{prev_idx}) differs from \
+             second definition (entry #{idx}). Resolve by removing or renaming \
+             one server definition."
+        );
+    }
+    Ok(())
 }
 
 /// Entry keys that `build_mcp_servers` renders from llmenv config. The new
@@ -701,45 +740,7 @@ fn merge_mcp_into_claude_json(
     mcps: &[ResolvedMcp],
     native: Option<&serde_yaml::Value>,
 ) -> anyhow::Result<()> {
-    // Build llmenv's server set, then overlay the native fragment so engine-only
-    // server entries merge in. Only `mcpServers` is carried into `.claude.json`.
-    let servers = build_mcp_servers(mcps)?;
-    let mut doc = json!({ "mcpServers": servers });
-    overlay_native(&mut doc, native)?;
-    // #1270 follow-up: record, per server, which top-level keys the native
-    // overlay just nulled — the preserve-subkeys loop below needs this,
-    // because stripping the null (next line) makes a just-deleted key and a
-    // key llmenv simply never rendered look identical (both absent).
-    // Without it, a credential-purge null on `env`/`headers` would be
-    // "filled back in" from the stale on-disk copy instead of staying gone.
-    let nulled_keys: std::collections::HashMap<String, std::collections::HashSet<String>> = doc
-        .get("mcpServers")
-        .and_then(|v| v.as_object())
-        .map(|servers| {
-            servers
-                .iter()
-                .filter_map(|(name, entry)| {
-                    let nulls: std::collections::HashSet<String> = entry
-                        .as_object()?
-                        .iter()
-                        .filter(|(_, v)| v.is_null())
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    (!nulls.is_empty()).then(|| (name.clone(), nulls))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    // #1270: a native null on a key already rendered into a server entry must
-    // delete the key rather than persist an explicit JSON null into the real,
-    // persistent `.claude.json`. `doc` is a scratch value scoped to llmenv's
-    // own server set, so stripping it here doesn't touch any foreign key.
-    super::strip_json_nulls(&mut doc);
-    let llmenv_servers = doc
-        .get("mcpServers")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let (llmenv_servers, nulled_keys) = llmenv_server_set(mcps, native)?;
 
     // Read previously-owned server names from the companion tracking file.
     let owned_path = out.join(CLAUDE_JSON_OWNED_SERVERS_FILE);
@@ -760,58 +761,116 @@ fn merge_mcp_into_claude_json(
         );
     };
 
-    // Collect current server names before consuming `llmenv_servers` in the
-    // loop below — the companion file write needs them afterward.
-    let current_names: Vec<String> = llmenv_servers.keys().cloned().collect();
-
-    let servers_val = obj
-        .entry("mcpServers")
-        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-    match servers_val.as_object_mut() {
-        Some(servers_obj) => {
-            // Prune previously-owned servers no longer in the current set.
-            for stale_name in &previously_owned {
-                if !current_names.contains(stale_name) {
-                    servers_obj.remove(stale_name.as_str());
-                }
-            }
-            // Upsert current servers, preserving runtime-added sub-keys.
-            for (name, mut entry) in llmenv_servers {
-                if let Some(existing) = servers_obj.get(&name).and_then(|v| v.as_object())
-                    && let Some(new_obj) = entry.as_object_mut()
-                {
-                    carry_runtime_keys(existing, new_obj, nulled_keys.get(&name));
-                }
-                servers_obj.insert(name, entry);
-            }
-        }
-        // Foreign `mcpServers` was a non-object (malformed). Replace it with
-        // llmenv's set rather than error — the servers key is llmenv's domain.
-        None => {
-            *servers_val = serde_json::Value::Object(llmenv_servers.clone());
-        }
-    }
+    let current_names = merge_servers(obj, llmenv_servers, &previously_owned, &nulled_keys);
 
     crate::paths::write_user_file_atomic(&path, serde_json::to_string_pretty(&claude)?.as_bytes())?;
 
-    // Write companion file with current owned server names.
-    if current_names.is_empty() {
-        match std::fs::remove_file(&owned_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => eprintln!(
+    write_owned_servers(&owned_path, &current_names)
+}
+
+/// The top-level keys that a native overlay nulled, for each server name.
+type NulledKeys = std::collections::HashMap<String, std::collections::HashSet<String>>;
+
+/// Build llmenv's server set, overlay the native fragment so engine-only entries merge in, and
+/// report the top-level keys that the overlay nulled (#1270). Only `mcpServers` is carried into
+/// `.claude.json`.
+fn llmenv_server_set(
+    mcps: &[ResolvedMcp],
+    native: Option<&serde_yaml::Value>,
+) -> anyhow::Result<(serde_json::Map<String, serde_json::Value>, NulledKeys)> {
+    let servers = build_mcp_servers(mcps)?;
+    let mut doc = json!({ "mcpServers": servers });
+    overlay_native(&mut doc, native)?;
+    let nulled_keys = nulled_server_keys(&doc);
+    // A native null must delete the key rather than persist an explicit JSON null.
+    super::strip_json_nulls(&mut doc);
+    let servers = doc
+        .get("mcpServers")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    Ok((servers, nulled_keys))
+}
+
+/// The top-level keys that the native overlay nulled in each server entry.
+fn nulled_server_keys(doc: &serde_json::Value) -> NulledKeys {
+    doc.get("mcpServers")
+        .and_then(|v| v.as_object())
+        .map(|servers| {
+            servers
+                .iter()
+                .filter_map(|(name, entry)| {
+                    let nulls: std::collections::HashSet<String> = entry
+                        .as_object()?
+                        .iter()
+                        .filter(|(_, v)| v.is_null())
+                        .map(|(k, _)| k.clone())
+                        .collect();
+                    (!nulls.is_empty()).then(|| (name.clone(), nulls))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Upsert llmenv's servers into `obj`, prune the ones llmenv no longer writes, and return the
+/// names that it now owns.
+fn merge_servers(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    llmenv_servers: serde_json::Map<String, serde_json::Value>,
+    previously_owned: &std::collections::BTreeSet<String>,
+    nulled_keys: &NulledKeys,
+) -> Vec<String> {
+    // Collect the current names before consuming `llmenv_servers` below.
+    let current_names: Vec<String> = llmenv_servers.keys().cloned().collect();
+    let servers_val = obj
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+    let Some(servers_obj) = servers_val.as_object_mut() else {
+        // Foreign `mcpServers` was a non-object (malformed). Replace it with llmenv's set rather
+        // than error — the servers key is llmenv's domain.
+        *servers_val = serde_json::Value::Object(llmenv_servers);
+        return current_names;
+    };
+    // Prune previously-owned servers no longer in the current set.
+    for stale_name in previously_owned {
+        if !current_names.contains(stale_name) {
+            servers_obj.remove(stale_name.as_str());
+        }
+    }
+    // Upsert current servers, preserving runtime-added sub-keys.
+    for (name, mut entry) in llmenv_servers {
+        if let Some(existing) = servers_obj.get(&name).and_then(|v| v.as_object())
+            && let Some(new_obj) = entry.as_object_mut()
+        {
+            carry_runtime_keys(existing, new_obj, nulled_keys.get(&name));
+        }
+        servers_obj.insert(name, entry);
+    }
+    current_names
+}
+
+/// Write the companion file that lists the server names that llmenv owns, or remove it when the
+/// list is empty.
+fn write_owned_servers(owned_path: &Path, current_names: &[String]) -> anyhow::Result<()> {
+    if !current_names.is_empty() {
+        crate::paths::write_owner_only_atomic(
+            owned_path,
+            serde_json::to_string_pretty(current_names)?.as_bytes(),
+        )?;
+        return Ok(());
+    }
+    match std::fs::remove_file(owned_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => {
+            eprintln!(
                 "warning: cannot remove the stale owned MCP server tracking file {}: {e}",
                 owned_path.display(),
-            ),
+            );
+            Ok(())
         }
-    } else {
-        crate::paths::write_owner_only_atomic(
-            &owned_path,
-            serde_json::to_string_pretty(&current_names)?.as_bytes(),
-        )?;
     }
-
-    Ok(())
 }
 
 /// Read the llmenv-owned MCP server tracking companion file.
@@ -893,14 +952,7 @@ pub(crate) fn starting_permission_mode(
             _ => {
                 return Err(format!(
                     "permissions.defaultMode must be a string, got {}",
-                    match default_mode {
-                        serde_json::Value::Null => "null",
-                        serde_json::Value::Bool(_) => "boolean",
-                        serde_json::Value::Number(_) => "number",
-                        serde_json::Value::String(_) => "string",
-                        serde_json::Value::Array(_) => "array",
-                        serde_json::Value::Object(_) => "object",
-                    }
+                    json_type_name(default_mode)
                 ));
             }
         }
@@ -925,6 +977,18 @@ pub(crate) fn starting_permission_mode(
         "auto".to_string(),
         "Claude Code 2.1.283+ built-in default for interactive sessions (claude -p starts in default)",
     ))
+}
+
+/// The JSON name of a value's type, for an error that names what it found.
+fn json_type_name(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
 }
 
 // write_first_class_skills, validate_skills, validate_skill_frontmatter, and
@@ -968,47 +1032,64 @@ fn generate_installed_plugins_json(
     // for display only, not for any functional decision.
     let now = "1970-01-01T00:00:00.000Z";
 
-    let mut existing: serde_json::Map<String, serde_json::Value> = match std::fs::read(&path) {
-        Ok(raw) => serde_json::from_slice(&raw).with_context(|| {
-            format!(
-                "existing {} is not valid JSON; refusing to overwrite (would \
-                 destroy plugin version pins). Fix or remove the file and re-run.",
-                path.display()
-            )
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(e) => anyhow::bail!("reading {}: {e}", path.display()),
-    };
+    let mut existing = read_installed_plugins(&path)?;
 
     let entries = existing.entry("plugins").or_insert_with(|| json!({}));
     let map = entries
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("installed_plugins.json: `plugins` is not an object"))?;
 
-    for p in plugins {
-        let Some(install_path) = &p.install_path else {
-            continue;
-        };
-        let sha = p.git_commit_sha.as_deref().unwrap_or_default();
-        let version = if sha.len() >= 12 { &sha[..12] } else { sha };
-        let key = format!("{}@{}", p.plugin, p.marketplace);
-        map.insert(
-            key,
-            json!([{
-                "scope": "user",
-                "installPath": install_path,
-                "version": version,
-                "installedAt": now,
-                "lastUpdated": now,
-                "gitCommitSha": sha,
-            }]),
-        );
+    for plugin in plugins {
+        if let Some((key, entry)) = installed_plugin_entry(plugin, now) {
+            map.insert(key, entry);
+        }
     }
 
     existing.insert("version".into(), json!(2));
     let json_str = serde_json::to_string_pretty(&serde_json::Value::Object(existing))?;
     crate::paths::write_user_file_atomic(&path, json_str.as_bytes())
         .with_context(|| format!("writing {}", path.display()))
+}
+
+/// Read `installed_plugins.json`, or start an empty document when it does not exist. An existing
+/// file that is not valid JSON is an error, so llmenv never destroys plugin version pins.
+fn read_installed_plugins(
+    path: &Path,
+) -> anyhow::Result<serde_json::Map<String, serde_json::Value>> {
+    match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw).with_context(|| {
+            format!(
+                "existing {} is not valid JSON; refusing to overwrite (would \
+                 destroy plugin version pins). Fix or remove the file and re-run.",
+                path.display()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(e) => anyhow::bail!("reading {}: {e}", path.display()),
+    }
+}
+
+/// The `installed_plugins.json` key and entry of one external plugin, or `None` when it has no
+/// install path.
+fn installed_plugin_entry(
+    plugin: &crate::plugins::resolve::ResolvedPlugin,
+    now: &str,
+) -> Option<(String, serde_json::Value)> {
+    let install_path = plugin.install_path.as_ref()?;
+    let sha = plugin.git_commit_sha.as_deref().unwrap_or_default();
+    let version = if sha.len() >= 12 { &sha[..12] } else { sha };
+    let key = format!("{}@{}", plugin.plugin, plugin.marketplace);
+    Some((
+        key,
+        json!([{
+            "scope": "user",
+            "installPath": install_path,
+            "version": version,
+            "installedAt": now,
+            "lastUpdated": now,
+            "gitCommitSha": sha,
+        }]),
+    ))
 }
 
 /// Name of the synthetic skills-directory plugin (#556) that carries `lsp:`
@@ -1369,103 +1450,116 @@ fn reconcile_settings(
     prev_owned_hooks: Option<&serde_json::Value>,
     prev_plugin_paths: Option<&serde_json::Value>,
 ) -> anyhow::Result<serde_json::Value> {
-    let existing = match std::fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(value) => Some(value),
-            Err(e) => {
-                quarantine_unparseable_settings(path, &e)?;
-                None
-            }
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(anyhow::anyhow!(
-                "reading existing settings.json {}: {e}",
-                path.display()
-            ));
-        }
-    };
-
-    // No prior file (strict mode, or first version-mode render): llmenv's doc is
-    // the whole truth.
-    let Some(mut merged) = existing else {
+    // No prior file (strict mode, or first version-mode render): llmenv's doc is the whole truth.
+    let Some(mut merged) = read_existing_settings(path)? else {
         return Ok(fresh);
     };
-    // A non-object on disk (corrupt/hand-edited) can't carry foreign keys worth
-    // preserving — llmenv's render wins outright.
+    // A non-object on disk (corrupt/hand-edited) can't carry foreign keys worth preserving.
     let Some(merged_obj) = merged.as_object_mut() else {
         return Ok(fresh);
     };
-    let fresh_obj = match &fresh {
-        serde_json::Value::Object(o) => o,
+    let serde_json::Value::Object(fresh_obj) = &fresh else {
         // llmenv always renders an object; defend against a future change.
-        _ => return Ok(fresh),
+        return Ok(fresh);
     };
 
-    for key in LLMENV_OWNED_SETTINGS_KEYS {
-        match fresh_obj.get(key) {
-            Some(fresh_val) if key == "hooks" => {
-                // Union so a plugin's foreign hook entries survive; dedup keeps
-                // llmenv's own entries from piling up across re-renders.
-                // merge_json mutates in-place via &mut; the Option result is
-                // intentionally discarded after the mutation completes.
-                merged_obj
-                    .get_mut(key)
-                    .map(|v| {
-                        // #991: before unioning, drop any on-disk hook that llmenv
-                        // rendered last time (prev_owned) but not this time — a
-                        // hook removed from config must disappear, not linger via
-                        // the union. Foreign hooks (never in prev_owned) are kept.
-                        purge_stale_owned_hooks(v, prev_owned_hooks, fresh_val);
-                        // #1793: a plugin's self-registered hook, remembered from
-                        // when the plugin was still enabled, must not survive
-                        // once the plugin drops out of `enabledPlugins`.
-                        purge_hooks_from_disabled_plugins(
-                            v,
-                            prev_plugin_paths,
-                            fresh_obj.get("enabledPlugins"),
-                        );
-                        merge_json(v, fresh_val.clone());
-                        // merge_json only dedups byte-identical entries; entries
-                        // differing by null-vs-absent keys need the strip-then-
-                        // dedup pass to converge across render generations (#977).
-                        dedup_hooks_doc(v);
-                    })
-                    .or_else(|| {
-                        merged_obj.insert(key.to_string(), fresh_val.clone());
-                        Some(())
-                    });
-            }
-            Some(fresh_val) => {
-                // Authoritative replace.
-                merged_obj.insert(key.to_string(), fresh_val.clone());
-            }
-            None => {
-                // llmenv rendered nothing for this owned key this round → drop
-                // any stale value so removals (e.g. all plugins removed) clear.
-                merged_obj.remove(key);
-            }
-        }
-    }
+    merge_owned_settings(merged_obj, fresh_obj, prev_owned_hooks, prev_plugin_paths);
 
     // Before v3.12.0 llmenv rendered `advisorSize`, which Claude Code never read (#2409). The key
-    // is no longer owned, so clear the stale copy here; the passthrough loop below restores it
-    // if `native.claude_code` sets it on purpose.
+    // is no longer owned, so clear the stale copy here; the passthrough loop restores it if
+    // `native.claude_code` sets it on purpose.
     if merged_obj.remove("advisorSize").is_some() {
         tracing::info!("removed stale advisorSize from settings.json; llmenv renders advisorModel");
     }
 
-    // Native passthrough keys: any key llmenv computed into `fresh` (e.g. via
-    // overlay_native) that is not a modeled-feature key gets written through on
-    // every render. Plugin-foreign keys that are on disk but absent from `fresh`
-    // are left untouched — they aren't touched by this loop.
+    passthrough_native_keys(merged_obj, fresh_obj);
+
+    Ok(merged)
+}
+
+/// Read the existing `settings.json`, or `None` when it does not exist. An unparseable file is
+/// moved aside, and `None` is returned, so llmenv's render wins.
+fn read_existing_settings(path: &Path) -> anyhow::Result<Option<serde_json::Value>> {
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => {
+                quarantine_unparseable_settings(path, &e)?;
+                Ok(None)
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow::anyhow!(
+            "reading existing settings.json {}: {e}",
+            path.display()
+        )),
+    }
+}
+
+/// Merge each key that llmenv owns into the on-disk settings.
+fn merge_owned_settings(
+    merged_obj: &mut serde_json::Map<String, serde_json::Value>,
+    fresh_obj: &serde_json::Map<String, serde_json::Value>,
+    prev_owned_hooks: Option<&serde_json::Value>,
+    prev_plugin_paths: Option<&serde_json::Value>,
+) {
+    for key in LLMENV_OWNED_SETTINGS_KEYS {
+        match fresh_obj.get(key) {
+            Some(fresh_val) if key == "hooks" => merge_hooks_value(
+                merged_obj,
+                key,
+                fresh_val,
+                fresh_obj,
+                prev_owned_hooks,
+                prev_plugin_paths,
+            ),
+            // Authoritative replace.
+            Some(fresh_val) => {
+                merged_obj.insert(key.to_string(), fresh_val.clone());
+            }
+            // llmenv rendered nothing for this owned key this round, so drop any stale value.
+            None => {
+                merged_obj.remove(key);
+            }
+        }
+    }
+}
+
+/// Union the hooks of the render into the on-disk hooks, after removing the ones that llmenv no
+/// longer renders (#991, #1793, #977).
+fn merge_hooks_value(
+    merged_obj: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    fresh_val: &serde_json::Value,
+    fresh_obj: &serde_json::Map<String, serde_json::Value>,
+    prev_owned_hooks: Option<&serde_json::Value>,
+    prev_plugin_paths: Option<&serde_json::Value>,
+) {
+    let Some(existing) = merged_obj.get_mut(key) else {
+        merged_obj.insert(key.to_string(), fresh_val.clone());
+        return;
+    };
+    // #991: drop any on-disk hook that llmenv rendered last time but not this time. Foreign hooks
+    // (never in prev_owned) are kept.
+    purge_stale_owned_hooks(existing, prev_owned_hooks, fresh_val);
+    // #1793: a plugin's self-registered hook must not survive once the plugin is disabled.
+    purge_hooks_from_disabled_plugins(existing, prev_plugin_paths, fresh_obj.get("enabledPlugins"));
+    merge_json(existing, fresh_val.clone());
+    // merge_json only dedups byte-identical entries; the strip-then-dedup pass converges entries
+    // that differ by null-vs-absent keys across render generations (#977).
+    dedup_hooks_doc(existing);
+}
+
+/// Write through the keys that llmenv computed but does not model, such as a `native` fragment.
+fn passthrough_native_keys(
+    merged_obj: &mut serde_json::Map<String, serde_json::Value>,
+    fresh_obj: &serde_json::Map<String, serde_json::Value>,
+) {
     for (key, val) in fresh_obj {
         if !LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
             merged_obj.insert(key.clone(), val.clone());
         }
     }
-
-    Ok(merged)
 }
 
 /// Normalize a hook entry for equality comparison — a clone with null-valued
@@ -1512,31 +1606,7 @@ fn purge_hooks_from_disabled_plugins(
         .map(|m| m.keys().map(String::as_str).collect())
         .unwrap_or_default();
 
-    // Only a plugin no longer in the enabled set is a purge candidate; its
-    // remembered directory is where a stale self-registered hook would live.
-    // A remembered path that no longer canonicalizes (the plugin's cache was
-    // pruned) is silently dropped rather than blocking the purge for every
-    // other still-traceable plugin.
-    let disabled_roots: Vec<PathBuf> = prev_paths
-        .iter()
-        .filter(|(id, _)| !enabled_set.contains(id.as_str()))
-        .filter_map(|(id, path)| {
-            let path = path.as_str()?;
-            match Path::new(path).canonicalize() {
-                Ok(root) => Some(root),
-                Err(e) => {
-                    tracing::debug!(
-                        plugin = %id,
-                        path,
-                        error = %e,
-                        "remembered plugin install path no longer resolves; \
-                         its hooks won't be traced this round"
-                    );
-                    None
-                }
-            }
-        })
-        .collect();
+    let disabled_roots = disabled_plugin_roots(prev_paths, &enabled_set);
     if disabled_roots.is_empty() {
         return;
     }
@@ -1565,6 +1635,38 @@ fn purge_hooks_from_disabled_plugins(
             });
             !hooks.is_empty()
         });
+    }
+}
+
+/// The remembered folders of the plugins that are no longer enabled. A folder that no longer
+/// canonicalizes (the plugin's cache was pruned) is dropped, so it does not block the purge for
+/// the other plugins.
+fn disabled_plugin_roots(
+    prev_paths: &serde_json::Map<String, serde_json::Value>,
+    enabled_set: &std::collections::HashSet<&str>,
+) -> Vec<PathBuf> {
+    prev_paths
+        .iter()
+        .filter(|(id, _)| !enabled_set.contains(id.as_str()))
+        .filter_map(|(id, path)| resolved_plugin_root(id, path))
+        .collect()
+}
+
+/// The canonical folder of one remembered plugin path, or `None` when it no longer resolves.
+fn resolved_plugin_root(id: &str, path: &serde_json::Value) -> Option<PathBuf> {
+    let path = path.as_str()?;
+    match Path::new(path).canonicalize() {
+        Ok(root) => Some(root),
+        Err(e) => {
+            tracing::debug!(
+                plugin = %id,
+                path,
+                error = %e,
+                "remembered plugin install path no longer resolves; \
+                 its hooks won't be traced this round"
+            );
+            None
+        }
     }
 }
 
@@ -1764,30 +1866,51 @@ fn apply_mcp_tier_permissions(
     native: &NativeCover<'_>,
 ) {
     for (tools, tier) in tiers {
-        let action = match tier_action(tier, overrides) {
-            crate::config::McpPermissionAction::Allow => PermissionAction::Allow,
-            crate::config::McpPermissionAction::Ask => PermissionAction::Ask,
-            crate::config::McpPermissionAction::Deny => PermissionAction::Deny,
-        };
-        let bucket = match action {
-            PermissionAction::Allow => &mut *buckets.allow,
-            PermissionAction::Ask => &mut *buckets.ask,
-            PermissionAction::Deny => &mut *buckets.deny,
-        };
+        let action = tier_action_for(tier, overrides);
+        let bucket = action_bucket(buckets, action);
         for t in tools {
             let rendered = format!("{prefix}{t}");
-            let suppressed = match action {
-                PermissionAction::Allow => {
-                    native.deny.contains(rendered.as_str())
-                        || native.ask.contains(rendered.as_str())
-                }
-                PermissionAction::Ask => native.deny.contains(rendered.as_str()),
-                PermissionAction::Deny => false,
-            };
-            if !suppressed {
+            if !suppressed_by_native(action, &rendered, native) {
                 bucket.push(rendered);
             }
         }
+    }
+}
+
+/// The permission action of one MCP tier, from the overrides or the tier default.
+fn tier_action_for(
+    tier: McpTier,
+    overrides: Option<&crate::config::McpPermissions>,
+) -> PermissionAction {
+    match tier_action(tier, overrides) {
+        crate::config::McpPermissionAction::Allow => PermissionAction::Allow,
+        crate::config::McpPermissionAction::Ask => PermissionAction::Ask,
+        crate::config::McpPermissionAction::Deny => PermissionAction::Deny,
+    }
+}
+
+/// The bucket that holds the rules of `action`.
+fn action_bucket<'a>(
+    buckets: &'a mut PermBuckets<'_>,
+    action: PermissionAction,
+) -> &'a mut Vec<String> {
+    match action {
+        PermissionAction::Allow => buckets.allow,
+        PermissionAction::Ask => buckets.ask,
+        PermissionAction::Deny => buckets.deny,
+    }
+}
+
+/// Whether a native deny or ask rule already covers `rendered`.
+fn suppressed_by_native(
+    action: PermissionAction,
+    rendered: &str,
+    native: &NativeCover<'_>,
+) -> bool {
+    match action {
+        PermissionAction::Allow => native.deny.contains(rendered) || native.ask.contains(rendered),
+        PermissionAction::Ask => native.deny.contains(rendered),
+        PermissionAction::Deny => false,
     }
 }
 

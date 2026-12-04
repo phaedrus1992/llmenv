@@ -1202,19 +1202,7 @@ fn run_regenerate() -> anyhow::Result<()> {
 
     // Collect firing bundles (same logic as run_export)
     let firing: Vec<&Bundle> = firing_bundles(&config.bundle, &active, None);
-
-    eprintln!(
-        "  Tags: {}",
-        active.tags.iter().cloned().collect::<Vec<_>>().join(", ")
-    );
-    eprintln!(
-        "  Bundles: {}",
-        firing
-            .iter()
-            .map(|b| b.name.clone())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    print_active_scope(&active, &firing);
 
     // Materialize the config for every installed adapter, same PATH-gating as
     // run_export (#543) — a machine without a given tool sees zero behavior change.
@@ -1230,53 +1218,8 @@ fn run_regenerate() -> anyhow::Result<()> {
         "warning:",
     );
 
-    let mut materialized_any = false;
-    let mut failed_adapters: Vec<&str> = Vec::new();
-    for adapter in installed_adapters(&config) {
-        let result = match &shared_manifest {
-            Some((m, cache_root)) => {
-                let mut cloned = m.clone();
-                materialize_from_manifest(
-                    adapter.as_ref(),
-                    &mut cloned,
-                    cache_root,
-                    &active,
-                    &config,
-                    false,
-                )
-            }
-            None => {
-                crate::throttle::store_active_throttle(None)?;
-                Ok(None)
-            }
-        };
-
-        match result {
-            Ok(Some((cache_path, _))) => {
-                materialized_any = true;
-                eprintln!(
-                    "✓ Regenerated {} config at {}",
-                    adapter.name(),
-                    cache_path.display()
-                );
-            }
-            Ok(None) => {
-                tracing::debug!(
-                    adapter = adapter.name(),
-                    "no bundle content directories — skipping materialize"
-                );
-            }
-            // Non-fatal (#543): same rationale as run_export — one adapter's
-            // failure must not prevent other adapters from regenerating.
-            Err(e) => {
-                failed_adapters.push(adapter.name());
-                eprintln!(
-                    "warning: {} adapter regeneration failed (skipping): {e:#}",
-                    adapter.name()
-                );
-            }
-        }
-    }
+    let (materialized_any, failed_adapters) =
+        regenerate_adapters(&config, &active, &shared_manifest)?;
 
     crate::export_trace::emit_phase_trace(
         "regenerate",
@@ -1299,33 +1242,113 @@ fn run_regenerate() -> anyhow::Result<()> {
     // otherwise the per-adapter warning scrolls past above a `✓` line and the
     // user is told everything worked while one engine keeps its stale config.
     // (`llmenv export` deliberately does not do this; see `run_export`.)
-    if !failed_adapters.is_empty() {
-        // Some engines may still have been regenerated, and those need a reload
-        // just as much as on a clean run — say so before failing.
-        if materialized_any {
-            eprintln!("\n  Restart your shell session or source the config to load changes.");
-        }
-        anyhow::bail!(
-            "adapter regeneration failed for: {}. See the warnings above — each of those \
-             engines kept its previous config.{}",
-            failed_adapters.join(", "),
-            if materialized_any {
-                " Every other adapter was regenerated normally."
-            } else {
-                ""
-            }
-        );
-    }
-    if materialized_any {
-        eprintln!("\n  Restart your shell session or source the config to load changes.");
-    } else {
-        eprintln!("✓ No bundle content to materialize");
-    }
+    report_regenerate_result(materialized_any, &failed_adapters)?;
 
     // Auto-prune: TTL-based memory retention pass after materialization (#270)
     crate::memory::auto_prune::auto_prune_if_enabled(&config, &config_dir, &active);
 
     Ok(())
+}
+
+/// Print the tags and bundles that fired, so a regenerate names what it renders.
+fn print_active_scope(active: &ActiveScopes, firing: &[&Bundle]) {
+    eprintln!(
+        "  Tags: {}",
+        active.tags.iter().cloned().collect::<Vec<_>>().join(", ")
+    );
+    eprintln!(
+        "  Bundles: {}",
+        firing
+            .iter()
+            .map(|b| b.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
+
+/// Materialize every installed adapter, and report the names of the ones that failed. One
+/// adapter's failure must not prevent the others from regenerating (#543).
+fn regenerate_adapters(
+    config: &Config,
+    active: &ActiveScopes,
+    shared_manifest: &Option<(MergedManifest, PathBuf)>,
+) -> anyhow::Result<(bool, Vec<String>)> {
+    if shared_manifest.is_none() {
+        crate::throttle::store_active_throttle(None)?;
+    }
+    let mut materialized_any = false;
+    let mut failed: Vec<String> = Vec::new();
+    for adapter in installed_adapters(config) {
+        match materialize_one_adapter(adapter.as_ref(), shared_manifest, active, config) {
+            Ok(Some((cache_path, _))) => {
+                materialized_any = true;
+                eprintln!(
+                    "✓ Regenerated {} config at {}",
+                    adapter.name(),
+                    cache_path.display()
+                );
+            }
+            Ok(None) => {
+                tracing::debug!(
+                    adapter = adapter.name(),
+                    "no bundle content directories — skipping materialize"
+                );
+            }
+            Err(e) => {
+                failed.push(adapter.name().to_string());
+                eprintln!(
+                    "warning: {} adapter regeneration failed (skipping): {e:#}",
+                    adapter.name()
+                );
+            }
+        }
+    }
+    Ok((materialized_any, failed))
+}
+
+/// Materialize one adapter from the shared manifest. `None` when the manifest has no content.
+fn materialize_one_adapter(
+    adapter: &dyn AgentAdapter,
+    shared_manifest: &Option<(MergedManifest, PathBuf)>,
+    active: &ActiveScopes,
+    config: &Config,
+) -> anyhow::Result<Option<Materialized>> {
+    let Some((manifest, cache_root)) = shared_manifest else {
+        return Ok(None);
+    };
+    let mut cloned = manifest.clone();
+    materialize_from_manifest(adapter, &mut cloned, cache_root, active, config, false)
+}
+
+/// Report the result of a regenerate. A partial failure is still a failure (#1346), because the
+/// command is explicit and one-shot.
+fn report_regenerate_result(
+    materialized_any: bool,
+    failed_adapters: &[String],
+) -> anyhow::Result<()> {
+    if failed_adapters.is_empty() {
+        if materialized_any {
+            eprintln!("\n  Restart your shell session or source the config to load changes.");
+        } else {
+            eprintln!("✓ No bundle content to materialize");
+        }
+        return Ok(());
+    }
+    // Some engines may still have been regenerated, and those need a reload just as much as on a
+    // clean run, so say so before failing.
+    if materialized_any {
+        eprintln!("\n  Restart your shell session or source the config to load changes.");
+    }
+    anyhow::bail!(
+        "adapter regeneration failed for: {}. See the warnings above — each of those \
+         engines kept its previous config.{}",
+        failed_adapters.join(", "),
+        if materialized_any {
+            " Every other adapter was regenerated normally."
+        } else {
+            ""
+        }
+    )
 }
 
 type Materialized = (PathBuf, Vec<(String, String)>);
@@ -1420,108 +1443,16 @@ fn materialize_from_manifest(
     config: &Config,
     compress: bool,
 ) -> anyhow::Result<Option<Materialized>> {
-    // Filter skills and lsp entries by active tags — mirror the mcp resolution
-    // model: empty `when` means always active; non-empty must intersect active.tags.
     let tags = &active.tags;
-    manifest
-        .capabilities
-        .skills
-        .retain(|s| tag_active(&s.when, tags));
-    manifest
-        .capabilities
-        .lsp
-        .retain(|l| tag_active(&l.when, tags));
-    manifest
-        .capabilities
-        .output_styles
-        .retain(|o| tag_active(&o.when, tags));
-
-    // Dedup skills by name: two bundles contributing the same-named skill with
-    // different source paths would collide in write_first_class_skills. First
-    // bundle wins (retain visits in order; skip later duplicates by name).
-    let mut seen_skill_names = std::collections::HashSet::new();
-    manifest
-        .capabilities
-        .skills
-        .retain(|s| seen_skill_names.insert(s.name.clone()));
-
-    // Dedup output styles by name for the same reason skills are deduped —
-    // two bundles contributing the same-named style would collide on the
-    // materialized file/directory name (#1130).
-    let mut seen_style_names = std::collections::HashSet::new();
-    manifest
-        .capabilities
-        .output_styles
-        .retain(|o| seen_style_names.insert(o.name.clone()));
-
-    // #1130 (security-audit): a style name colliding with a first-class
-    // skill or a reserved built-in skill name would otherwise silently
-    // overwrite (Crush) or be silently dropped by (opencode) that skill on
-    // the generated-skill fallback path — engine-divergent and
-    // order-dependent, since each adapter writes styles and skills in a
-    // different sequence. Reject at materialize time instead of letting it
-    // resolve silently per engine. Doesn't cover plugin-projected skill
-    // names — those are resolved independently, per adapter, from on-disk
-    // plugin content not available here; see #1333's
-    // `output_styles::reject_plugin_skill_collisions`, called from each
-    // fallback adapter's `materialize` instead.
-    //
-    // Compared case-insensitively (#1333 security-audit): both render to a
-    // single directory entry under `skills/<name>/`, which collides on a
-    // case-insensitive filesystem (macOS, Windows) even when the two names
-    // differ in case.
-    let reserved_skill_names: std::collections::HashSet<String> = [
-        "llmenv",
-        crate::adapter::claude_code::LSP_PLUGIN_NAME,
-        "diagnose",
-    ]
-    .into_iter()
-    .map(str::to_lowercase)
-    .collect();
-    let seen_skill_names_lower: std::collections::HashSet<String> =
-        seen_skill_names.iter().map(|s| s.to_lowercase()).collect();
-    for style in &manifest.capabilities.output_styles {
-        let style_name_lower = style.name.to_lowercase();
-        if reserved_skill_names.contains(&style_name_lower)
-            || seen_skill_names_lower.contains(&style_name_lower)
-        {
-            anyhow::bail!(
-                "output style '{}' collides with an existing skill name (case-insensitive); \
-                 rename the style to avoid silently overwriting or being shadowed by that \
-                 skill on adapters with no native output-style concept (Crush, opencode)",
-                style.name
-            );
-        }
-    }
-
-    // Store resolved throttle (top-level + bundle) for hook retrieval.
-    if let Err(e) = crate::throttle::store_active_throttle(manifest.throttle.as_ref()) {
-        tracing::warn!(
-            "failed to store throttle state, so hooks read a stale throttle: {e}. Fix: check that the state folder is writable."
-        );
-    }
-
-    // Apply compression if requested: strip trailing whitespace and collapse triple blank lines.
+    let seen_skill_names = filter_manifest_capabilities(manifest, tags);
+    reject_style_skill_collisions(manifest, &seen_skill_names)?;
+    store_throttle(manifest);
     if compress {
+        // Strip trailing whitespace and collapse triple blank lines.
         manifest.agents_md = compress_agents_md(&manifest.agents_md);
     }
 
-    // The selection *shape* (#246) addresses the folder in loose/normal mode:
-    // active tags ∪ directly-enabled bundles. Bundles come from active scopes'
-    // `enable_bundles` (the manually-forced selection), minus anything a scope
-    // disables via `disable_bundles` (#194) — a disabled name isn't actually
-    // selected, so it must not alias two different disable states into one
-    // cache folder. Kept separate from tags so the two namespaces can't alias
-    // into one shape.
-    let disabled_for_shape = marker_disabled_bundle_names(active);
-    let bundles: BTreeSet<String> = active
-        .scopes
-        .iter()
-        .flat_map(|s| s.enable_bundles.iter().cloned())
-        .filter(|name| !disabled_for_shape.contains(name))
-        .collect();
-    let shape = crate::materialize::cache::shape(tags, &bundles);
-
+    let (bundles, shape) = selection_shape(active, tags);
     let adapter_root = cache_root.join(adapter.name());
     let rendered = crate::materialize::materialize_with_mode(
         manifest,
@@ -1531,22 +1462,10 @@ fn materialize_from_manifest(
     )?;
     let cache_path = rendered.path;
 
-    // Read the pre-existing manifest dotfile (if any) before write_cache_manifest
-    // overwrites it below — its content_hash is the "booted" hash (#836 Task 11),
-    // mirroring how `llmenv check-stale` reads CLAUDE_CONFIG_DIR's manifest.
-    // Threaded into write_cache_manifest below instead of read a second time
-    // there — nothing writes this dotfile in between.
+    // Read the pre-existing manifest dotfile (if any) before `write_post_materialize`
+    // overwrites it: its content_hash is the "booted" hash (#836 Task 11).
     let previous_manifest = crate::materialize::manifest::CacheManifest::read(&cache_path);
-    let booted_hash = match &previous_manifest {
-        Ok(manifest) => manifest.as_ref().map(|m| m.content_hash.clone()),
-        Err(e) => {
-            tracing::warn!(
-                "could not read cache manifest at {}: {e}",
-                cache_path.display()
-            );
-            None
-        }
-    };
+    let booted_hash = booted_hash(&previous_manifest, &cache_path);
 
     // Run the adapter writer — materialize writes each adapter's native config
     // layout (CLAUDE.md/settings.json for Claude Code, crush.json for Crush, etc).
@@ -1572,51 +1491,173 @@ fn materialize_from_manifest(
         adapter_owned: &adapter_owned,
     })?;
 
-    // Compute the state dir (stable sibling of the hashed config dir) and pass
-    // both to the adapter so it can set per-hash temp vars (#630) and durable
-    // plugin/env-var relocation vars (#632 / #175 / #490).
-    let state_dir = crate::materialize::state::state_dir(&adapter_root);
-    let mut env_vars = adapter.env_vars(&cache_path, &state_dir)?;
+    let env_vars = collect_env_vars(adapter, manifest, config, &adapter_root, &cache_path)?;
+    Ok(Some((cache_path, env_vars)))
+}
+
+/// The env vars that the adapter wants exported: the adapter's own, the Claude Code version, the
+/// bundle `env` map, and the durable state folders of Claude Code.
+fn collect_env_vars(
+    adapter: &dyn AgentAdapter,
+    manifest: &MergedManifest,
+    config: &Config,
+    adapter_root: &Path,
+    cache_path: &Path,
+) -> anyhow::Result<Vec<(String, String)>> {
+    // The state dir is a stable sibling of the hashed config dir, so the adapter can set
+    // per-hash temp vars (#630) and durable plugin/env-var relocation vars (#632 / #175 / #490).
+    let state_dir = crate::materialize::state::state_dir(adapter_root);
+    let mut env_vars = adapter.env_vars(cache_path, &state_dir)?;
     // Claude Code does not export its version to the hooks, so llmenv passes it (#2898).
     if adapter.name() == "claude-code" {
         env_vars.extend(crate::adapter::claude_code::version::env_vars());
     }
-
-    // Collect env vars from merged bundle Capabilities. Later contributors override
-    // earlier ones (enforced by the merge_capabilities function via precedence).
+    // A later contributor overrides an earlier one (enforced by merge_capabilities precedence).
     for (key, value) in &manifest.capabilities.env {
         env_vars.push((key.clone(), value.clone()));
     }
-
-    // Emit LLMENV_STATE_DIR plus each configured tool's relocation var, and
-    // create the dirs so tools find them on first run. This feature exists for
-    // tools that persist runtime state into CLAUDE_CONFIG_DIR (#175), so it's
-    // Claude Code-only: emitting it per-adapter would make LLMENV_STATE_DIR
-    // collide in the shared env-var map, with whichever adapter materializes
-    // last silently winning and pointing Claude at Crush's state dir (#543
-    // follow-up). Crush keeps its own dedicated CRUSH_GLOBAL_DATA from
-    // adapter.env_vars() above, unaffected by this gate.
-    // When context-mode is enabled (#490) inject CONTEXT_MODE_DATA_DIR as a
-    // synthetic StateTool so the store lands in the durable dir automatically.
     if adapter.name() == ClaudeCodeAdapter.name() {
-        let state_cfg = crate::materialize::state::effective_state_config(
-            &config.state,
-            config.context_mode_enabled(),
-        );
-        crate::materialize::state::ensure_state_dirs(&state_cfg, &state_dir)
-            .context("creating durable state directories")?;
-        env_vars.extend(crate::materialize::state::state_env_vars(
-            &state_cfg, &state_dir,
-        ));
-        inherit_claude_state(&adapter_root, &state_dir, &cache_path);
+        env_vars.extend(claude_state_env(
+            config,
+            adapter_root,
+            &state_dir,
+            cache_path,
+        )?);
     }
-
-    // Defense-in-depth (#67): validate var names at the source, not only at the
-    // final emission loop. A future emission path that doesn't route through
-    // run_export's validate step can't smuggle a name that would break the
-    // `export NAME=...` shell contract.
+    // Defense-in-depth (#67): validate var names at the source, not only at the final emission
+    // loop, so no path can smuggle a name that breaks the `export NAME=...` shell contract.
     reject_invalid_var_names(&env_vars)?;
-    Ok(Some((cache_path, env_vars)))
+    Ok(env_vars)
+}
+
+/// The durable state env vars of Claude Code, which are emitted for that engine only: emitting
+/// them per adapter would make LLMENV_STATE_DIR collide in the shared env-var map, and the last
+/// adapter to materialize would point every engine at its own state dir (#543 follow-up).
+/// Context-mode adds CONTEXT_MODE_DATA_DIR as a synthetic tool, so its store lands in the durable
+/// dir (#490).
+fn claude_state_env(
+    config: &Config,
+    adapter_root: &Path,
+    state_dir: &Path,
+    cache_path: &Path,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let state_cfg = crate::materialize::state::effective_state_config(
+        &config.state,
+        config.context_mode_enabled(),
+    );
+    crate::materialize::state::ensure_state_dirs(&state_cfg, state_dir)
+        .context("creating durable state directories")?;
+    inherit_claude_state(adapter_root, state_dir, cache_path);
+    Ok(crate::materialize::state::state_env_vars(
+        &state_cfg, state_dir,
+    ))
+}
+
+/// Filter the manifest capabilities by the active tags, and dedup the skills and output styles by
+/// name. Returns the skill names that remain.
+fn filter_manifest_capabilities(
+    manifest: &mut MergedManifest,
+    tags: &BTreeSet<String>,
+) -> HashSet<String> {
+    // Empty `when` means always active; a non-empty one must intersect the active tags.
+    manifest
+        .capabilities
+        .skills
+        .retain(|s| tag_active(&s.when, tags));
+    manifest
+        .capabilities
+        .lsp
+        .retain(|l| tag_active(&l.when, tags));
+    manifest
+        .capabilities
+        .output_styles
+        .retain(|o| tag_active(&o.when, tags));
+
+    // Two bundles that contribute the same name would collide on the materialized file or folder.
+    let mut seen_skill_names = HashSet::new();
+    manifest
+        .capabilities
+        .skills
+        .retain(|s| seen_skill_names.insert(s.name.clone()));
+    let mut seen_style_names = HashSet::new();
+    manifest
+        .capabilities
+        .output_styles
+        .retain(|o| seen_style_names.insert(o.name.clone()));
+    seen_skill_names
+}
+
+/// Reject an output style whose name collides with a skill name (#1130, #1333). The comparison is
+/// case-insensitive, because both render to one entry under `skills/<name>/`.
+fn reject_style_skill_collisions(
+    manifest: &MergedManifest,
+    seen_skill_names: &HashSet<String>,
+) -> anyhow::Result<()> {
+    let reserved: HashSet<String> = [
+        "llmenv",
+        crate::adapter::claude_code::LSP_PLUGIN_NAME,
+        "diagnose",
+    ]
+    .into_iter()
+    .map(str::to_lowercase)
+    .collect();
+    let seen_lower: HashSet<String> = seen_skill_names
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    for style in &manifest.capabilities.output_styles {
+        let style_lower = style.name.to_lowercase();
+        if reserved.contains(&style_lower) || seen_lower.contains(&style_lower) {
+            anyhow::bail!(
+                "output style '{}' collides with an existing skill name (case-insensitive); \
+                 rename the style to avoid silently overwriting or being shadowed by that \
+                 skill on adapters with no native output-style concept (Crush, opencode)",
+                style.name
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Store the resolved throttle for hook retrieval. A failure only costs a stale throttle, so it is
+/// logged and the render goes on.
+fn store_throttle(manifest: &MergedManifest) {
+    if let Err(e) = crate::throttle::store_active_throttle(manifest.throttle.as_ref()) {
+        tracing::warn!(
+            "failed to store throttle state, so hooks read a stale throttle: {e}. Fix: check that the state folder is writable."
+        );
+    }
+}
+
+/// The bundles that the shape names: the enabled bundles minus the disabled ones (#194, #246).
+fn selection_shape(active: &ActiveScopes, tags: &BTreeSet<String>) -> (BTreeSet<String>, String) {
+    let disabled = marker_disabled_bundle_names(active);
+    let bundles: BTreeSet<String> = active
+        .scopes
+        .iter()
+        .flat_map(|s| s.enable_bundles.iter().cloned())
+        .filter(|name| !disabled.contains(name))
+        .collect();
+    let shape = crate::materialize::cache::shape(tags, &bundles);
+    (bundles, shape)
+}
+
+/// The "booted" content hash of the cache folder, or `None` when its dotfile is absent or
+/// unreadable (#836 Task 11).
+fn booted_hash(
+    previous: &anyhow::Result<Option<crate::materialize::manifest::CacheManifest>>,
+    cache_path: &Path,
+) -> Option<String> {
+    match previous {
+        Ok(manifest) => manifest.as_ref().map(|m| m.content_hash.clone()),
+        Err(e) => {
+            tracing::warn!(
+                "could not read cache manifest at {}: {e}",
+                cache_path.display()
+            );
+            None
+        }
+    }
 }
 
 /// Build BundleRefs for firing bundles in scope-precedence order, merge them
@@ -1852,11 +1893,39 @@ fn build_manifest(
     if refs.is_empty() {
         return Ok(None);
     }
+    let mut manifest = manifest_from_refs(config, &refs)?;
+    let host_tags = active.non_project_tags();
+    resolve_manifest_mcps(&mut manifest, config, active, &host_tags)?;
 
+    let cache_root = PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
+    write_bundle_merge_cache(config, &refs, &manifest, &cache_root);
+    resolve_manifest_plugins(
+        &mut manifest,
+        config,
+        &cache_root,
+        &host_tags,
+        refresh_marketplaces,
+    )?;
+    resolve_manifest_throttle(&mut manifest, config, &host_tags)?;
+
+    manifest.session_log = config.session_log_resolved();
+    // Fold the root-level `config.features` into the merged manifest last, so the memory,
+    // throttle, and codebase_memory resolution above is not double-counted (#987).
+    manifest.capabilities.features = fold_root_features(
+        config.features.as_ref(),
+        manifest.capabilities.features.take(),
+    );
+    Ok(Some((manifest, cache_root)))
+}
+
+/// Merge the bundle refs, and chain the root-level lsp, skills, and output styles into the
+/// manifest capabilities (#661), as memory and throttle are.
+fn manifest_from_refs(
+    config: &Config,
+    refs: &[crate::merge::BundleRef],
+) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
-        crate::merge::merge(&config.capabilities, &config.native, &refs)?;
-
-    // Root-level lsp/skills: chain into manifest.capabilities (#661), mirroring memory/throttle.
+        crate::merge::merge(&config.capabilities, &config.native, refs)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
         .capabilities
@@ -1866,64 +1935,56 @@ fn build_manifest(
         .capabilities
         .output_styles
         .extend(config.output_styles.iter().cloned());
+    Ok(manifest)
+}
 
-    // Combine top-level memory + bundle-contributed memory for resolution.
-    let top_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
-    let bundle_memory = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
-    let mut all_memory: Vec<crate::config::Memory> = top_memory
-        .iter()
-        .chain(bundle_memory.iter())
-        .cloned()
-        .collect();
+/// Resolve the MCP servers of the manifest: the root and bundle entries, the project-scoped
+/// codebase_memory entries, and the cross-source name check.
+fn resolve_manifest_mcps(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    active: &ActiveScopes,
+    host_tags: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let mut all_memory: Vec<crate::config::Memory> = top_and_bundle(
+        config.features.as_ref().map(|f| f.memory.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.memory.as_slice()),
+    );
     crate::util::dedup(&mut all_memory);
 
-    // Combine host tables: bundle contributions first, top-level wins on collision.
+    // Bundle host contributions first; a top-level entry wins on collision.
     let mut all_host = manifest.capabilities.host.clone();
     for (k, v) in &config.host {
         all_host.insert(k.clone(), v.clone());
     }
 
-    // Non-project tags for host-level resolution — project-scoped tags must not
-    // leak into host plugin/MCP/throttle decisions (#696).
-    let host_tags = active.non_project_tags();
-
     manifest.mcps =
-        crate::mcp::resolve::resolve_mcps(&config.mcp, &all_memory, &all_host, &host_tags)
+        crate::mcp::resolve::resolve_mcps(&config.mcp, &all_memory, &all_host, host_tags)
             .context("resolving MCP servers")?;
     manifest.mcps.extend(
-        crate::mcp::resolve::resolve_bundle_mcps(&manifest.capabilities.mcp, &host_tags).context(
+        crate::mcp::resolve::resolve_bundle_mcps(&manifest.capabilities.mcp, host_tags).context(
             "resolving bundle MCP servers \
                  (check mcp: entries in active bundle.yaml files)",
         )?,
     );
-    // codebase_memory is inherently project-scoped (each entry indexes one
-    // project) and must activate on project tags, unlike the host_tags-only
-    // resolution above (#696) — resolved with the full active.tags instead.
-    let top_codebase_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    let bundle_codebase_memory = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    let mut all_codebase_memory: Vec<crate::config::CodebaseMemory> = top_codebase_memory
-        .iter()
-        .chain(bundle_codebase_memory.iter())
-        .cloned()
-        .collect();
+
+    // codebase_memory is project-scoped (each entry indexes one project), so it resolves with the
+    // full active tags, unlike the host-tags-only resolution above (#696).
+    let mut all_codebase_memory: Vec<crate::config::CodebaseMemory> = top_and_bundle(
+        config
+            .features
+            .as_ref()
+            .map(|f| f.codebase_memory.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.codebase_memory.as_slice()),
+    );
     crate::util::dedup(&mut all_codebase_memory);
     if !all_codebase_memory.is_empty() {
         let (project_root, state_dir) = crate::mcp::resolve::codebase_memory_paths()
@@ -1938,106 +1999,101 @@ fn build_manifest(
             .context("resolving codebase_memory servers")?,
         );
     }
-    // Detect cross-source name collisions (global vs bundle).
-    {
-        let mut seen = std::collections::HashSet::new();
-        for m in &manifest.mcps {
-            if !seen.insert(m.name.as_str()) {
-                anyhow::bail!(
-                    "mcp name '{}' declared in both config.mcp and a bundle mcp: — \
-                     rename one to avoid ambiguity",
-                    m.name
-                );
-            }
+    reject_mcp_name_collisions(&manifest.mcps)
+}
+
+/// The root and bundle slices of one capability list, cloned into one vector.
+fn top_and_bundle<T: Clone>(top: Option<&[T]>, bundle: Option<&[T]>) -> Vec<T> {
+    top.unwrap_or_default()
+        .iter()
+        .chain(bundle.unwrap_or_default().iter())
+        .cloned()
+        .collect()
+}
+
+/// Reject an MCP server name that both the config and a bundle declare.
+fn reject_mcp_name_collisions(mcps: &[crate::mcp::resolve::ResolvedMcp]) -> anyhow::Result<()> {
+    let mut seen = HashSet::new();
+    for server in mcps {
+        if !seen.insert(server.name.as_str()) {
+            anyhow::bail!(
+                "mcp name '{}' declared in both config.mcp and a bundle mcp: — \
+                 rename one to avoid ambiguity",
+                server.name
+            );
         }
     }
+    Ok(())
+}
 
-    let cache_root = PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
-
-    // #920: persist the bundle-only memory/host slice so `hook_run::memory_url`
-    // can reuse it instead of redoing this merge on every hook-run invocation.
-    // Recomputed here rather than captured earlier (neither `manifest.capabilities
-    // .features`/`.host` is mutated between the `bundle_memory`/`all_host`
-    // computation above and here — verified: only `manifest.mcps`/`.plugins`/
-    // `.marketplaces` are assigned in between). Best-effort — a write failure
-    // only costs a cache miss on the hook-run side (it falls back to a live
-    // merge), never a correctness issue, so it must not fail `regenerate`/`export`.
-    let bundle_memory_slice = manifest
+/// Persist the bundle-only memory and host slice, so `hook_run::memory_url` can reuse it instead
+/// of redoing the merge on every hook run (#920). Best-effort: a failed write only costs a cache
+/// miss, so it never fails the render.
+fn write_bundle_merge_cache(
+    config: &Config,
+    refs: &[crate::merge::BundleRef],
+    manifest: &MergedManifest,
+    cache_root: &Path,
+) {
+    let bundle_memory = manifest
         .capabilities
         .features
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    match crate::merge::merge_signature(&config.capabilities, &config.native, &refs) {
-        Ok(key) => {
-            if let Err(e) = crate::materialize::merge_cache::write(
-                &cache_root,
-                &key,
-                bundle_memory_slice,
-                &manifest.capabilities.host,
-            ) {
-                tracing::error!("failed to persist bundle-merge cache: {e}");
-            }
+    let key = match crate::merge::merge_signature(&config.capabilities, &config.native, refs) {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::error!("failed to compute merge signature for cache: {e}");
+            return;
         }
-        Err(e) => tracing::error!("failed to compute merge signature for cache: {e}"),
+    };
+    if let Err(e) = crate::materialize::merge_cache::write(
+        cache_root,
+        &key,
+        bundle_memory,
+        &manifest.capabilities.host,
+    ) {
+        tracing::error!("failed to persist bundle-merge cache: {e}");
     }
+}
 
-    let resolved = crate::plugins::resolve::resolve_plugins(config, &host_tags)
-        .context("resolving plugins")?;
-    manifest.plugins = sync_plugin_payloads(&cache_root, resolved.plugins);
-    // `remote_sync = false` means "don't touch the network", not "ignore the
-    // clones already on disk". Always resolve `install_location` from existing
-    // clones (refresh=false does no git fetch/pull/clone — it only reads local
-    // HEAD); just force refresh off when remote sync is disabled. Skipping the
-    // call entirely left `install_location = None`, which Claude Code tolerates
-    // (reserved marketplaces render as a github source) but opencode/crush do
-    // not — they materialize plugin files from the local clone and fail without
-    // a path. Mirrors `sync_plugin_payloads`, which already resolves local
-    // clones unconditionally.
-    let refresh_marketplaces = refresh_marketplaces && config.cache.remote_sync;
-    manifest.marketplaces = sync_marketplaces(
-        config,
-        &cache_root,
-        resolved.marketplaces,
-        refresh_marketplaces,
-    )?;
+/// Resolve the plugins and marketplaces of the manifest. `remote_sync = false` means "do not touch
+/// the network", not "ignore the clones already on disk": the install location still resolves from
+/// a local clone, because opencode and Crush materialize plugin files from it.
+fn resolve_manifest_plugins(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    cache_root: &Path,
+    host_tags: &BTreeSet<String>,
+    refresh_marketplaces: bool,
+) -> anyhow::Result<()> {
+    let resolved =
+        crate::plugins::resolve::resolve_plugins(config, host_tags).context("resolving plugins")?;
+    manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
+    let refresh = refresh_marketplaces && config.cache.remote_sync;
+    manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
+    Ok(())
+}
 
-    // Resolve the active throttle entry (tag intersection, single-active).
-    let top_throttle = config
-        .features
-        .as_ref()
-        .map(|f| f.throttle.as_slice())
-        .unwrap_or_default();
-    let bundle_throttle = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.throttle.as_slice())
-        .unwrap_or_default();
-    let mut all_throttle: Vec<crate::config::Throttle> = top_throttle
-        .iter()
-        .chain(bundle_throttle.iter())
-        .cloned()
-        .collect();
-    crate::util::dedup(&mut all_throttle);
-    manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, &host_tags)
-        .context("resolving throttle config")?;
-
-    manifest.session_log = config.session_log_resolved();
-
-    // Fold the root-level `config.features` into the merged manifest. `merge()`
-    // above is fed only `config.capabilities`, so a root `features:` block never
-    // reaches `manifest.capabilities.features` on its own — and renderers gate on
-    // the manifest (slippage fragments, the built-in skill docs, the task-tracker
-    // hooks, `mcp_permissions` overrides). Done last so the memory/throttle/
-    // codebase_memory resolution above (which reads the pre-fold manifest plus
-    // root config directly) isn't double-counted (#987).
-    manifest.capabilities.features = fold_root_features(
-        config.features.as_ref(),
-        manifest.capabilities.features.take(),
+/// Resolve the active throttle entry (tag intersection, single-active).
+fn resolve_manifest_throttle(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    host_tags: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let mut all_throttle: Vec<crate::config::Throttle> = top_and_bundle(
+        config.features.as_ref().map(|f| f.throttle.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.throttle.as_slice()),
     );
-
-    Ok(Some((manifest, cache_root)))
+    crate::util::dedup(&mut all_throttle);
+    manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, host_tags)
+        .context("resolving throttle config")?;
+    Ok(())
 }
 
 /// Fold the root-level `config.features` into a merged manifest's
@@ -2110,70 +2166,51 @@ fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> 
 /// relays it into the model's context). Resolution mirrors `export` but writes
 /// nothing and skips network marketplace refresh (fastest path).
 pub(crate) fn run_check_stale(use_color: bool, auto_fix: bool) -> anyhow::Result<()> {
-    let booted = crate::env_var::utf8_var("CLAUDE_CONFIG_DIR")?
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .and_then(|dir| {
-            // The booted content hash lives in the folder's manifest dotfile,
-            // not its name (a version-mode name is hash-free). Absent/corrupt
-            // dotfile → no comparison baseline (Unknown), never an error.
-            crate::materialize::manifest::CacheManifest::read(&dir)
-                .ok()
-                .flatten()
-                .map(|m| m.content_hash)
-        });
-
-    let config_path = paths::config_path()?;
-    let config = Config::load(&config_path)?;
-    let config_dir = paths::config_dir()?;
+    let booted = booted_content_hash()?;
+    let (config, config_dir) = load_config_and_dir()?;
 
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;
     let active = crate::scope::evaluate(&config, &env);
-
     let firing: Vec<&Bundle> = firing_bundles(&config.bundle, &active, None);
 
-    let current = match build_manifest(&config, &config_dir, &active, &firing, false)? {
-        Some((manifest, _)) => crate::materialize::cache::hash_manifest(&manifest)?,
-        // No content to materialize: there is no config folder, so a booted
-        // CLAUDE_CONFIG_DIR can't have come from llmenv. Treat as not-drifted.
-        None => {
-            return Ok(());
-        }
+    // No content to materialize means there is no config folder, so a booted CLAUDE_CONFIG_DIR
+    // cannot have come from llmenv. Treat that as not-drifted.
+    let Some(current) = current_content_hash(&config, &config_dir, &active, &firing)? else {
+        return Ok(());
     };
 
-    match stale_status(booted.as_deref(), &current) {
+    let ctx = MaterializeContext {
+        config: &config,
+        config_dir: &config_dir,
+        active: &active,
+        firing: &firing,
+    };
+    report_stale(booted.as_deref(), &current, use_color, auto_fix, &ctx)
+}
+
+/// Report the stale status, and re-materialize the config when `auto_fix` is set.
+fn report_stale(
+    booted: Option<&str>,
+    current: &str,
+    use_color: bool,
+    auto_fix: bool,
+    ctx: &MaterializeContext<'_>,
+) -> anyhow::Result<()> {
+    match stale_status(booted, current) {
         StaleStatus::Stale { .. } => {
             if auto_fix {
-                // check-stale reads CLAUDE_CONFIG_DIR specifically (Claude Code's own
-                // env var), so its auto-fix only ever re-materializes Claude Code.
-                let materialize_ctx = MaterializeContext {
-                    config: &config,
-                    config_dir: &config_dir,
-                    active: &active,
-                    firing: &firing,
-                };
-                match build_and_materialize(&ClaudeCodeAdapter, materialize_ctx, false) {
-                    Ok(Some((cache_path, _))) => {
-                        eprintln!("✓ Config refreshed at {}", cache_path.display());
-                    }
-                    Ok(None) => {
-                        eprintln!("✓ Config up-to-date (no content directory)");
-                    }
-                    Err(e) => return Err(e).context("auto-fix: re-materialization failed"),
-                }
-            } else {
-                let warn = doctor_warning(use_color);
-                eprintln!(
-                    "{warn} llmenv config changed in place; restart your agent to load it. \
-                     (Bundles, MCP wiring, or plugin paths changed since this session started.)"
-                );
+                return auto_fix_claude(ctx);
             }
+            let warn = doctor_warning(use_color);
+            eprintln!(
+                "{warn} llmenv config changed in place; restart your agent to load it. \
+                 (Bundles, MCP wiring, or plugin paths changed since this session started.)"
+            );
         }
         StaleStatus::Fresh => {}
-        // No booted hash to compare against: llmenv didn't boot this agent
-        // (CLAUDE_CONFIG_DIR unset, or the folder predates the manifest
-        // dotfile). Not drift, so don't nag — but trace it so "the hook ran but
-        // said nothing" is distinguishable from a silent no-op on real drift.
+        // No booted hash to compare against: llmenv didn't boot this agent. Not drift, so don't
+        // nag — but trace it, so "the hook ran but said nothing" is distinguishable from a
+        // silent no-op on real drift.
         StaleStatus::Unknown => {
             tracing::debug!(
                 "check-stale: no booted manifest hash to compare against; \
@@ -2181,8 +2218,64 @@ pub(crate) fn run_check_stale(use_color: bool, auto_fix: bool) -> anyhow::Result
             );
         }
     }
-
     Ok(())
+}
+
+/// The content hash of the config folder that booted this agent, or `None` when there is no
+/// manifest dotfile to compare against.
+fn booted_content_hash() -> anyhow::Result<Option<String>> {
+    Ok(crate::env_var::utf8_var("CLAUDE_CONFIG_DIR")?
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .and_then(|dir| {
+            // The hash lives in the folder's manifest dotfile, not its name (a version-mode name
+            // is hash-free). An absent or corrupt dotfile gives no baseline, never an error.
+            crate::materialize::manifest::CacheManifest::read(&dir)
+                .ok()
+                .flatten()
+                .map(|m| m.content_hash)
+        }))
+}
+
+/// Load the config and its folder.
+fn load_config_and_dir() -> anyhow::Result<(Config, PathBuf)> {
+    let config_path = paths::config_path()?;
+    let config = Config::load(&config_path)?;
+    Ok((config, paths::config_dir()?))
+}
+
+/// The content hash that the current config would materialize, or `None` when it has no content.
+fn current_content_hash(
+    config: &Config,
+    config_dir: &Path,
+    active: &ActiveScopes,
+    firing: &[&Bundle],
+) -> anyhow::Result<Option<String>> {
+    match build_manifest(config, config_dir, active, firing, false)? {
+        Some((manifest, _)) => Ok(Some(crate::materialize::cache::hash_manifest(&manifest)?)),
+        None => Ok(None),
+    }
+}
+
+/// Re-materialize the Claude Code config, which is the only engine that `check-stale` tracks.
+fn auto_fix_claude(ctx: &MaterializeContext<'_>) -> anyhow::Result<()> {
+    let materialize_ctx = MaterializeContext {
+        config: ctx.config,
+        config_dir: ctx.config_dir,
+        active: ctx.active,
+        firing: ctx.firing,
+    };
+    match build_and_materialize(&ClaudeCodeAdapter, materialize_ctx, false) {
+        Ok(Some((cache_path, _))) => {
+            eprintln!("✓ Config refreshed at {}", cache_path.display());
+            Ok(())
+        }
+        Ok(None) => {
+            eprintln!("✓ Config up-to-date (no content directory)");
+            Ok(())
+        }
+        Err(e) => Err(e).context("auto-fix: re-materialization failed"),
+    }
 }
 
 /// `llmenv config-context`: emit source config paths into SessionStart context (#289).
@@ -2239,7 +2332,15 @@ fn run_config_context() -> anyhow::Result<()> {
         }
     };
 
-    let mut text = format!(
+    let mut text = config_context_text(&config_path, &bundles_dir);
+    append_task_tracker_reminder(&mut text, &config_path);
+    emit(&text);
+    Ok(())
+}
+
+/// The fixed source-config paths that the SessionStart context names.
+fn config_context_text(config_path: &Path, bundles_dir: &Path) -> String {
+    format!(
         "llmenv source config:\n\
          \u{2022} Config: {config}\n\
          \u{2022} Bundles: {bundles}\n\
@@ -2248,21 +2349,21 @@ fn run_config_context() -> anyhow::Result<()> {
          Do NOT edit files under ~/.cache/llmenv/ \u{2014} they are managed and will be overwritten.",
         config = config_path.display(),
         bundles = bundles_dir.display(),
-    );
+    )
+}
 
-    // #231: append the task-tracker SessionStart reminder, if enabled. Cross-session task
-    // pickup rides this channel, which predates hook-run's SessionStart output (accepted
-    // since #2251).
-    match Config::load(&config_path) {
+/// Append the task-tracker SessionStart reminder, if the tracker is enabled (#231). Cross-session
+/// task pickup rides this channel, which predates hook-run's SessionStart output (#2251).
+fn append_task_tracker_reminder(text: &mut String, config_path: &Path) {
+    match Config::load(config_path) {
         Ok(config) => {
             // #2460: resolve the tracker from the active bundles, as the adapter does.
-            let config = crate::hook_run::features_scope::resolve(config, &config_path);
+            let config = crate::hook_run::features_scope::resolve(config, config_path);
             let tracker = config
                 .features
                 .as_ref()
                 .and_then(|f| f.task_tracker.as_ref())
                 .filter(|tt| tt.enabled);
-            let task_tracker_enabled = tracker.is_some();
             // #2457: the rules come from llmenv itself, so an empty personal config gets them.
             if let Some(tt) = tracker.filter(|tt| tt.nudges) {
                 text.push_str("\n\n");
@@ -2270,25 +2371,8 @@ fn run_config_context() -> anyhow::Result<()> {
                     tt.block_engine_task_tools,
                 ));
             }
-            if task_tracker_enabled {
-                match paths::state_dir() {
-                    Ok(state_dir) => {
-                        let reminder = crate::task::session_start_reminder(&state_dir);
-                        if !reminder.is_empty() {
-                            text.push_str("\n\n");
-                            text.push_str(&reminder);
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!(
-                            "llmenv config-context: failed to resolve state dir for task-tracker reminder: {e:#}"
-                        );
-                        text.push_str(&format!(
-                            "\n\nllmenv: the task tracker reminders could not be loaded ({e:#}). Run \
-                             `llmenv doctor`."
-                        ));
-                    }
-                }
+            if tracker.is_some() {
+                append_session_start_reminder(text);
             }
         }
         Err(e) => {
@@ -2304,9 +2388,28 @@ fn run_config_context() -> anyhow::Result<()> {
             ));
         }
     }
+}
 
-    emit(&text);
-    Ok(())
+/// Append the open-task reminder of the current project.
+fn append_session_start_reminder(text: &mut String) {
+    match paths::state_dir() {
+        Ok(state_dir) => {
+            let reminder = crate::task::session_start_reminder(&state_dir);
+            if !reminder.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(&reminder);
+            }
+        }
+        Err(e) => {
+            eprintln!(
+                "llmenv config-context: failed to resolve state dir for task-tracker reminder: {e:#}"
+            );
+            text.push_str(&format!(
+                "\n\nllmenv: the task tracker reminders could not be loaded ({e:#}). Run \
+                 `llmenv doctor`."
+            ));
+        }
+    }
 }
 
 /// Sync one marketplace and fill `rm.install_location` + `rm.head`.
@@ -2587,10 +2690,19 @@ fn render_task_ls_human(
         Some(sessions) => sessions,
         None => crate::task::session::list_sessions_strict(state_dir)?,
     };
-    let priority: Vec<String> = match crate::task::project::current_tag() {
-        Ok(p) => sessions
+    let priority = priority_session_ids(&sessions);
+    let labels = session_labels(sessions);
+
+    let rows = crate::task::display_rows(tasks, &priority);
+    Ok(render_task_groups(&rows, &labels, use_color))
+}
+
+/// The ids of the open sessions of the current project, which `task ls` lists first.
+fn priority_session_ids(sessions: &[crate::task::session::Session]) -> Vec<String> {
+    match crate::task::project::current_tag() {
+        Ok(project) => sessions
             .iter()
-            .filter(|s| s.is_open() && s.project == p)
+            .filter(|s| s.is_open() && s.project == project)
             .map(|s| s.id.clone())
             .collect(),
         Err(e) => {
@@ -2602,34 +2714,54 @@ fn render_task_ls_human(
             );
             Vec::new()
         }
-    };
-    let labels: std::collections::HashMap<String, String> = sessions
+    }
+}
+
+/// The display name of each session, keyed by id.
+fn session_labels(
+    sessions: Vec<crate::task::session::Session>,
+) -> std::collections::HashMap<String, String> {
+    sessions
         .into_iter()
         .map(|s| (s.id.clone(), s.name.unwrap_or(s.id)))
-        .collect();
+        .collect()
+}
 
-    let rows = crate::task::display_rows(tasks, &priority);
+/// Render the rows, with a bold header before each group of sessions.
+fn render_task_groups(
+    rows: &[crate::task::DisplayRow],
+    labels: &std::collections::HashMap<String, String>,
+    use_color: bool,
+) -> String {
     let mut out = String::new();
     let mut current_group: Option<Option<String>> = None;
-    for row in &rows {
+    for row in rows {
         let group = row.task.session.clone();
         if current_group.as_ref() != Some(&group) {
             if current_group.is_some() {
                 out.push('\n');
             }
-            let header = match &group {
-                Some(id) => labels.get(id).cloned().unwrap_or_else(|| id.clone()),
-                None => "(no session)".to_string(),
-            };
-            let header = style::sanitize_for_terminal(&header);
-            out.push_str(&style::apply_style(&header, "bold", use_color));
-            out.push('\n');
+            out.push_str(&task_group_header(&group, labels, use_color));
             current_group = Some(group);
         }
         out.push_str(&render_task_ls_row(row, use_color));
         out.push('\n');
     }
-    Ok(out)
+    out
+}
+
+/// The bold header of one `task ls` group.
+fn task_group_header(
+    group: &Option<String>,
+    labels: &std::collections::HashMap<String, String>,
+    use_color: bool,
+) -> String {
+    let header = match group {
+        Some(id) => labels.get(id).cloned().unwrap_or_else(|| id.clone()),
+        None => "(no session)".to_string(),
+    };
+    let header = style::sanitize_for_terminal(&header);
+    format!("{}\n", style::apply_style(&header, "bold", use_color))
 }
 
 /// Render one indented `task ls` row: `<indent><glyph> <label> <slug>  <title>`
@@ -2656,6 +2788,23 @@ fn render_task_session_summary_human(
     summary: &crate::task::session::SessionSummary,
     use_color: bool,
 ) -> String {
+    let mut out = session_summary_header(summary, use_color);
+    if summary.tasks.is_empty() {
+        out.push_str("No tasks.\n");
+        return out;
+    }
+    for task in &summary.tasks {
+        out.push_str(&session_summary_task(task, use_color));
+    }
+    out
+}
+
+/// The header lines of a session summary: the name or id, the description, the counts, the agent,
+/// and the resume hint.
+fn session_summary_header(
+    summary: &crate::task::session::SessionSummary,
+    use_color: bool,
+) -> String {
     let mut out = String::new();
     let title = style::sanitize_for_terminal(summary.name.as_deref().unwrap_or(&summary.id));
     out.push_str(&style::apply_style(&title, "bold", use_color));
@@ -2675,27 +2824,29 @@ fn render_task_session_summary_human(
         out.push_str(&resume);
         out.push('\n');
     }
-    if summary.tasks.is_empty() {
-        out.push_str("No tasks.\n");
-        return out;
+    out
+}
+
+/// One task of a session summary, with its detail and notes indented under it.
+fn session_summary_task(
+    task: &crate::task::session::SessionSummaryTask,
+    use_color: bool,
+) -> String {
+    let glyph = style::task_state_glyph(task.state, use_color);
+    let label = format!("{:<7}", style::task_state_label(task.state));
+    let title = style::sanitize_for_terminal(&task.title);
+    let mut out = format!("{glyph} {label} {}  {title}\n", task.slug);
+    if let Some(detail) = &task.detail {
+        for line in detail.lines() {
+            out.push_str(&format!("    | {}\n", style::sanitize_for_terminal(line)));
+        }
     }
-    for task in &summary.tasks {
-        let glyph = style::task_state_glyph(task.state, use_color);
-        let label = format!("{:<7}", style::task_state_label(task.state));
-        let title = style::sanitize_for_terminal(&task.title);
-        out.push_str(&format!("{glyph} {label} {}  {title}\n", task.slug));
-        if let Some(detail) = &task.detail {
-            for line in detail.lines() {
-                out.push_str(&format!("    | {}\n", style::sanitize_for_terminal(line)));
-            }
-        }
-        for note in &task.notes {
-            out.push_str(&format!(
-                "    {} {}\n",
-                note.at,
-                style::sanitize_for_terminal(&note.text)
-            ));
-        }
+    for note in &task.notes {
+        out.push_str(&format!(
+            "    {} {}\n",
+            note.at,
+            style::sanitize_for_terminal(&note.text)
+        ));
     }
     out
 }
@@ -2759,204 +2910,308 @@ fn run_task_show_current_or_next(state_dir: &Path, target: ShowTarget) -> anyhow
     // turn into "No current task." or a different next task (#3471).
     let all_tasks = crate::task::list_tasks_strict(state_dir)?.into_vec();
     let multi = open_sessions.len() > 1;
-    for (i, session) in open_sessions.iter().enumerate() {
-        if multi {
-            if i > 0 {
-                println!("---");
-            }
-            // Session names come from `--description`-adjacent, agent- or
-            // user-supplied text (unlike the id, which is slugified) — must
-            // not carry raw control sequences into a header that otherwise
-            // looks like trusted CLI output.
-            let label = style::sanitize_for_terminal(
-                session.name.as_deref().unwrap_or(session.id.as_str()),
-            );
-            println!("# {label} ({})", session.id);
-        }
-        let session_tasks: Vec<crate::task::Task> = all_tasks
-            .iter()
-            .filter(|t| t.session.as_deref() == Some(session.id.as_str()))
-            .cloned()
-            .collect();
-        let resolved =
-            crate::task::resolve_current_task(&session_tasks).and_then(|cur| match target {
-                ShowTarget::Current => Some(cur),
-                ShowTarget::Next => {
-                    crate::task::resolve_next_task(&all_tasks, &session_tasks, &cur)
-                }
-            });
-        match &resolved {
-            Some(task) => println!("{}", serde_json::to_string_pretty(task)?),
-            None => println!("No {} task.", target.label()),
-        }
-        // On stderr so the JSON on stdout stays machine-readable. A task that the next-task
-        // choice skips because its links loop is named, with the fix (#3618).
-        if matches!(target, ShowTarget::Next)
-            && let Some(current) = crate::task::resolve_current_task(&session_tasks)
-        {
-            for (slug, why) in crate::task::next_task_loops(&all_tasks, &session_tasks, &current) {
-                eprintln!("llmenv: task '{slug}' is not offered as the next task: {why}");
-            }
-        }
-        // On stderr so the JSON on stdout stays machine-readable (#2339).
-        let resume = session.resume.render();
-        if matches!(target, ShowTarget::Current) && !resume.is_empty() {
-            eprintln!("{resume}");
-        }
+    for (index, session) in open_sessions.iter().enumerate() {
+        show_one_session(session, &all_tasks, target, multi, index == 0)?;
     }
     Ok(())
 }
 
+/// Print the header, the current or next task, and the notes of one open session.
+fn show_one_session(
+    session: &crate::task::session::Session,
+    all_tasks: &[crate::task::Task],
+    target: ShowTarget,
+    multi: bool,
+    first: bool,
+) -> anyhow::Result<()> {
+    if multi {
+        if !first {
+            println!("---");
+        }
+        print_session_header(session);
+    }
+    let session_tasks = tasks_of_session(all_tasks, session);
+    match resolve_shown_task(&session_tasks, all_tasks, target) {
+        Some(task) => println!("{}", serde_json::to_string_pretty(&task)?),
+        None => println!("No {} task.", target.label()),
+    }
+    print_session_notes(session, &session_tasks, all_tasks, target);
+    Ok(())
+}
+
+/// Print the notes of a shown session on stderr, so the JSON on stdout stays machine-readable.
+fn print_session_notes(
+    session: &crate::task::session::Session,
+    session_tasks: &[crate::task::Task],
+    all_tasks: &[crate::task::Task],
+    target: ShowTarget,
+) {
+    // A task that the next-task choice skips because its links loop is named, with the fix
+    // (#3618).
+    if matches!(target, ShowTarget::Next)
+        && let Some(current) = crate::task::resolve_current_task(session_tasks)
+    {
+        for (slug, why) in crate::task::next_task_loops(all_tasks, session_tasks, &current) {
+            eprintln!("llmenv: task '{slug}' is not offered as the next task: {why}");
+        }
+    }
+    let resume = session.resume.render();
+    if matches!(target, ShowTarget::Current) && !resume.is_empty() {
+        eprintln!("{resume}");
+    }
+}
+
+/// Print the session header. A session name comes from agent- or user-supplied text, so it must
+/// not carry raw control sequences into output that otherwise looks like trusted CLI output.
+fn print_session_header(session: &crate::task::session::Session) {
+    let label =
+        style::sanitize_for_terminal(session.name.as_deref().unwrap_or(session.id.as_str()));
+    println!("# {label} ({})", session.id);
+}
+
+/// The tasks that belong to `session`.
+fn tasks_of_session(
+    all_tasks: &[crate::task::Task],
+    session: &crate::task::session::Session,
+) -> Vec<crate::task::Task> {
+    all_tasks
+        .iter()
+        .filter(|t| t.session.as_deref() == Some(session.id.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The current task of the session, or its next task when `target` asks for one.
+fn resolve_shown_task(
+    session_tasks: &[crate::task::Task],
+    all_tasks: &[crate::task::Task],
+    target: ShowTarget,
+) -> Option<crate::task::Task> {
+    let current = crate::task::resolve_current_task(session_tasks)?;
+    match target {
+        ShowTarget::Current => Some(current),
+        ShowTarget::Next => crate::task::resolve_next_task(all_tasks, session_tasks, &current),
+    }
+}
+
 fn run_context(bundle_filter: Option<&str>, why: bool, use_color: bool) -> anyhow::Result<()> {
+    let (config, config_dir) = load_context_config()?;
+    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
+    let active = crate::scope::evaluate(&config, &env);
+
+    let (active_scopes, inactive_scopes) = classify_scopes(&config, &active, why, use_color);
+    print_scope_sections(&active_scopes, &inactive_scopes);
+
+    let bundles_to_show = bundles_to_show(&config, bundle_filter)?;
+    // #194: the firing rule is tags OR enable_bundles, minus disable_bundles, so both the marker
+    // and the merged-manifest preview agree with what materializes.
+    let firing: Vec<&Bundle> = firing_bundles(&config.bundle, &active, None);
+    let firing_names: HashSet<&str> = firing.iter().map(|b| b.name.as_str()).collect();
+    print_bundles(&bundles_to_show, &firing_names, &active, why, use_color);
+
+    let bundle_refs = build_bundle_refs(&config_dir, &active, &firing);
+    let manifest = crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)?;
+    print_manifest_hooks(&manifest);
+    Ok(())
+}
+
+/// Load the config and its folder for `run_context`.
+fn load_context_config() -> anyhow::Result<(Config, PathBuf)> {
     let config_path = paths::config_path()?;
     let config_dir = config_path
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("config path has no parent directory"))?;
-    let config = Config::load(&config_path)?;
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
-    let consumed = all_consumed_tags(&config);
+        .ok_or_else(|| anyhow::anyhow!("config path has no parent directory"))?
+        .to_path_buf();
+    Ok((Config::load(&config_path)?, config_dir))
+}
 
+/// The lines of the Active and Inactive scope sections.
+fn classify_scopes(
+    config: &Config,
+    active: &ActiveScopes,
+    why: bool,
+    use_color: bool,
+) -> (Vec<String>, Vec<String>) {
+    let consumed = all_consumed_tags(config);
     let active_ids: HashSet<(&str, &str)> = active
         .scopes
         .iter()
         .map(|s| (s.kind, s.id.as_str()))
         .collect();
-
-    let mut active_scopes: Vec<String> = Vec::new();
-    let mut inactive_scopes: Vec<String> = Vec::new();
-
-    let mut classify = |kind: &str, id: &str, tags: &[String]| {
-        let is_active = active_ids.contains(&(kind, id));
-        let is_orphan = !tags.iter().any(|t| consumed.contains(t));
-        let name = format!("{}:{}", kind, id);
-        let annotation = annotate(is_active, is_orphan, use_color);
-
-        if is_active {
-            let why_str = if why {
-                let matched: Vec<&str> = tags
-                    .iter()
-                    .filter(|t| active.tags.contains(*t))
-                    .map(String::as_str)
-                    .collect();
-                if matched.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [why: tags={}]", matched.join(","))
-                }
-            } else {
-                String::new()
-            };
-            active_scopes.push(format!(
-                "{} {}{}{}",
-                active_marker(use_color),
-                name,
-                annotation,
-                why_str
-            ));
-        } else {
-            inactive_scopes.push(format!("  {}{}", name, annotation));
-        }
-    };
-
+    let mut pairs: Vec<(&str, &str, &[String])> = Vec::new();
     for s in &config.scope.network {
-        classify("network", &s.id, &s.tags);
+        pairs.push(("network", &s.id, &s.tags));
     }
     for s in &config.scope.host {
-        classify("host", &s.id, &s.tags);
+        pairs.push(("host", &s.id, &s.tags));
     }
     for s in &config.scope.user {
-        classify("user", &s.id, &s.tags);
+        pairs.push(("user", &s.id, &s.tags));
     }
     for scope in &active.scopes {
         if scope.kind == "project" {
-            classify("project", &scope.id, &scope.tags);
+            pairs.push(("project", &scope.id, &scope.tags));
         }
     }
 
+    let ctx = ScopeClassify {
+        active_ids: &active_ids,
+        consumed: &consumed,
+        active,
+        why,
+        use_color,
+    };
+    let mut active_scopes = Vec::new();
+    let mut inactive_scopes = Vec::new();
+    for (kind, id, tags) in pairs {
+        match classify_scope(kind, id, tags, &ctx) {
+            ScopeLine::Active(line) => active_scopes.push(line),
+            ScopeLine::Inactive(line) => inactive_scopes.push(line),
+        }
+    }
+    (active_scopes, inactive_scopes)
+}
+
+/// The inputs that one scope line needs.
+struct ScopeClassify<'a> {
+    active_ids: &'a HashSet<(&'a str, &'a str)>,
+    consumed: &'a HashSet<String>,
+    active: &'a ActiveScopes,
+    why: bool,
+    use_color: bool,
+}
+
+/// One scope line, in its section.
+enum ScopeLine {
+    Active(String),
+    Inactive(String),
+}
+
+/// The line of one scope, marked when it is active.
+fn classify_scope(kind: &str, id: &str, tags: &[String], ctx: &ScopeClassify<'_>) -> ScopeLine {
+    let is_active = ctx.active_ids.contains(&(kind, id));
+    let is_orphan = !tags.iter().any(|t| ctx.consumed.contains(t));
+    let name = format!("{kind}:{id}");
+    let annotation = annotate(is_active, is_orphan, ctx.use_color);
+    if !is_active {
+        return ScopeLine::Inactive(format!("  {name}{annotation}"));
+    }
+    // An active scope can hold no tag that the context matched, so the note is left out then.
+    let matched = matched_tags(tags, ctx.active);
+    let why_str = if ctx.why && !matched.is_empty() {
+        format!(" [why: tags={matched}]")
+    } else {
+        String::new()
+    };
+    ScopeLine::Active(format!(
+        "{} {name}{annotation}{why_str}",
+        active_marker(ctx.use_color)
+    ))
+}
+
+/// The tags of `tags` that the active context holds, joined for a `[why: …]` note.
+fn matched_tags(tags: &[String], active: &ActiveScopes) -> String {
+    tags.iter()
+        .filter(|t| active.tags.contains(*t))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Print the Active and Inactive scope sections, each only when it holds a line.
+fn print_scope_sections(active_scopes: &[String], inactive_scopes: &[String]) {
     if !active_scopes.is_empty() {
         println!("Active");
         for line in active_scopes {
-            println!("{}", line);
+            println!("{line}");
         }
     }
     if !inactive_scopes.is_empty() {
         println!("Inactive");
         for line in inactive_scopes {
-            println!("{}", line);
+            println!("{line}");
         }
     }
+}
 
-    let bundles_to_show: Vec<&Bundle> = if let Some(filter) = bundle_filter {
-        let matching: Vec<&Bundle> = config.bundle.iter().filter(|b| b.name == filter).collect();
-        if matching.is_empty() {
-            anyhow::bail!("bundle not found: {filter}");
-        }
-        matching
-    } else {
-        config.bundle.iter().collect()
+/// The bundles to list: the one that `filter` names, or every bundle.
+fn bundles_to_show<'a>(
+    config: &'a Config,
+    filter: Option<&str>,
+) -> anyhow::Result<Vec<&'a Bundle>> {
+    let Some(filter) = filter else {
+        return Ok(config.bundle.iter().collect());
     };
-
-    // #194: reflects the full firing rule (tags OR enable_bundles, minus
-    // disable_bundles) rather than tags alone, so both the per-bundle marker
-    // and the merged-manifest preview below agree with what actually
-    // materializes.
-    let firing: Vec<&Bundle> = firing_bundles(&config.bundle, &active, None);
-    let firing_names: HashSet<&str> = firing.iter().map(|b| b.name.as_str()).collect();
-
-    if !bundles_to_show.is_empty() {
-        println!("\nBundles");
-        for b in &bundles_to_show {
-            let is_active = firing_names.contains(b.name.as_str());
-            let mark = if is_active {
-                active_marker(use_color)
-            } else {
-                " ".to_string()
-            };
-            let why_str = if why && is_active {
-                let matched: Vec<&str> = b
-                    .when
-                    .iter()
-                    .filter(|t| active.tags.contains(*t))
-                    .map(String::as_str)
-                    .collect();
-                if matched.is_empty() {
-                    " [why: enable_bundles]".to_string()
-                } else {
-                    format!(" [why: tags={}]", matched.join(","))
-                }
-            } else {
-                String::new()
-            };
-            println!("{} {}{}", mark, b.name, why_str);
-        }
+    let matching: Vec<&Bundle> = config.bundle.iter().filter(|b| b.name == filter).collect();
+    if matching.is_empty() {
+        anyhow::bail!("bundle not found: {filter}");
     }
+    Ok(matching)
+}
 
-    let bundle_refs = build_bundle_refs(config_dir, &active, &firing);
-    let manifest = crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)?;
+/// Print the Bundles section, with a marker on each firing bundle.
+fn print_bundles(
+    bundles: &[&Bundle],
+    firing_names: &HashSet<&str>,
+    active: &ActiveScopes,
+    why: bool,
+    use_color: bool,
+) {
+    if bundles.is_empty() {
+        return;
+    }
+    println!("\nBundles");
+    for bundle in bundles {
+        let is_active = firing_names.contains(bundle.name.as_str());
+        let mark = if is_active {
+            active_marker(use_color)
+        } else {
+            " ".to_string()
+        };
+        println!(
+            "{} {}{}",
+            mark,
+            bundle.name,
+            bundle_why(bundle, active, why, is_active)
+        );
+    }
+}
 
+/// The `[why: …]` note of a firing bundle.
+fn bundle_why(bundle: &Bundle, active: &ActiveScopes, why: bool, is_active: bool) -> String {
+    if !(why && is_active) {
+        return String::new();
+    }
+    let matched = matched_tags(&bundle.when, active);
+    if matched.is_empty() {
+        " [why: enable_bundles]".to_string()
+    } else {
+        format!(" [why: tags={matched}]")
+    }
+}
+
+/// Print the hooks of the merged manifest.
+fn print_manifest_hooks(manifest: &MergedManifest) {
     println!("\nMerged Manifest");
     println!("Hooks");
-    if !manifest.capabilities.hooks.is_empty() {
-        for hook in &manifest.capabilities.hooks {
-            let source = hook
-                .bundle_origin
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or("config.yaml");
-            println!(
-                "  {} {} (from {})",
-                hook.event,
-                hook.matcher.as_deref().unwrap_or("*"),
-                source
-            );
-        }
-    } else {
+    if manifest.capabilities.hooks.is_empty() {
         println!("  (no hooks selected for active context)");
+        return;
     }
-
-    Ok(())
+    for hook in &manifest.capabilities.hooks {
+        let source = hook
+            .bundle_origin
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.yaml");
+        println!(
+            "  {} {} (from {})",
+            hook.event,
+            hook.matcher.as_deref().unwrap_or("*"),
+            source
+        );
+    }
 }
 
 /// Tags emitted by all configured scopes (regardless of whether they match
@@ -3187,14 +3442,22 @@ fn run_plugin_sync() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Select with the same host tags and resolver the render path uses.
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
-    let resolved = crate::plugins::resolve::resolve_plugins(&config, &active.non_project_tags())
-        .context("resolving plugins")?;
-
-    let sync = sync_selected_marketplaces(&cache_root, &resolved.marketplaces)?;
+    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
     check_selected_plugins(&cache_root, &sync, &resolved.plugins)
+}
+
+/// Select the plugins with the same host tags and resolver as the render path, and sync their
+/// marketplaces.
+fn select_and_sync_plugins(
+    config: &Config,
+    cache_root: &Path,
+) -> anyhow::Result<(MarketplaceSync, crate::plugins::resolve::ResolvedPlugins)> {
+    let env = crate::scope::matcher::Env::detect_for_config(config)?;
+    let active = crate::scope::evaluate(config, &env);
+    let resolved = crate::plugins::resolve::resolve_plugins(config, &active.non_project_tags())
+        .context("resolving plugins")?;
+    let sync = sync_selected_marketplaces(cache_root, &resolved.marketplaces)?;
+    Ok((sync, resolved))
 }
 
 /// Where each selected marketplace was synced, and which were skipped.
@@ -3274,16 +3537,42 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
     let fail = doctor_fail(use_color);
     let warn = doctor_warning(use_color);
     warn_unknown_config_keys(&config_path, &warn);
+    let (mut valid, seen_names) = check_duplicate_bundles(&config, &fail);
+    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
+    let active = crate::scope::evaluate(&config, &env);
+    valid &= check_project_scopes(&active, &seen_names, &fail, &warn);
+    valid &= check_disabled_engines(&config, &fail);
+    valid &= check_dead_native_keys(&config, &fail, &warn);
+
+    if valid {
+        eprintln!("{pass} config valid ({} bundle(s))", config.bundle.len());
+        return Ok(());
+    }
+    anyhow::bail!("validation failed")
+}
+
+/// Report each bundle name that appears twice, and say whether the config is valid.
+fn check_duplicate_bundles<'a>(config: &'a Config, fail: &str) -> (bool, HashSet<&'a str>) {
+    let mut seen = HashSet::new();
     let mut valid = true;
-    let mut seen_names = HashSet::new();
     for bundle in &config.bundle {
-        if !seen_names.insert(bundle.name.as_str()) {
+        if !seen.insert(bundle.name.as_str()) {
             eprintln!("{fail} duplicate bundle name: {}", bundle.name);
             valid = false;
         }
     }
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
+    (valid, seen)
+}
+
+/// Report each project-scope bundle reference that names no bundle, and each bundle that is both
+/// enabled and disabled.
+fn check_project_scopes(
+    active: &ActiveScopes,
+    seen_names: &HashSet<&str>,
+    fail: &str,
+    warn: &str,
+) -> bool {
+    let mut valid = true;
     for scope in &active.scopes {
         if scope.kind != "project" {
             continue;
@@ -3303,8 +3592,8 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
                 );
                 valid = false;
             }
-            // Advisory, not a hard failure: disable deterministically wins,
-            // so this is redundant config, not an invalid one.
+            // Advisory, not a hard failure: disable deterministically wins, so this is redundant
+            // config, not an invalid one.
             if scope.enable_bundles.contains(bundle_name) {
                 eprintln!(
                     "{warn} .llmenv.yaml enables and disables the same bundle: {bundle_name} \
@@ -3313,7 +3602,13 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
             }
         }
     }
+    valid
+}
+
+/// Report each `disabled_engines` entry that names no engine.
+fn check_disabled_engines(config: &Config, fail: &str) -> bool {
     let known_engines = crate::adapter::known_engine_ids();
+    let mut valid = true;
     for engine in &config.disabled_engines {
         if engine.trim().is_empty() {
             continue;
@@ -3327,13 +3622,14 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
             valid = false;
         }
     }
+    valid
+}
 
-    // Dead per-engine keys (#1032). `validate` inspects the config file itself,
-    // so this reads the top-level maps rather than a merged manifest. An unknown
-    // engine id is unambiguously wrong — there is no authoring reason to write
-    // one — so it fails validation instead of only warning. A key naming a real
-    // engine whose adapter doesn't read that map stays a warning: sharing one
-    // config across engines makes it a legitimate no-op.
+/// Report dead per-engine keys (#1032). An unknown engine id fails validation; a key that a real
+/// engine's adapter does not read only warns, because sharing one config across engines makes it
+/// a legitimate no-op.
+fn check_dead_native_keys(config: &Config, fail: &str, warn: &str) -> bool {
+    let mut valid = true;
     for dead in
         crate::adapter::native_keys::dead_native_engine_keys(&config.capabilities, &config.native)
     {
@@ -3347,40 +3643,46 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
             }
         }
     }
-
-    if valid {
-        eprintln!("{pass} config valid ({} bundle(s))", config.bundle.len());
-    } else {
-        anyhow::bail!("validation failed");
-    }
-    Ok(())
+    valid
 }
 
 fn run_edit(bundle: Option<String>) -> anyhow::Result<()> {
-    // VISUAL is read only when EDITOR is unset, so a bad VISUAL does not block an EDITOR that works.
-    let editor = match crate::env_var::utf8_var("EDITOR")? {
-        Some(editor) => editor,
-        None => crate::env_var::utf8_var("VISUAL")?.unwrap_or_else(|| "vi".to_owned()),
+    let editor = editor_command()?;
+    let path = edit_target(bundle)?;
+    launch_editor(&editor, &path)
+}
+
+/// The editor command. `VISUAL` is read only when `EDITOR` is unset, so a bad `VISUAL` does not
+/// block an `EDITOR` that works.
+fn editor_command() -> anyhow::Result<String> {
+    match crate::env_var::utf8_var("EDITOR")? {
+        Some(editor) => Ok(editor),
+        None => Ok(crate::env_var::utf8_var("VISUAL")?.unwrap_or_else(|| "vi".to_owned())),
+    }
+}
+
+/// The file that `llmenv edit` opens: the named bundle, else the config file.
+fn edit_target(bundle: Option<String>) -> anyhow::Result<PathBuf> {
+    let Some(name) = bundle else {
+        return paths::config_path();
     };
-    let path = if let Some(name) = bundle {
-        if crate::paths::is_unsafe_join_target(&name) {
-            anyhow::bail!("unsafe bundle name: {name}");
-        }
-        let config_dir = paths::config_dir()?;
-        let candidate = config_dir.join("bundles").join(format!("{name}.yaml"));
-        if candidate.exists() {
-            candidate
-        } else {
-            let alt = config_dir.join("bundles").join(format!("{name}.yml"));
-            if alt.exists() {
-                alt
-            } else {
-                anyhow::bail!("bundle file not found: bundles/{name}.yaml");
-            }
-        }
-    } else {
-        paths::config_path()?
-    };
+    if crate::paths::is_unsafe_join_target(&name) {
+        anyhow::bail!("unsafe bundle name: {name}");
+    }
+    let config_dir = paths::config_dir()?;
+    let candidate = config_dir.join("bundles").join(format!("{name}.yaml"));
+    if candidate.exists() {
+        return Ok(candidate);
+    }
+    let alternate = config_dir.join("bundles").join(format!("{name}.yml"));
+    if alternate.exists() {
+        return Ok(alternate);
+    }
+    anyhow::bail!("bundle file not found: bundles/{name}.yaml")
+}
+
+/// Run the editor command on `path`, and fail when it exits with a failure.
+fn launch_editor(editor: &str, path: &Path) -> anyhow::Result<()> {
     let parts: Vec<&str> = editor.split_whitespace().collect();
     let bin = parts
         .first()
@@ -3389,7 +3691,7 @@ fn run_edit(bundle: Option<String>) -> anyhow::Result<()> {
     let extra_args = parts.get(1..).unwrap_or_default();
     let status = std::process::Command::new(bin)
         .args(extra_args)
-        .arg(&path)
+        .arg(path)
         .status()
         .with_context(|| format!("failed to launch editor: {editor}"))?;
     if !status.success() {
@@ -3475,31 +3777,49 @@ fn run_completions_install(
         Some(s) => s,
         None => detect_shell(crate::env_var::utf8_var("SHELL")?.as_deref())?,
     };
-    let target_dir = match dir {
-        Some(d) => {
-            let d = d
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("--dir is not valid UTF-8"))?;
-            PathBuf::from(paths::expand_tilde(d)?)
-        }
-        None => {
-            let home_str = paths::expand_tilde("~")?;
-            if home_str == "~" {
-                anyhow::bail!("cannot determine home directory: $HOME is unset or empty");
-            }
-            let bash_completion_user_dir =
-                crate::env_var::utf8_var("BASH_COMPLETION_USER_DIR")?.filter(|s| !s.is_empty());
-            let zsh_custom = crate::env_var::utf8_var("ZSH_CUSTOM")?.filter(|s| !s.is_empty());
-            completion_target_dir(
-                shell,
-                Path::new(&home_str),
-                bash_completion_user_dir.as_deref(),
-                zsh_custom.as_deref(),
-            )?
-        }
-    };
+    let target_dir = completion_target(shell, dir)?;
+    let path = write_completion_file(shell, &target_dir, force)?;
+    eprintln!("Installed {shell} completions to {}", path.display());
+    print_activation_instructions(shell, &target_dir);
+    Ok(())
+}
 
-    std::fs::create_dir_all(&target_dir)
+/// The folder that the completion script goes into: `--dir`, else the shell's per-user folder.
+fn completion_target(shell: clap_complete::Shell, dir: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    let Some(dir) = dir else {
+        return default_completion_target(shell);
+    };
+    let dir = dir
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("--dir is not valid UTF-8"))?;
+    Ok(PathBuf::from(paths::expand_tilde(dir)?))
+}
+
+/// The shell's standard per-user completion folder.
+fn default_completion_target(shell: clap_complete::Shell) -> anyhow::Result<PathBuf> {
+    let home = paths::expand_tilde("~")?;
+    if home == "~" {
+        anyhow::bail!("cannot determine home directory: $HOME is unset or empty");
+    }
+    let bash_completion_user_dir =
+        crate::env_var::utf8_var("BASH_COMPLETION_USER_DIR")?.filter(|s| !s.is_empty());
+    let zsh_custom = crate::env_var::utf8_var("ZSH_CUSTOM")?.filter(|s| !s.is_empty());
+    completion_target_dir(
+        shell,
+        Path::new(&home),
+        bash_completion_user_dir.as_deref(),
+        zsh_custom.as_deref(),
+    )
+}
+
+/// Generate the completion script and write it into `target_dir`, unless it exists and `force` is
+/// not set.
+fn write_completion_file(
+    shell: clap_complete::Shell,
+    target_dir: &Path,
+    force: bool,
+) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(target_dir)
         .with_context(|| format!("creating completion directory {}", target_dir.display()))?;
     let path = target_dir.join(completion_filename(shell));
     if path.exists() && !force {
@@ -3508,16 +3828,12 @@ fn run_completions_install(
             path.display()
         );
     }
-
     use clap::CommandFactory;
     let mut buf: Vec<u8> = Vec::new();
     clap_complete::generate(shell, &mut Cli::command(), "llmenv", &mut buf);
     std::fs::write(&path, &buf)
         .with_context(|| format!("writing completion script to {}", path.display()))?;
-
-    eprintln!("Installed {shell} completions to {}", path.display());
-    print_activation_instructions(shell, &target_dir);
-    Ok(())
+    Ok(path)
 }
 
 #[cfg(test)]
