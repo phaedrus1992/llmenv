@@ -22,6 +22,7 @@ hooks:
       matcher: ^(Write|Edit|MultiEdit)$
     - hooks:
         - command: llmenv tmp-guard --engine claude_code
+          onFailure: block
           type: command
       matcher: ^(Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit)$
     - hooks:

@@ -41,27 +41,18 @@ pub(super) fn hook_handler_value(
     serde_json::Value::Object(m)
 }
 
-/// Whether the render writes `onFailure` for the hooks that set `on_failure`. Claude Code reads
-/// the key from 2.1.295 (#3101).
+/// Whether the render writes `onFailure` for the named hooks. Claude Code reads the key from
+/// 2.1.295 (#3101).
 ///
 /// - A known older version gets no key, and an error names the hooks that then fail open.
 /// - An unknown version gets the key, because the user asked the hook to fail closed. A warning
 ///   says that the version was not read.
 ///
-/// `version` runs only when a hook sets `on_failure`, so a render with no such hook, such as each
-/// test render, never runs `claude --version`.
-pub(super) fn on_failure_allowed(
-    hooks: &[crate::config::Hook],
+/// `named` is empty when no hook asks for the key, and the version is not read then.
+pub(super) fn write_on_failure_for(
+    named: &[String],
     version: impl FnOnce() -> Option<String>,
 ) -> bool {
-    let named: Vec<String> = hooks
-        .iter()
-        .filter(|h| h.handler.on_failure.is_some())
-        .map(|h| {
-            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
-            format!("{} ({})", h.event, what.unwrap_or("no command"))
-        })
-        .collect();
     if named.is_empty() {
         return false;
     }
@@ -94,6 +85,23 @@ pub(super) fn on_failure_allowed(
             true
         }
     }
+}
+
+/// Whether the render writes `onFailure` for the named hooks of the manifest. See
+/// [`write_on_failure_for`].
+pub(super) fn on_failure_allowed(
+    hooks: &[crate::config::Hook],
+    version: impl FnOnce() -> Option<String>,
+) -> bool {
+    let named: Vec<String> = hooks
+        .iter()
+        .filter(|h| h.handler.on_failure.is_some())
+        .map(|h| {
+            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
+            format!("{} ({})", h.event, what.unwrap_or("no command"))
+        })
+        .collect();
+    write_on_failure_for(&named, version)
 }
 
 #[cfg(test)]

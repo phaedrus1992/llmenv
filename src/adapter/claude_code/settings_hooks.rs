@@ -89,7 +89,11 @@ fn session_context_hook(_: &MergedManifest, hooks: &mut HooksByEvent) -> anyhow:
 
 /// The config guard (#289), the /tmp guard (#4045), and the read-once hook (#318).
 fn register_guards(_: &MergedManifest, hooks: &mut HooksByEvent) -> anyhow::Result<()> {
-    guard_hooks::register(hooks)
+    // The /tmp guard fails closed on an engine that reads `onFailure` (#4062). No config hook asks
+    // for the key on its behalf, so its name is given here.
+    let named = ["PreToolUse (tmp-guard)".to_string()];
+    let write_on_failure = hook_json::write_on_failure_for(&named, version::detected);
+    guard_hooks::register(hooks, write_on_failure)
 }
 
 /// The hooks that the config declares. A bundle-relative command path resolves against the cache
