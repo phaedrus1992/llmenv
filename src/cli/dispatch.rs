@@ -60,7 +60,51 @@ pub(super) fn dispatch(
             Pass(next) => command = next,
         }
     }
-    // Every command belongs to a group, and a test counts them.
+    // Every command belongs to a group above. A new variant fails to compile here until it is
+    // named, so the dispatch cannot fall through to the error below for a command that a test
+    // never covered (#4059).
+    match command {
+        Command::Doctor { .. }
+        | Command::Export { .. }
+        | Command::Regenerate
+        | Command::Statusline
+        | Command::Hook { .. }
+        | Command::Init { .. }
+        | Command::Setup(..)
+        | Command::Status { .. }
+        | Command::Context { .. }
+        | Command::ScopeLs
+        | Command::TagLs
+        | Command::BundleLs
+        | Command::McpLs
+        | Command::MarketplaceLs
+        | Command::PluginLs
+        | Command::PluginSync
+        | Command::Sync { .. }
+        | Command::CheckStale { .. }
+        | Command::Validate
+        | Command::Edit { .. }
+        | Command::Completions { .. }
+        | Command::ConfigContext { .. }
+        | Command::ConfigGuard { .. }
+        | Command::TmpGuard { .. }
+        | Command::Throttle { .. }
+        | Command::HookRun { .. }
+        | Command::SessionLogRecord { .. }
+        | Command::SessionLogDrain
+        | Command::IcmStore { .. }
+        | Command::StatuslinePrRefresh
+        | Command::ConsolidationRun { .. }
+        | Command::CbmIndexRun { .. }
+        | Command::Login { .. }
+        | Command::Clean(..)
+        | Command::Prefill(..)
+        | Command::Prune(..)
+        | Command::ReadOnce { .. }
+        | Command::Memory { .. }
+        | Command::Upgrade { .. }
+        | Command::Task { .. } => {}
+    }
     anyhow::bail!("llmenv: the command has no handler. This is a bug. Run `llmenv --help`")
 }
 
@@ -279,24 +323,5 @@ fn run_memory(command: MemoryCommand) -> anyhow::Result<()> {
         MemoryCommand::List => crate::memory::list(),
         MemoryCommand::Diff => crate::memory::diff(),
         MemoryCommand::Prune { dry_run } => crate::memory::prune(dry_run),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use clap::CommandFactory as _;
-
-    /// The number of subcommands that the groups above run. A new subcommand must join a group,
-    /// and this number then changes. Without a group, the dispatch ends in an error at run time.
-    const GROUPED_COMMANDS: usize = 40;
-
-    #[test]
-    fn every_subcommand_has_a_group() {
-        let defined = crate::cli::Cli::command().get_subcommands().count();
-        assert_eq!(
-            defined, GROUPED_COMMANDS,
-            "a subcommand was added or removed: put it in a group of dispatch.rs, then update \
-             GROUPED_COMMANDS"
-        );
     }
 }
