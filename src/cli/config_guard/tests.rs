@@ -207,3 +207,35 @@ fn the_crush_cache_root_is_the_parent_of_its_adapter_folder() {
 fn a_config_folder_outside_the_cache_has_no_root() {
     assert_eq!(cache_root_in(std::path::Path::new("/tmp/x"), "crush"), None);
 }
+
+#[test]
+fn a_crush_warning_is_a_json_envelope_that_crush_shows_the_model() {
+    let text = model_message("crush", "hello");
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert_eq!(value["hookSpecificOutput"]["additionalContext"], "hello");
+    assert_eq!(model_message("claude_code", "hello"), "hello");
+}
+
+#[test]
+fn a_relative_crush_path_is_made_absolute_against_the_working_folder() {
+    assert_eq!(crush_absolute("x", Some("/tmp/c")), "/tmp/c/x");
+    assert_eq!(crush_absolute("../../tmp/x", Some("/home/me")), "/tmp/x");
+    assert_eq!(crush_absolute("/tmp/x", Some("/home/me")), "/tmp/x");
+    assert_eq!(crush_absolute("~/x", Some("/home/me")), "~/x");
+}
+
+#[test]
+fn the_payload_working_folder_is_read() {
+    assert_eq!(
+        payload_cwd(r#"{"cwd":"/tmp/x"}"#).as_deref(),
+        Some("/tmp/x")
+    );
+    assert_eq!(payload_cwd("{}"), None);
+}
+
+#[test]
+fn a_crush_rename_path_is_read_as_its_file_path() {
+    let raw = r#"{"tool_name":"lsp_rename","tool_input":{"path":"/tmp/x","symbol":"a"}}"#;
+    assert_eq!(extract_hook_file_path(raw).as_deref(), Some("/tmp/x"));
+}

@@ -249,8 +249,12 @@ fn render_hooks(
     // for a hook, so a missing binary prints the shell's error and the call runs.
     pre_tool_use.push(json!({ "command": hook_command("tmp-guard --engine crush")? }));
     // #4211: warn a write that targets the managed cache. The guard reads `tool_input.file_path`
-    // for any tool, and finds the Crush cache root from `CRUSH_GLOBAL_CONFIG`.
-    pre_tool_use.push(json!({ "command": hook_command("config-guard --engine crush")? }));
+    // for any tool, and finds the Crush cache root from `CRUSH_GLOBAL_CONFIG`. The matcher keeps
+    // it off a read, which also carries a `file_path` on Crush.
+    pre_tool_use.push(json!({
+        "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$",
+        "command": hook_command("config-guard --engine crush")?,
+    }));
     let mut value =
         serde_json::Value::Object(by_event.into_iter().map(|(k, v)| (k, json!(v))).collect());
     crate::adapter::overlay_native_json(

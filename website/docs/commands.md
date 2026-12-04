@@ -1253,6 +1253,10 @@ auto-registered `PreToolUse` hook with matcher `Write|Edit|MultiEdit`). Checks
 whether the target path is inside the llmenv cache and prints a redirection hint
 pointing at the source config. Always exits 0 (fail-soft — the write is not
 blocked). Invoked automatically — not normally run by users.
+It takes `--engine`, and Claude Code, opencode, and Crush all run it (Crush added in v3.14.2).
+On Crush it reads the lower-case tools that write a file, finds the cache root from its own
+config folder, resolves a relative path against the session's working folder, and prints the
+warning as the JSON envelope that Crush shows the model.
 
 ## `tmp-guard`
 
