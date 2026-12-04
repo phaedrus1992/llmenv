@@ -201,6 +201,21 @@ fn a_corrupt_job_file_is_removed_and_the_next_job_records() {
 }
 
 #[test]
+fn a_queue_folder_that_cannot_be_read_is_an_error() {
+    // A regular file where the checkpoint folder belongs makes `read_dir` fail. An empty list
+    // there would read as "the queue is empty", which is wrong.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("checkpoints"), b"not a folder").unwrap();
+
+    let err = pending_records(dir.path()).unwrap_err();
+
+    assert!(
+        err.to_string().contains("cannot read the transcript queue"),
+        "got: {err}"
+    );
+}
+
+#[test]
 fn one_drain_stops_at_the_cap_and_leaves_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     for second in 1..=3 {
