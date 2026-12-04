@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
 - Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]
 - Share a three-second budget across the recall calls of a prompt and of a subagent start, so a slow memory server cannot hold either longer, and let the recall breaker count a call that a budget cuts off after it started, so a server that is always too slow opens the breaker. A cut call is not a failed recall in the other counts. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp). [fix:hook] [#4023] [#4022]
