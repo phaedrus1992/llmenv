@@ -188,3 +188,54 @@ fn a_patch_call_names_each_file_against_its_cwd() {
     let edit = serde_json::json!({ "tool_name": "Edit", "tool_input": { "file_path": "/x" } });
     assert_eq!(extract_hook_file_paths(&edit.to_string()), ["/x"]);
 }
+
+#[test]
+fn the_crush_config_folder_is_read_from_its_own_variable() {
+    assert_eq!(engine_config_var("crush"), ("CRUSH_GLOBAL_CONFIG", "crush"));
+}
+
+#[test]
+fn the_crush_cache_root_is_the_parent_of_its_adapter_folder() {
+    let dir = std::path::Path::new("/home/u/.cache/llmenv/crush/3/abcd");
+    assert_eq!(
+        cache_root_in(dir, "crush"),
+        Some(std::path::PathBuf::from("/home/u/.cache/llmenv"))
+    );
+}
+
+#[test]
+fn a_config_folder_outside_the_cache_has_no_root() {
+    assert_eq!(cache_root_in(std::path::Path::new("/tmp/x"), "crush"), None);
+}
+
+#[test]
+fn a_crush_warning_is_a_json_envelope_that_crush_shows_the_model() {
+    let text = model_message("crush", "hello");
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+    assert_eq!(value["hookSpecificOutput"]["additionalContext"], "hello");
+    assert_eq!(model_message("claude_code", "hello"), "hello");
+}
+
+#[test]
+fn a_relative_crush_path_is_made_absolute_against_the_working_folder() {
+    assert_eq!(crush_absolute("x", Some("/tmp/c")), "/tmp/c/x");
+    assert_eq!(crush_absolute("../../tmp/x", Some("/home/me")), "/tmp/x");
+    assert_eq!(crush_absolute("/tmp/x", Some("/home/me")), "/tmp/x");
+    assert_eq!(crush_absolute("~/x", Some("/home/me")), "~/x");
+}
+
+#[test]
+fn the_payload_working_folder_is_read() {
+    assert_eq!(
+        payload_cwd(r#"{"cwd":"/tmp/x"}"#).as_deref(),
+        Some("/tmp/x")
+    );
+    assert_eq!(payload_cwd("{}"), None);
+}
+
+#[test]
+fn a_crush_rename_path_is_read_as_its_file_path() {
+    let raw = r#"{"tool_name":"lsp_rename","tool_input":{"path":"/tmp/x","symbol":"a"}}"#;
+    assert_eq!(extract_hook_file_path(raw).as_deref(), Some("/tmp/x"));
+}

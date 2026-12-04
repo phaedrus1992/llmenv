@@ -10,8 +10,18 @@ use crate::paths;
 fn engine_config_var(engine: &str) -> (&'static str, &'static str) {
     match engine {
         "opencode" => ("OPENCODE_CONFIG_DIR", "opencode"),
+        "crush" => ("CRUSH_GLOBAL_CONFIG", "crush"),
         _ => ("CLAUDE_CONFIG_DIR", "claude-code"),
     }
+}
+
+/// The cache root of a config folder `dir`: the parent of the adapter folder `adapter_dir`, which
+/// the materialized path holds. `None` when the folder has no such ancestor.
+fn cache_root_in(dir: &std::path::Path, adapter_dir: &str) -> Option<PathBuf> {
+    dir.ancestors()
+        .skip(1)
+        .find(|p| p.file_name().is_some_and(|n| n == adapter_dir))
+        .and_then(|p| p.parent().map(PathBuf::from))
 }
 
 /// Read the engine's config folder variable `name` for the config guard. Unset means the default
@@ -37,14 +47,64 @@ fn config_dir_from_var(
 /// llmenv cache directory, prints a redirection hint. Always exits 0 (fail-soft).
 /// The default cache root, `~/.cache/llmenv`. On failure it prints that the guard is skipped and
 /// returns `None`. Stdout reaches the agent from a hook. Stderr from an exit-0 hook does not.
-fn config_guard_default_cache() -> Option<PathBuf> {
+fn config_guard_default_cache(engine: &str) -> Option<PathBuf> {
     match paths::expand_tilde("~/.cache/llmenv") {
         Ok(dir) => Some(PathBuf::from(dir)),
         Err(e) => {
-            println!("\u{26a0} llmenv config-guard skipped: {e:#}");
+            say(
+                engine,
+                &format!("\u{26a0} llmenv config-guard skipped: {e:#}"),
+            );
             None
         }
     }
+}
+
+/// Print `message` in the form that `engine` shows the model. Crush reads only its JSON envelope,
+/// and it appends `additionalContext` to the tool result (#4211).
+fn say(engine: &str, message: &str) {
+    println!("{}", model_message(engine, message));
+}
+
+/// The text that carries `message` to the model on `engine`.
+fn model_message(engine: &str, message: &str) -> String {
+    if engine == "crush" {
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": message,
+            }
+        })
+        .to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+/// `path` made absolute against the working folder of the session, as Crush joins the two before
+/// it writes. A path that is already absolute, or starts with `~`, is returned as it is.
+fn crush_absolute(path: &str, cwd: Option<&str>) -> String {
+    if path.starts_with('/') || path.starts_with('~') {
+        return path.to_string();
+    }
+    let base = cwd
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok());
+    match base {
+        Some(base) => crate::util::normalize_path(&base.join(path))
+            .display()
+            .to_string(),
+        None => path.to_string(),
+    }
+}
+
+/// The working folder that a Crush payload carries.
+fn payload_cwd(stdin_buf: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(stdin_buf)
+        .ok()?
+        .get("cwd")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 pub(super) fn run(engine: &str) {
@@ -58,7 +118,7 @@ pub(super) fn run(engine: &str) {
         return;
     }
 
-    // Locate the adapter dir (`claude-code`, `opencode`) in the engine's config dir path
+    // Locate the adapter dir (`claude-code`, `opencode`, `crush`) in the engine's config dir path
     // and take its parent as cache_root. This works for all hashing modes:
     //   Normal  → <root>/claude-code/<version>/<shape>  (3 levels below root)
     //   Loose   → <root>/claude-code/<shape>            (2 levels below root)
@@ -68,51 +128,56 @@ pub(super) fn run(engine: &str) {
     let cache_root = match config_dir_from_var(var, std::env::var(var)) {
         Ok(None) => {
             // Expected when not running inside a hook.
-            let Some(default_cache) = config_guard_default_cache() else {
+            let Some(default_cache) = config_guard_default_cache(engine) else {
                 return;
             };
             default_cache
         }
         Err(msg) => {
-            // Stdout reaches the agent from a hook. Stderr from an exit-0 hook does not.
-            println!("\u{26a0} llmenv config-guard: {msg}");
+            say(engine, &format!("\u{26a0} llmenv config-guard: {msg}"));
             return;
         }
-        Ok(Some(dir)) => {
-            let path = PathBuf::from(&dir);
-            match path
-                .ancestors()
-                .skip(1)
-                .find(|p| p.file_name().is_some_and(|n| n == adapter_dir))
-                .and_then(|p| p.parent().map(PathBuf::from))
-            {
-                Some(root) => root,
-                None => {
-                    eprintln!(
-                        "llmenv config-guard: could not locate cache root from \
-                         {var}={dir}; falling back to default"
-                    );
-                    let Some(default_cache) = config_guard_default_cache() else {
-                        return;
-                    };
-                    default_cache
-                }
+        Ok(Some(dir)) => match cache_root_in(std::path::Path::new(&dir), adapter_dir) {
+            Some(root) => root,
+            None => {
+                say(
+                    engine,
+                    &format!(
+                        "\u{26a0} llmenv config-guard: could not locate the cache root from \
+                         {var}={dir}, so it checks the default cache root instead."
+                    ),
+                );
+                let Some(default_cache) = config_guard_default_cache(engine) else {
+                    return;
+                };
+                default_cache
             }
-        }
+        },
     };
+    let cwd = (engine == "crush")
+        .then(|| payload_cwd(&stdin_buf))
+        .flatten();
 
     for path_str in extract_hook_file_paths(&stdin_buf) {
-        warn_if_cached(&cache_root, &path_str);
+        // Crush joins a relative path to the working folder in the payload, and reads that file.
+        let path_str = if engine == "crush" {
+            crush_absolute(&path_str, cwd.as_deref())
+        } else {
+            path_str
+        };
+        warn_if_cached(engine, &cache_root, &path_str);
     }
 }
 
 /// Warn the agent when `path_str` is inside the managed cache.
-fn warn_if_cached(cache_root: &std::path::Path, path_str: &str) {
+fn warn_if_cached(engine: &str, cache_root: &std::path::Path, path_str: &str) {
     let expanded = match paths::expand_tilde(path_str) {
         Ok(path) => path,
         Err(e) => {
-            // Stdout reaches the agent from a hook. Stderr from an exit-0 hook does not.
-            println!("\u{26a0} llmenv config-guard skipped: {e:#}");
+            say(
+                engine,
+                &format!("\u{26a0} llmenv config-guard skipped: {e:#}"),
+            );
             return;
         }
     };
@@ -120,11 +185,14 @@ fn warn_if_cached(cache_root: &std::path::Path, path_str: &str) {
         let config_path = paths::config_path()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "~/.config/llmenv/config.yaml".to_string());
-        println!(
-            "\u{26a0} llmenv: {path_str} is inside the managed cache and will be overwritten \
-             on the next config regeneration.\n\
-             Edit your source config instead: {config_path}\n\
-             Then run: llmenv regenerate"
+        say(
+            engine,
+            &format!(
+                "\u{26a0} llmenv: {path_str} is inside the managed cache and will be overwritten \
+                 on the next config regeneration.\n\
+                 Edit your source config instead: {config_path}\n\
+                 Then run: llmenv regenerate"
+            ),
         );
     }
 }
@@ -161,8 +229,12 @@ fn extract_hook_file_path(stdin_buf: &str) -> Option<String> {
     match serde_json::from_str::<serde_json::Value>(stdin_buf) {
         Ok(v) => v
             .get("tool_input")
-            .and_then(|ti| ti.get("file_path"))
-            .and_then(serde_json::Value::as_str)
+            // A Crush `lsp_rename` writes inside its search folder, which it names `path`.
+            .and_then(|ti| {
+                ti.get("file_path")
+                    .or_else(|| ti.get("path"))
+                    .and_then(serde_json::Value::as_str)
+            })
             .map(str::to_owned),
         Err(e) => {
             if !stdin_buf.trim().is_empty() {
