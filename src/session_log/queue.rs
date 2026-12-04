@@ -16,6 +16,7 @@ use anyhow::Context as _;
 use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::session_state::try_lock_state_file;
+use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
 use crate::session_log::event::SessionLogEvent;
 
@@ -29,6 +30,17 @@ const DRAIN_INTERVAL: Duration = Duration::from_millis(200);
 /// The most records one drainer writes. The next event that arrives starts another drainer, so a
 /// long backlog is worked in steps and a drain that hangs holds the lock for a bounded time.
 pub(crate) const MAX_DRAIN_PER_RUN: usize = 50;
+
+/// The notice for a drain that stopped on a failed record. It names the memory server, because a
+/// queued job writes to the transcript only and never to the file sink (#4216).
+const DRAIN_FAILED_NOTICE: &str = "llmenv: a queued session log record was not written. Fix: run \
+     `llmenv doctor` to check the memory server. The cause is in the llmenv log.";
+
+/// The notice for a drain that cannot read the queue or a job file. That stage never reaches the
+/// memory server, so the notice names the installation and the state folder (#4216).
+const DRAIN_STATE_NOTICE: &str = "llmenv: a queued session log record was not written. Fix: run \
+     `llmenv doctor` to check the llmenv installation and the state folder. The cause is in the \
+     llmenv log.";
 
 /// Queue `ev` and start a drainer. Returns false when the job has no durable checkpoint, so the
 /// caller starts the per-event child and no event is lost. `true` means the job is queued; the
@@ -112,27 +124,36 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
         return Ok(());
     };
     let t0 = std::time::Instant::now();
-    let result = Recorder::new(state_dir).and_then(|mut recorder| {
-        drain_with(
-            state_dir,
-            MAX_DRAIN_PER_RUN,
-            &mut |checkpoint, payload| recorder.record(checkpoint, payload),
-            &mut || std::thread::sleep(DRAIN_INTERVAL),
-        )
-    });
+    let result = Recorder::new(state_dir)
+        .map_err(state_failure)
+        .and_then(|mut recorder| {
+            drain_with(
+                state_dir,
+                MAX_DRAIN_PER_RUN,
+                &mut |checkpoint, payload| recorder.record(checkpoint, payload),
+                &mut || std::thread::sleep(DRAIN_INTERVAL),
+            )
+        });
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "session-log-drain",
         request_id: None,
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    result.map(|_recorded| ()).inspect_err(|e| {
-        crate::agent_notice::record_job_notice_with_cause(
-            "llmenv: a queued session log record was not written. Fix: run `llmenv doctor` to \
-                 check session_log.file.path. The cause is in the llmenv log.",
-            e,
-        );
+    // The notice names the stage that failed (#4216). The cause stays in the log (#3507).
+    result.map(|_recorded| ()).map_err(|failure| {
+        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        failure.error
     })
+}
+
+/// A failure of the queue folder, a job file, or the drain's own setup. None of them contacts the
+/// memory server, so the notice names the installation and the state folder (#4216).
+fn state_failure(error: anyhow::Error) -> Failure {
+    Failure {
+        notice: DRAIN_STATE_NOTICE,
+        error,
+    }
 }
 
 /// [`run_drain`] with the record and the pause passed in, so a test needs no memory backend and
@@ -140,15 +161,16 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
 fn drain_with(
     state_dir: &Path,
     max: usize,
-    record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> anyhow::Result<()>,
+    record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
     pause: &mut dyn FnMut(),
-) -> anyhow::Result<usize> {
+) -> Result<usize, Failure> {
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut recorded = 0;
     while recorded < max {
         // List again on each turn: an event that arrives while the drain runs is sent out by
         // this run, not left for the next one.
-        let Some((path, checkpoint)) = pending_records(state_dir)?
+        let Some((path, checkpoint)) = pending_records(state_dir)
+            .map_err(state_failure)?
             .into_iter()
             .find(|(path, _)| !seen.contains(path))
         else {
@@ -172,19 +194,26 @@ fn drain_with(
                 continue;
             }
         };
-        if let Err(e) = record(&checkpoint, payload) {
+        if let Err(failure) = record(&checkpoint, payload) {
+            let cause = format!("{:#}", failure.error);
             // A job that keeps failing is dropped, as `resume_pending` does at its attempt cap.
             // Without it, one job that can never succeed would hold every later record.
-            if checkpoint::note_failure(&path)? {
-                checkpoint::drop_unrunnable(
-                    &path,
-                    &checkpoint,
-                    &format!("its record failed three times ({e:#})"),
-                );
+            if checkpoint::note_failure(&path)
+                .with_context(|| format!("after the queued record failed: {cause}"))
+                .map_err(state_failure)?
+            {
+                // The drop notice spools to whichever project runs the next hook, so it carries a
+                // fixed reason and the chain stays in the log (#3507).
+                tracing::error!(error = %cause, "the queued record failed three times");
+                checkpoint::drop_unrunnable(&path, &checkpoint, "its record failed three times");
                 continue;
             }
-            return Err(e)
-                .with_context(|| format!("recording the queued event {}", path.display()));
+            return Err(Failure {
+                notice: failure.notice,
+                error: failure
+                    .error
+                    .context(format!("recording the queued event {}", path.display())),
+            });
         }
         if let Err(e) = checkpoint::complete(&path) {
             // The record is safe. The job file stays, and the request id stops a second record.
@@ -288,21 +317,28 @@ impl Recorder {
         })
     }
 
-    fn record(&mut self, checkpoint: &Checkpoint, payload: RecordPayload) -> anyhow::Result<()> {
-        let cwd = enter(checkpoint)?;
+    /// Record one job. The working folder and the config come before the memory server, so a
+    /// failure of either names the local parts instead of the server (#4216).
+    fn record(&mut self, checkpoint: &Checkpoint, payload: RecordPayload) -> Result<(), Failure> {
+        let cwd = enter(checkpoint).map_err(state_failure)?;
         if self.client.as_ref().is_none_or(|(held, _)| held != &cwd) {
-            self.client = Some((cwd, detached::client_for_cwd()?));
+            self.client = Some((cwd, detached::client_for_cwd().map_err(state_failure)?));
         }
         let client = self
             .client
             .as_ref()
             .map(|(_, client)| client)
-            .context("the drain client was not set")?;
-        self.runtime.block_on(detached::record_payload(
-            client,
-            Some(self.state_dir.as_path()),
-            &payload,
-        ))
+            .ok_or_else(|| state_failure(anyhow::anyhow!("the drain client was not set")))?;
+        self.runtime
+            .block_on(detached::record_payload(
+                client,
+                Some(self.state_dir.as_path()),
+                &payload,
+            ))
+            .map_err(|error| Failure {
+                notice: DRAIN_FAILED_NOTICE,
+                error,
+            })
     }
 }
 

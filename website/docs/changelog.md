@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Deny a Crush `download`, `lsp_replace_symbol`, or `lsp_rename` call that writes into `/tmp`, which the tmp guard did not read, and resolve a relative Crush path against the session's working folder. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [fix:hook] [#4057]
+- Name the memory server, not `session_log.file.path`, in the notice of a transcript record that fails on the memory call, because a record job writes to the transcript only. A record that cannot start, cannot read its input, or cannot load the config names the installation, the config, and the state folder instead. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#the-agent-sees-an-llmenv-notice). [fix:hook] [#4216]
 - Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
 - Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]
