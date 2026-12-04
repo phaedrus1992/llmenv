@@ -1309,10 +1309,12 @@ The guard denies:
 
 The guard reads a path as text, with `.` and `..` resolved.
 It decodes an ANSI-C quoted word, such as `$'/tmp/x'`.
-It resolves a `NAME=value` assignment in the command, then a variable from the process environment;
+It resolves a `NAME=value` assignment in the command, then a variable from the hook process environment;
 a path that still holds a variable that neither holds is denied, and the message names it.
 It does not follow a symlink.
-A `cd` into a temp root makes a later relative write a write there, and the guard denies it.
+It follows the directory from its own folder and each `cd` in the same command, so a `cd` into a
+temp root makes a later relative write a write there, and the guard denies it.
+A `popd` or a `cd -` leaves the directory unknown, and a later relative write is denied.
 A read of `/tmp` is allowed, and so is a copy from `/tmp` to another place.
 A redirect sign inside quotes is text, not a redirect, and `echo hi>/tmp/x` is a redirect.
 A long option can be a unique prefix, as in `wget --output-doc=/tmp/x`.
@@ -1322,6 +1324,8 @@ Another is a global `git` option that takes a value and is not in the guard's li
 A command substitution that holds a writer's operand is denied in the forms that the guard reads:
 a redirect with no target word, `touch` or `mkdir` with no operand, `cp`, `mv`, or `ln` with fewer
 than two operands, `sed -i` with no file, and `git worktree add` with no folder.
+One form stays unreadable: a substitution that holds the value of a `-t` or `--target-directory`
+option, because the splitter moves it out and leaves a plain operand in its place.
 A call that cannot be checked is denied, with the cause in the message.
 These are a missing tool name, shell command, or file path.
 They are also a command nested too deeply, and a payload that is not JSON.

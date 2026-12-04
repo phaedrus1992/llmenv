@@ -13,7 +13,7 @@ const SED_VALUE_OPTIONS: [&str; 4] = ["-e", "--expression", "-f", "--file"];
 
 /// The paths that `sed` writes: with `-i` or `--in-place`, every file operand. `-i` may carry a
 /// suffix, as in `-i.bak`, and the long form may take it, as in `--in-place=.bak`.
-pub(super) fn sed_paths(args: &[&str]) -> Vec<String> {
+pub(super) fn sed_paths(args: &[&str], is_tmp: impl Fn(&str) -> bool) -> Vec<String> {
     if !sed_in_place(args) {
         return Vec::new();
     }
@@ -22,19 +22,25 @@ pub(super) fn sed_paths(args: &[&str]) -> Vec<String> {
     let mut iter = args.iter().copied();
     while let Some(arg) = iter.next() {
         if SED_VALUE_OPTIONS.contains(&arg) {
-            has_script_option |= arg == "-e" || arg == "--expression";
+            has_script_option |= matches!(arg, "-e" | "--expression" | "-f" | "--file");
             iter.next();
         } else if arg == "--" {
             operands.extend(iter.by_ref().filter(|a| !a.is_empty()));
         } else if arg.starts_with('-') && arg.len() > 1 {
-            // An attached script, as in `-e's/a/b/'`, is not a file.
-            has_script_option |= arg.starts_with("-e") || arg.starts_with("--expression=");
+            // An attached script or file, as in `-e's/a/b/'` or `-fscript.sed`, is not a file.
+            has_script_option |= arg.starts_with("-e")
+                || arg.starts_with("-f")
+                || arg.starts_with("--expression=")
+                || arg.starts_with("--file=");
         } else {
             operands.push(arg);
         }
     }
-    // Without -e or -f, the first operand is the script, and the rest are files.
-    let files = if has_script_option {
+    // Without -e or -f, the first operand is the script, and the rest are files. GNU getopt
+    // permutes options and operands, so `sed /tmp/x -i s/a/b/` puts the file first; a first
+    // operand that names a temp root is a file, not a script (#4061 review).
+    let first_is_tmp = operands.first().is_some_and(|path| is_tmp(path));
+    let files = if has_script_option || first_is_tmp {
         operands
     } else {
         operands.into_iter().skip(1).collect()
@@ -57,7 +63,8 @@ fn sed_in_place(args: &[&str]) -> bool {
     args.iter().any(|arg| {
         if let Some(long) = arg.strip_prefix("--") {
             let name = long.split_once('=').map_or(long, |(name, _)| name);
-            return name == "in-place";
+            // GNU getopt_long accepts an unambiguous prefix, as `--in-p`.
+            return name.len() >= 2 && "in-place".starts_with(name);
         }
         arg.strip_prefix('-').is_some_and(|cluster| {
             // `-e` and `-f` take the rest of the cluster as their value, so a later `i` is text.
@@ -76,10 +83,13 @@ fn sed_in_place(args: &[&str]) -> bool {
 /// The paths that `git worktree` writes: the destination of `add`, and the new path of `move`.
 pub(super) fn git_worktree_paths(args: &[&str]) -> Vec<String> {
     let mut iter = args.iter().copied();
-    // Skip the options before the subcommand, and their values.
+    // Skip the global options before the subcommand, and their values.
     loop {
         match iter.next() {
-            Some("-C") | Some("-c") | Some("--git-dir") | Some("--work-tree") => {
+            Some("-C") => {
+                iter.next();
+            }
+            Some(arg) if crate::hook_run::shell_split::GIT_GLOBAL_VALUE_OPTIONS.contains(&arg) => {
                 iter.next();
             }
             Some("worktree") => break,
@@ -95,7 +105,8 @@ pub(super) fn git_worktree_paths(args: &[&str]) -> Vec<String> {
 }
 
 /// The `add` subcommand's options that take a value. The first other operand is the new folder.
-const WORKTREE_ADD_VALUE_OPTIONS: [&str; 4] = ["-b", "-B", "--reason", "--track"];
+/// `--track` is not here: it takes no value.
+const WORKTREE_ADD_VALUE_OPTIONS: [&str; 3] = ["-b", "-B", "--reason"];
 
 /// The destination folder of `git worktree add`.
 fn worktree_add(args: Vec<&str>) -> Vec<String> {
@@ -117,25 +128,55 @@ fn worktree_add(args: Vec<&str>) -> Vec<String> {
 /// The new folder of `git worktree move <worktree> <new-path>`. The first operand is the worktree
 /// that moves, which is not written.
 fn worktree_move(args: Vec<&str>) -> Vec<String> {
-    let operands: Vec<&str> = args
-        .into_iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .collect();
+    let mut operands: Vec<&str> = Vec::new();
+    let mut options_done = false;
+    for arg in args {
+        if arg == "--" && !options_done {
+            options_done = true;
+        } else if options_done || !arg.starts_with('-') {
+            operands.push(arg);
+        }
+    }
     operands
         .get(1)
         .map(|path| vec![(*path).to_owned()])
         .unwrap_or_default()
 }
 
-/// The paths that `find` writes: the file of `-fprint`, `-fprint0`, `-fls`, and `-fprintf`, and
-/// the paths of the command that `-exec`, `-execdir`, `-ok`, and `-okdir` run.
+/// One command that a `find` action runs.
+pub(super) struct FindAction {
+    /// The action is `-execdir` or `-okdir`, which runs in the file's folder.
+    pub(super) in_file_dir: bool,
+    pub(super) words: Vec<String>,
+}
+
+/// The paths that `find` writes: the file of `-fprint`, `-fprint0`, `-fls`, and `-fprintf`, the
+/// command of each `-exec`, `-execdir`, `-ok`, and `-okdir`, and the start paths that `{}` stands
+/// for.
 ///
-/// The inner command's words are returned so the caller can check them with the same rules as a
-/// command that the shell runs. Each inner command ends at `;` or `+`.
-pub(super) fn find_paths(args: &[&str]) -> (Vec<String>, Vec<Vec<String>>) {
-    let mut files = Vec::new();
-    let mut commands: Vec<Vec<String>> = Vec::new();
+/// An inner command ends at `;` or `+`.
+pub(super) fn find_paths(args: &[&str]) -> (Vec<String>, Vec<FindAction>, Vec<String>) {
     let mut iter = args.iter().copied().peekable();
+    // The start paths, after the global options and before the expression.
+    let mut starts: Vec<String> = Vec::new();
+    while let Some(arg) = iter.peek().copied() {
+        match arg {
+            "-H" | "-L" | "-P" => {
+                iter.next();
+            }
+            "-D" => {
+                iter.next();
+                iter.next();
+            }
+            _ if arg.starts_with('-') || arg == "(" || arg == "!" || arg == "," => break,
+            _ => {
+                starts.push(arg.to_owned());
+                iter.next();
+            }
+        }
+    }
+    let mut files = Vec::new();
+    let mut actions: Vec<FindAction> = Vec::new();
     while let Some(arg) = iter.next() {
         match arg {
             "-fprint" | "-fprint0" | "-fls" => {
@@ -146,6 +187,7 @@ pub(super) fn find_paths(args: &[&str]) -> (Vec<String>, Vec<Vec<String>>) {
                 files.extend(iter.next().map(str::to_owned));
             }
             "-exec" | "-execdir" | "-ok" | "-okdir" => {
+                let in_file_dir = arg == "-execdir" || arg == "-okdir";
                 let mut words: Vec<String> = Vec::new();
                 for word in iter.by_ref() {
                     if word == ";" || word == "+" {
@@ -154,13 +196,43 @@ pub(super) fn find_paths(args: &[&str]) -> (Vec<String>, Vec<Vec<String>>) {
                     words.push(word.to_owned());
                 }
                 if !words.is_empty() {
-                    commands.push(words);
+                    actions.push(FindAction { in_file_dir, words });
                 }
             }
             _ => {}
         }
     }
-    (files, commands)
+    (files, actions, starts)
+}
+
+/// `command` with every ANSI-C quoted word (`$'...'`) that holds no space decoded in place, so a
+/// path written that way reads as the shell reads it. A word with a space or a control character
+/// stays as it is, because the splitter cannot keep the space inside one word.
+pub(super) fn decode_ansi_c_words(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut chars = command.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if c == '$' && command[index + 1..].starts_with('\'') {
+            let after = index + 2;
+            if let Some(end) = command[after..].find('\'') {
+                let body = &command[after..after + end];
+                let decoded = decode_ansi_c(&format!("$'{body}'"));
+                if let Some(decoded) = decoded
+                    && !decoded.chars().any(char::is_whitespace)
+                    && !decoded.chars().any(char::is_control)
+                {
+                    out.push_str(&decoded);
+                    // Skip the body and the closing quote.
+                    for _ in 0..body.len() + 1 {
+                        chars.next();
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `word` with ANSI-C quoting (`$'...'`) decoded, or `None` when it is not such a word. Bash
@@ -237,59 +309,63 @@ pub(super) fn resolve_vars(word: &str, vars: &std::collections::HashMap<String, 
             continue;
         }
         let rest = &word[index + 1..];
-        let (name, default, consumed) = if let Some(braced) = rest.strip_prefix('{') {
-            match braced.find('}') {
-                Some(end) => {
-                    let content = &braced[..end];
-                    let (name, default) = split_default(content);
-                    if !is_var_name(name) {
+        let (name, default, empty_uses_default, consumed) =
+            if let Some(braced) = rest.strip_prefix('{') {
+                match braced.find('}') {
+                    Some(end) => {
+                        let content = &braced[..end];
+                        let (name, default, empty_uses_default) = split_default(content);
+                        if !is_var_name(name) {
+                            out.push('$');
+                            continue;
+                        }
+                        // `consumed` counts the characters after the `$`: `{content}`.
+                        (name, default, empty_uses_default, end + 2)
+                    }
+                    None => {
                         out.push('$');
                         continue;
                     }
-                    (name, default, end + 2)
                 }
-                None => {
+            } else {
+                let len = rest
+                    .char_indices()
+                    .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_'))
+                    .map_or(rest.len(), |(i, _)| i);
+                if len == 0 || !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
                     out.push('$');
                     continue;
                 }
-            }
-        } else {
-            let len = rest
-                .char_indices()
-                .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_'))
-                .map_or(rest.len(), |(i, _)| i);
-            if len == 0 || !rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-                out.push('$');
-                continue;
-            }
-            (&rest[..len], None, len + 1)
-        };
-        match vars.get(name).cloned().or_else(|| std::env::var(name).ok()) {
-            Some(value) => out.push_str(&value),
-            None => match default {
+                (&rest[..len], None, false, len)
+            };
+        let value = vars.get(name).cloned().or_else(|| std::env::var(name).ok());
+        match value {
+            Some(value) if !empty_uses_default || !value.is_empty() => out.push_str(&value),
+            _ => match default {
                 Some(default) => out.push_str(&resolve_vars(default, vars)),
                 None => {
                     out.push('$');
-                    out.push_str(&word[index + 1..index + consumed]);
+                    out.push_str(&word[index + 1..index + 1 + consumed]);
                 }
             },
         }
-        // Skip the characters of the reference.
-        for _ in 0..consumed.saturating_sub(1) {
+        // Skip the characters of the reference after the `$`.
+        for _ in 0..consumed {
             chars.next();
         }
     }
     out
 }
 
-/// The name and the default of `${...}`: `${NAME}`, `${NAME:-default}`, or `${NAME-default}`.
-fn split_default(content: &str) -> (&str, Option<&str>) {
+/// The name, the default, and whether an empty value also takes the default of `${...}`:
+/// `${NAME}`, `${NAME:-default}`, or `${NAME-default}`.
+fn split_default(content: &str) -> (&str, Option<&str>, bool) {
     if let Some((name, default)) = content.split_once(":-") {
-        (name, Some(default))
+        (name, Some(default), true)
     } else if let Some((name, default)) = content.split_once('-') {
-        (name, Some(default))
+        (name, Some(default), false)
     } else {
-        (content, None)
+        (content, None, false)
     }
 }
 
@@ -309,28 +385,12 @@ pub(super) fn assignment(word: &str) -> Option<(&str, &str)> {
 /// Where `cd` goes in this segment, or `None` when the segment runs no `cd`. The value is the
 /// first operand, and `Some(None)` means a `cd` with no operand, which goes home.
 pub(super) fn cd_destination<'a>(program: &str, args: &[&'a str]) -> Option<Option<&'a str>> {
-    (program == "cd").then(|| args.iter().find(|arg| !arg.starts_with('-')).copied())
-}
-
-/// Whether the shell is under a temp root after `cd` to `destination`. A relative `cd` keeps the
-/// state, because the folder it names is then inside the current one.
-pub(super) fn cd_enters_tmp(
-    destination: Option<&str>,
-    vars: &std::collections::HashMap<String, String>,
-    current: bool,
-    is_tmp: impl Fn(&str) -> bool,
-) -> bool {
-    match destination {
-        None => false,
-        Some(path) => {
-            let resolved = resolve_vars(path, vars);
-            if resolved.starts_with('/') {
-                is_tmp(&resolved)
-            } else {
-                current
-            }
-        }
-    }
+    (program == "cd").then(|| {
+        args.iter()
+            .find(|arg| **arg == "-")
+            .copied()
+            .or_else(|| args.iter().find(|arg| !arg.starts_with('-')).copied())
+    })
 }
 
 #[cfg(test)]
@@ -338,30 +398,40 @@ pub(super) fn cd_enters_tmp(
 mod tests {
     use super::*;
 
+    fn tmp(path: &str) -> bool {
+        path.starts_with("/tmp") || path.starts_with("/private/tmp")
+    }
+
     fn owned(values: &[&str]) -> Vec<String> {
         values.iter().map(|v| (*v).to_owned()).collect()
     }
 
     #[test]
     fn sed_in_place_writes_its_file_operands() {
-        assert_eq!(sed_paths(&["-i", "s/a/b/", "/tmp/x"]), owned(&["/tmp/x"]));
         assert_eq!(
-            sed_paths(&["-i.bak", "-e", "s/a/b/", "/tmp/x"]),
+            sed_paths(&["-i", "s/a/b/", "/tmp/x"], tmp),
             owned(&["/tmp/x"])
         );
         assert_eq!(
-            sed_paths(&["--in-place=.bak", "s/a/b/", "/tmp/x", "/home/y"]),
+            sed_paths(&["-i.bak", "-e", "s/a/b/", "/tmp/x"], tmp),
+            owned(&["/tmp/x"])
+        );
+        assert_eq!(
+            sed_paths(&["--in-place=.bak", "s/a/b/", "/tmp/x", "/home/y"], tmp),
             owned(&["/tmp/x", "/home/y"])
         );
     }
 
     #[test]
     fn sed_without_in_place_writes_nothing() {
-        assert!(sed_paths(&["s/a/b/", "/tmp/x"]).is_empty());
+        assert!(sed_paths(&["s/a/b/", "/tmp/x"], tmp).is_empty());
         // The `i` of the script of `-e` is text, not an in-place option.
-        assert!(sed_paths(&["-e", "i hello", "/tmp/x"]).is_empty());
+        assert!(sed_paths(&["-e", "i hello", "/tmp/x"], tmp).is_empty());
         // An in-place run with no file operand: the file was hoisted out of the command.
-        assert_eq!(sed_paths(&["-i", "s/a/b/"]), vec![UNCHECKABLE.to_owned()]);
+        assert_eq!(
+            sed_paths(&["-i", "s/a/b/"], tmp),
+            vec![UNCHECKABLE.to_owned()]
+        );
     }
 
     #[test]
@@ -380,11 +450,26 @@ mod tests {
 
     #[test]
     fn find_reports_its_file_actions_and_inner_commands() {
-        let (files, commands) = find_paths(&[
+        let (files, actions, _starts) = find_paths(&[
             ".", "-name", "*.md", "-exec", "touch", "/tmp/x", ";", "-fprint", "/tmp/y",
         ]);
         assert_eq!(files, owned(&["/tmp/y"]));
-        assert_eq!(commands, vec![owned(&["touch", "/tmp/x"])]);
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].words, owned(&["touch", "/tmp/x"]));
+        assert!(!actions[0].in_file_dir);
+    }
+
+    #[test]
+    fn resolve_vars_handles_braced_and_default_forms() {
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("X".to_string(), "/tmp".to_string());
+        assert_eq!(resolve_vars("${X}/y", &vars), "/tmp/y");
+        assert_eq!(resolve_vars("$X/y", &vars), "/tmp/y");
+        assert_eq!(resolve_vars("${LLMENV_UNSET_X:-/tmp}/y", &vars), "/tmp/y");
+        assert_eq!(
+            resolve_vars("${LLMENV_UNSET_X}/y", &vars),
+            "${LLMENV_UNSET_X}/y"
+        );
     }
 
     #[test]

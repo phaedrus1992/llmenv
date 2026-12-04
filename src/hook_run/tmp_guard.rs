@@ -135,31 +135,50 @@ fn reason_for(found: &str) -> String {
 /// a write there (#4061). An assignment in the command is resolved into the paths that follow it,
 /// and a path that still holds a variable is denied, because it cannot be checked.
 fn shell_write_in_tmp(command: &str) -> Result<Option<String>, String> {
-    let segments = shell_segments(&space_redirects(command)).map_err(|_| {
+    // Decode an ANSI-C quoted word first, because the splitter drops its quotes.
+    let command = shell_writers::decode_ansi_c_words(command);
+    let segments = shell_segments(&space_redirects(&command)).map_err(|_| {
         unreadable_reason(&format!(
             "the command is nested too deeply ({})",
             nesting_reason()
         ))
     })?;
     let mut vars = std::collections::HashMap::new();
-    // Whether an earlier `cd` moved the shell into a temp root.
-    let mut in_tmp = false;
+    // The folder that the shell is in, from the hook's own folder and each `cd` so far.
+    let mut cwd: Option<String> = std::env::current_dir()
+        .ok()
+        .map(|dir| normalized(&dir.to_string_lossy()));
+    // Whether a `popd` or an unknown `cd` moved the shell to a folder that cannot be known.
+    let mut cwd_unknown = false;
     for (index, words) in segments.iter().enumerate() {
         let next = segments
             .get(index + 1)
             .and_then(|words| words.first())
             .map(String::as_str);
-        for word in words {
-            if let Some((name, value)) = shell_writers::assignment(word) {
-                // Resolve the value now, so `D=$TMPDIR` then `$D/x` reaches the folder.
-                let value = shell_writers::resolve_vars(value, &vars);
-                vars.insert(name.to_owned(), value);
+        // Only the words before the program are assignments, and the arguments of export and kin.
+        for word in words
+            .iter()
+            .take_while(|word| shell_writers::assignment(word).is_some())
+        {
+            record_assignment(word, &mut vars);
+        }
+        let args = program_words(words);
+        if let Some((first, tail)) = args.split_first() {
+            let name = program(first);
+            if matches!(
+                name,
+                "export" | "declare" | "local" | "readonly" | "typeset"
+            ) {
+                for word in tail {
+                    record_assignment(word, &mut vars);
+                }
             }
         }
         for path in written_paths(words, next) {
             if path == UNCHECKABLE {
                 return Err(unreadable_reason(
-                    "the write target is a command substitution that llmenv cannot read",
+                    "the write target is missing, or a command substitution builds it, so llmenv \
+                     cannot read it; write the literal path",
                 ));
             }
             if path == TOO_DEEP {
@@ -170,7 +189,8 @@ fn shell_write_in_tmp(command: &str) -> Result<Option<String>, String> {
             let resolved = shell_writers::resolve_vars(&path, &vars);
             if resolved.is_empty() {
                 return Err(unreadable_reason(
-                    "the write target is built by a command substitution that llmenv cannot read",
+                    "the write target is empty after its variables are read; write the literal \
+                     path",
                 ));
             }
             if resolved.contains('$') {
@@ -182,18 +202,79 @@ fn shell_write_in_tmp(command: &str) -> Result<Option<String>, String> {
             if is_tmp_path(&resolved) {
                 return Ok(Some(resolved));
             }
-            if in_tmp && !resolved.starts_with('/') {
-                return Ok(Some(format!("{resolved}, relative to a folder under /tmp")));
+            if !resolved.starts_with('/') {
+                if cwd_unknown {
+                    return Err(unreadable_reason(
+                        "the shell moved to a folder that llmenv cannot know before this relative \
+                         write; use an absolute path",
+                    ));
+                }
+                if let Some(base) = &cwd {
+                    let joined = normalized(&format!("{base}/{resolved}"));
+                    if is_tmp_path(&joined) {
+                        return Ok(Some(joined));
+                    }
+                }
             }
         }
-        let args = program_words(words);
-        if let Some((first, tail)) = args.split_first()
-            && let Some(destination) = shell_writers::cd_destination(program(first), tail)
-        {
-            in_tmp = shell_writers::cd_enters_tmp(destination, &vars, in_tmp, is_tmp_path);
+        if let Some((first, tail)) = args.split_first() {
+            let name = program(first);
+            if name == "popd" {
+                cwd_unknown = true;
+            } else if let Some(destination) =
+                shell_writers::cd_destination(name, tail).or_else(|| pushd_destination(name, tail))
+            {
+                match destination {
+                    // `cd -` returns to `$OLDPWD`, which the guard cannot know.
+                    Some("-") => cwd_unknown = true,
+                    Some(path) => {
+                        let resolved = shell_writers::resolve_vars(path, &vars);
+                        if resolved.contains('$') {
+                            return Err(unreadable_reason(&format!(
+                                "the cd destination {resolved} uses a variable that llmenv cannot \
+                                 resolve; use an absolute path"
+                            )));
+                        }
+                        cwd = if resolved.starts_with('/') {
+                            Some(normalized(&resolved))
+                        } else {
+                            cwd.as_deref()
+                                .map(|base| normalized(&format!("{base}/{resolved}")))
+                        };
+                        cwd_unknown = cwd.is_none();
+                    }
+                    None => {
+                        cwd = std::env::var("HOME")
+                            .ok()
+                            .filter(|home| !home.is_empty())
+                            .map(|home| normalized(&home));
+                        cwd_unknown = cwd.is_none();
+                    }
+                }
+            }
         }
     }
     Ok(None)
+}
+
+/// `path` as text with `.` and `..` resolved, so a `cd` can be followed.
+fn normalized(path: &str) -> String {
+    crate::util::normalize_path(std::path::Path::new(path))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Record `NAME=value` in `vars`, with the value resolved through the variables already seen.
+fn record_assignment(word: &str, vars: &mut std::collections::HashMap<String, String>) {
+    if let Some((name, value)) = shell_writers::assignment(word) {
+        let value = shell_writers::resolve_vars(value, vars);
+        vars.insert(name.to_owned(), value);
+    }
+}
+
+/// Where `pushd` goes in this segment, in the same shape as [`shell_writers::cd_destination`].
+fn pushd_destination<'a>(program: &str, args: &[&'a str]) -> Option<Option<&'a str>> {
+    (program == "pushd").then(|| args.iter().find(|arg| !arg.starts_with('-')).copied())
 }
 
 /// `command` with a space on each side of every unquoted `>`, so `echo hi>/tmp/x` reads
@@ -260,39 +341,87 @@ fn written_paths_at(words: &[String], next: Option<&str>, depth: usize) -> Vec<S
     let name = program(first);
     if WRITE_ALL_OPERANDS.contains(&name) {
         let operands = all_operands(name, tail);
-        if operands.is_empty() && (name == "touch" || name == "mkdir") {
-            // `touch $(mktemp)`: the splitter hoists the substitution and leaves no operand, and
-            // a `touch` or `mkdir` with no operand does nothing anyway.
+        if operands.is_empty() && matches!(name, "touch" | "mkdir" | "tee") {
+            // `touch $(mktemp)`: the splitter hoists the substitution and leaves no operand.
             paths.push(UNCHECKABLE.to_string());
         }
         paths.extend(operands.into_iter().map(str::to_owned));
     } else if WRITE_DESTINATION.contains(&name) {
-        if name != "install" && missing_destination(tail) {
-            // `cp a $(mktemp)`: the splitter hoisted the destination out.
+        let installs_dir =
+            name == "install" && tail.iter().any(|arg| *arg == "-d" || *arg == "--directory");
+        if !installs_dir && (missing_destination(tail) || target_value_missing(tail)) {
+            // `cp a $(mktemp)`: the splitter hoisted the destination or the `-t` value out.
             paths.push(UNCHECKABLE.to_string());
         }
         paths.extend(destination(tail).map(str::to_owned));
     } else if name == "rsync" {
+        if tail.iter().filter(|arg| !arg.starts_with('-')).count() < 2 {
+            paths.push(UNCHECKABLE.to_string());
+        }
         paths.extend(rsync_destination(tail).map(str::to_owned));
     }
     paths.extend(writers::written_by_option(name, tail));
     match name {
-        "sed" => paths.extend(shell_writers::sed_paths(tail)),
+        "sed" => paths.extend(shell_writers::sed_paths(tail, is_tmp_path)),
         "git" => paths.extend(shell_writers::git_worktree_paths(tail)),
         "find" => {
-            let (files, commands) = shell_writers::find_paths(tail);
+            let (files, actions, starts) = shell_writers::find_paths(tail);
             paths.extend(files);
-            if depth >= MAX_EXEC_DEPTH && !commands.is_empty() {
-                paths.push(TOO_DEEP.to_string());
-            } else {
-                for command in commands {
-                    paths.extend(written_paths_at(&command, None, depth + 1));
+            // `{}` stands for a start path, so a start under /tmp makes the write a write there.
+            let in_tmp_start = starts.iter().find(|start| is_tmp_path(start));
+            for action in actions {
+                if depth >= MAX_EXEC_DEPTH {
+                    paths.push(TOO_DEEP.to_string());
+                    continue;
                 }
+                let inner: Vec<String> = action
+                    .words
+                    .iter()
+                    .map(|word| match (word.as_str(), in_tmp_start) {
+                        // `program_words` trims a leading `{`, so `{}` arrives as `}`.
+                        ("{}" | "}", Some(start)) => (*start).clone(),
+                        _ => word.clone(),
+                    })
+                    .collect();
+                // A shell that find starts cannot be read here, so the call is denied.
+                let inner_args = program_words(&inner);
+                let shell = inner_args
+                    .first()
+                    .map(|first| program(first))
+                    .is_some_and(|name| {
+                        matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "eval")
+                    });
+                if shell {
+                    paths.push(UNCHECKABLE.to_string());
+                    continue;
+                }
+                // An `-execdir` command runs in the file's folder, so a relative write there is
+                // under the start path, which the guard cannot follow.
+                if action.in_file_dir && in_tmp_start.is_some() {
+                    paths.push(UNCHECKABLE.to_string());
+                }
+                paths.extend(written_paths_at(&inner, None, depth + 1));
             }
         }
         _ => {}
     }
     paths
+}
+
+/// Whether a `-t` or `--target-directory` option is present without its value, which happens when
+/// a command substitution held the value and the splitter hoisted it out.
+fn target_value_missing(args: &[&str]) -> bool {
+    args.iter().enumerate().any(|(index, arg)| {
+        let is_target = *arg == "-t" || arg.starts_with("--target-dir");
+        if !is_target {
+            return false;
+        }
+        let has_inline_value = *arg == "-t" && arg.len() > 2 || arg.contains('=');
+        if has_inline_value {
+            return false;
+        }
+        args.get(index + 1).is_none()
+    })
 }
 
 /// The target of the redirect that starts at `words[i]`: `>x`, `2>x`, `>>x`, `&>x` (the `&` has
