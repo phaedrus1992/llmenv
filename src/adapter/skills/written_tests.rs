@@ -85,6 +85,66 @@ fn a_configured_skill_with_an_empty_source_is_an_error_that_names_it() {
     );
 }
 
+/// A written skill folder named `name`, with `body` as its `SKILL.md` text. Returns the written
+/// path of `SKILL.md`.
+fn written_skill(out: &Path, name: &str, body: &str) -> PathBuf {
+    let folder = out.join("skills").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), body).unwrap();
+    PathBuf::from("skills").join(name).join("SKILL.md")
+}
+
+/// The error text of validating the one written skill in `tmp`, with `body` as its `SKILL.md`.
+fn skill_error(body: &str) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    let written = written_skill(tmp.path(), "bad", body);
+    validate_written_skills(tmp.path(), &[written])
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn a_written_skill_without_frontmatter_markers_is_an_error() {
+    let err = skill_error("name: bad\ndescription: no markers\n");
+    assert!(err.contains("missing YAML frontmatter"), "got: {err}");
+}
+
+#[test]
+fn a_written_skill_with_invalid_yaml_frontmatter_is_an_error() {
+    let err = skill_error("---\ninvalid: yaml: syntax: here\n---\n");
+    assert!(err.contains("invalid YAML frontmatter"), "got: {err}");
+}
+
+#[test]
+fn a_written_skill_without_a_name_is_an_error() {
+    let err = skill_error("---\ndescription: no name field\n---\n");
+    assert!(
+        err.contains("missing required frontmatter fields"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn a_written_skill_without_a_description_is_an_error() {
+    let err = skill_error("---\nname: bad\n---\n");
+    assert!(
+        err.contains("missing required frontmatter fields"),
+        "got: {err}"
+    );
+}
+
+// #568: a description with a colon is valid intent, not a nested mapping.
+#[test]
+fn a_description_with_a_colon_is_valid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let written = written_skill(
+        tmp.path(),
+        "good",
+        "---\nname: good\ndescription: Do the thing. Triggers on: foo, bar, baz.\n---\nbody\n",
+    );
+    validate_written_skills(tmp.path(), &[written]).unwrap();
+}
+
 #[test]
 fn only_paths_under_skills_name_a_skill() {
     let names = written_skill_names(&owned(&[

@@ -8,6 +8,7 @@
 //! synchronous in the SessionStart hook — only the per-event records, which
 //! fire on every turn, are detached.
 
+use anyhow::Context as _;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -28,9 +29,9 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 /// visible to any local user via `ps`/`/proc/<pid>/cmdline` for the life of
 /// the child).
 #[derive(Serialize, Deserialize)]
-struct RecordPayload {
+pub(crate) struct RecordPayload {
     session_id: String,
-    event: SessionLogEvent,
+    pub(crate) event: SessionLogEvent,
     /// Derived from the event so a re-spawn or a resumed job sends the same id (#2397). Empty in
     /// a payload from an older llmenv: the child then records without a guard.
     #[serde(default)]
@@ -64,6 +65,16 @@ fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
     ev
 }
 
+/// The payload of one record job, with its request id. `run_tag` is new for each event, so a
+/// re-spawn or a resume of the same event sends the same id only when the payload is reused.
+pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPayload {
+    RecordPayload {
+        session_id: session_id.to_string(),
+        event: ev.clone(),
+        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
+    }
+}
+
 /// Tell the agent that one session log record was not written, and why. The hook's stderr never
 /// reaches the agent, so a log line alone is lost (#3398).
 fn record_lost(cause: &str) {
@@ -85,7 +96,7 @@ fn record_lost(cause: &str) {
 /// (#1095) — production intentionally drops it unwaited, identical to the
 /// previous behavior, since the child is process-group-detached and outlives
 /// this process regardless.
-pub(crate) fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
+fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
     spawn_record_in(checkpoint::spawner_state_dir().as_deref(), session_id, ev)
 }
 
@@ -101,11 +112,7 @@ fn spawn_record_in(
         record_lost("llmenv cannot find its own program");
         return None;
     };
-    let payload = RecordPayload {
-        session_id: session_id.to_string(),
-        event: ev.clone(),
-        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
-    };
+    let payload = payload_for(session_id, ev);
     let Ok(payload_json) = serde_json::to_string(&payload) else {
         record_lost("the event cannot be serialized");
         return None;
@@ -154,6 +161,39 @@ pub(crate) fn record_command(
         cmd.arg("--checkpoint").arg(path);
     }
     cmd
+}
+
+/// Send one event to the transcript: through the queue when `queue` is set and the job has a
+/// durable checkpoint, else through one detached child for the event. The queue is the path that
+/// keeps the transcript calls off the turn (#4035).
+pub(crate) fn dispatch(session_id: &str, ev: &SessionLogEvent, queue: bool) {
+    if queue && crate::session_log::queue::enqueue(session_id, ev) {
+        return;
+    }
+    // Not waited on by the caller: the child is process-group-detached and outlives us.
+    let _detached_child = spawn_record(session_id, ev);
+}
+
+/// Start the detached drainer of the transcript queue. It records every pending job, paced, and
+/// exits when the queue is empty. The drainer keeps the queue's lock, so a second drainer exits at
+/// once.
+///
+/// # Errors
+/// The program image cannot be found, or the child cannot start.
+pub(crate) fn spawn_drainer() -> anyhow::Result<Child> {
+    // Spawns this same binary as a detached child. The path is this process's own image, not input.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let exe = std::env::current_exe().context("llmenv cannot find its own program")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("session-log-drain")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    crate::hook_run::redirect_stderr_to_detached_log(
+        &mut cmd,
+        crate::hook_run::detached_child_log_path(),
+    );
+    crate::mcp::proxy::detach_process_group(&mut cmd);
+    crate::trace::spawn_counted("session_log_drain", &mut cmd).map_err(anyhow::Error::from)
 }
 
 /// Child entrypoint: parse the `{session_id, event}` stdin payload, resolve
@@ -222,19 +262,7 @@ fn run_record_with(
 }
 
 fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
-    let config_path = crate::paths::config_path()?;
-    let config = crate::config::Config::load(&config_path)?;
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
-    let config_dir = config_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
-    let url = crate::hook_run::memory_url(&config, config_dir, &active)?.into_url()?;
-    let cache = crate::hook_run::mcp_client::SessionCache::for_url(&url);
-    let client = McpHttpClient::new(url, RECORD_TIMEOUT)
-        .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))?
-        .with_session_cache(cache);
-
+    let client = client_for_cwd()?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -247,12 +275,32 @@ fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
             ));
         })
         .ok();
-    rt.block_on(record_once(&client, state_dir.as_deref(), &payload))
+    rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))
+}
+
+/// The memory client for the working directory of this process: the project and the backend
+/// come from there.
+///
+/// # Errors
+/// The config cannot be read, no memory backend is active, or its URL is not valid.
+pub(crate) fn client_for_cwd() -> anyhow::Result<McpHttpClient> {
+    let config_path = crate::paths::config_path()?;
+    let config = crate::config::Config::load(&config_path)?;
+    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
+    let active = crate::scope::evaluate(&config, &env);
+    let config_dir = config_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
+    let url = crate::hook_run::memory_url(&config, config_dir, &active)?.into_url()?;
+    let cache = crate::hook_run::mcp_client::SessionCache::for_url(&url);
+    Ok(McpHttpClient::new(url, RECORD_TIMEOUT)
+        .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))?
+        .with_session_cache(cache))
 }
 
 /// Record the event unless its request id was already recorded, and record the id after the call
 /// succeeds.
-async fn record_once(
+pub(crate) async fn record_payload(
     client: &McpHttpClient,
     state_dir: Option<&std::path::Path>,
     payload: &RecordPayload,

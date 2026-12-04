@@ -362,6 +362,14 @@ enum Command {
         #[arg(long)]
         checkpoint: Option<PathBuf>,
     },
+    /// Record the queued session-log events into ICM transcripts.
+    ///
+    /// Internal plumbing: this is the detached-child entrypoint
+    /// `session_log::detached::spawn_drainer` launches when transcript records are queued
+    /// (#4035). It records every pending job, paced, and exits when the queue is empty. Not meant
+    /// to be invoked directly.
+    #[command(name = "session-log-drain", hide = true)]
+    SessionLogDrain,
     /// Store WebFetch/WebSearch content into ICM memory.
     ///
     /// Internal plumbing: this is the detached-child entrypoint

@@ -45,6 +45,25 @@ pub(crate) struct LockTiming {
     pub wait_us: u64,
 }
 
+/// Open `dir/<key>.lock` for locking, and create the owner-only folder and the file. `label` names
+/// the state in the error text.
+fn open_lock_file(dir: &Path, key: &str, label: &str) -> Result<(File, PathBuf), String> {
+    // The key can come from hook stdin; an unsafe value must never reach a path join.
+    if !crate::paths::is_valid_short_name(key) {
+        return Err(format!("the key for {label} is not a plain name"));
+    }
+    if let Err(e) = crate::paths::create_dir_owner_only(dir) {
+        return Err(format!("cannot create {}: {e}", dir.display()));
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true).mode(0o600);
+    let path = dir.join(format!("{key}.lock"));
+    let file = crate::paths::refuse_symlink(&mut opts)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    Ok((file, path))
+}
+
 /// [`lock_state_file_why`] with the poll count and wait time, whether or not the lock was taken.
 ///
 /// # Errors
@@ -55,19 +74,9 @@ pub(crate) fn lock_state_file_timed(
     label: &str,
 ) -> (Result<File, String>, LockTiming) {
     let mut timing = LockTiming::default();
-    // The key can come from hook stdin; an unsafe value must never reach a path join.
-    if !crate::paths::is_valid_short_name(key) {
-        return not_taken(format!("the key for {label} is not a plain name"), timing);
-    }
-    if let Err(e) = crate::paths::create_dir_owner_only(dir) {
-        return not_taken(format!("cannot create {}: {e}", dir.display()), timing);
-    }
-    let mut opts = OpenOptions::new();
-    opts.create(true).truncate(false).write(true).mode(0o600);
-    let path = dir.join(format!("{key}.lock"));
-    let file = match crate::paths::refuse_symlink(&mut opts).open(&path) {
-        Ok(file) => file,
-        Err(e) => return not_taken(format!("cannot open {}: {e}", path.display()), timing),
+    let (file, path) = match open_lock_file(dir, key, label) {
+        Ok(opened) => opened,
+        Err(why) => return not_taken(why, timing),
     };
     let start = std::time::Instant::now();
     for _ in 0..LOCK_ATTEMPTS {
@@ -99,6 +108,32 @@ pub(crate) fn lock_state_file_timed(
         path.display()
     );
     not_taken(why, timing)
+}
+
+/// Lock `dir/<key>.lock` only when it is free, without polling: a caller that starts one
+/// background job wants a quick answer, not a queued lock. `label` names the state in the error
+/// text. `Ok(None)` means another process holds it.
+///
+/// # Errors
+/// The `key` is not a plain name, or the folder or the lock file cannot be made or locked.
+pub(crate) fn try_lock_state_file(
+    dir: &Path,
+    key: &str,
+    label: &str,
+) -> Result<Option<File>, String> {
+    let (file, path) = open_lock_file(dir, key, label)?;
+    match file.try_lock() {
+        Ok(()) => {
+            // Without a fresh age, the orphan prune can remove this live lock.
+            refresh_lock_age(&file, &path)?;
+            Ok(Some(file))
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(e) => Err(format!(
+            "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
+            path.display()
+        )),
+    }
 }
 
 /// Set a held lock's modified time to now, so the orphan prune keeps it.

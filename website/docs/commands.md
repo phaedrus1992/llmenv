@@ -364,7 +364,10 @@ gracefully: a missing or unreachable backend logs a warning and exits cleanly
 sink is independent of MCP reachability — it still writes even when ICM is
 down. Per-event transcript records dispatch via a short-lived detached child
 (`llmenv session-log-record`, internal plumbing) so `hook-run` itself never
-blocks on the network round trip.
+blocks on the network round trip. With `session_log.transcript.queue: true`
+(added in v3.14.2), a hook writes the record to a local queue instead, and one
+detached drainer (`llmenv session-log-drain`, internal plumbing) records the
+queue in order at a bounded rate.
 
 ## `memory`
 

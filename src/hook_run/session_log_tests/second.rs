@@ -12,6 +12,7 @@ async fn ensure_transcript_session_notices_a_map_it_cannot_read() {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -41,6 +42,7 @@ async fn ensure_transcript_session_with_verify_false_skips_the_network_call() {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -101,6 +103,7 @@ async fn ensure_transcript_session_reestablishes_when_cached_id_fails_verificati
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -162,6 +165,7 @@ async fn ensure_transcript_session_keeps_link_when_icm_is_unreachable() {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -211,6 +215,7 @@ async fn ensure_transcript_session_starts_nothing_when_the_map_is_unwritable() {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };

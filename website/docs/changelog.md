@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Deny a Bash, Monitor, Write, Edit, MultiEdit, or NotebookEdit call that writes under `/tmp`, `/var/tmp`, or `/dev/shm`, and name `$TMPDIR` as the fix, in every Claude Code, opencode, and Crush session. A read of `/tmp` is allowed. The new `llmenv tmp-guard` command does it. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4045]
 - Warn in `llmenv doctor` when `CLAUDE_CONFIG_DIR` is set and Claude Code is older than 2.1.334, because `/memory` and `/statusline` ignore the variable before that release. An unreadable Claude Code version gives an info line, not a warning. [fix:doctor] [#4188]
+- Add `session_log.transcript.queue: true` to write transcript records to a local queue and record them with one detached drainer, paced, instead of one detached process for each event. A failed record stays queued. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#session_log). [feat:mcp] [#4035]
 
 ### Changed
 
@@ -38,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
 - Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]
 - Share a three-second budget across the recall calls of a prompt and of a subagent start, so a slow memory server cannot hold either longer, and let the recall breaker count a call that a budget cuts off after it started, so a server that is always too slow opens the breaker. A cut call is not a failed recall in the other counts. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp). [fix:hook] [#4023] [#4022]

@@ -9,7 +9,7 @@ use super::{Checkpoint, complete};
 /// of its first run, so a job whose directory is gone fails on every start and is never pruned,
 /// because each failed start restores its file (#2912). A directory that cannot be read for another
 /// reason is kept, because the cause can be temporary.
-pub(super) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
+pub(crate) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
     let Some(cwd) = checkpoint.cwd.as_deref() else {
         return Some("it has no recorded working directory".to_string());
     };
@@ -35,7 +35,7 @@ pub(super) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
 }
 
 /// Delete a checkpoint that can never run, and tell the agent once which job it was.
-pub(super) fn drop_unrunnable(path: &Path, checkpoint: &Checkpoint, reason: &str) {
+pub(crate) fn drop_unrunnable(path: &Path, checkpoint: &Checkpoint, reason: &str) {
     let job = path
         .file_name()
         .map_or_else(|| checkpoint.kind.as_str().into(), |n| n.to_string_lossy());
