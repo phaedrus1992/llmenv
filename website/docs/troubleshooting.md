@@ -445,8 +445,11 @@ One hook run prints at most 32 of these notices, oldest first, and the rest wait
 A link or a folder in `notice_spool/` is removed unread.
 
 - `a memory was not stored in ICM` — a detached memory store failed. Run `llmenv doctor` to check the memory server.
-- `a session log record was not written` — a detached session log write failed.
-  Run `llmenv doctor` to check `session_log.file.path`.
+- `a session log record was not written` — a detached session log write to the ICM transcript failed.
+  Run `llmenv doctor` to check the memory server.
+  The notice names the installation, the config, and the state folder instead when the record job
+  cannot start, cannot read its input, or cannot load the config.
+  The file sink is not involved in any of these cases.
 - `memory consolidation failed` — the consolidation job at session end failed. Run `llmenv doctor`.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —

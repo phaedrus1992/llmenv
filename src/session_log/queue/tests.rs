@@ -5,13 +5,22 @@ use serde_json::json;
 
 use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
 use crate::hook_run::session_state::try_lock_state_file;
+use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
 use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
-    DRAIN_LOCK, MAX_DRAIN_PER_RUN, drain_with, enqueue_in, event_millis, pending_records,
-    start_drainer_with,
+    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
+    event_millis, pending_records, start_drainer_with,
 };
+
+/// A record call that failed, as `Recorder::record` builds one.
+fn failed(cause: &str) -> Failure {
+    Failure {
+        notice: DRAIN_FAILED_NOTICE,
+        error: anyhow::anyhow!(cause.to_string()),
+    }
+}
 
 fn event(ts: &str) -> SessionLogEvent {
     SessionLogEvent {
@@ -88,6 +97,39 @@ fn a_drain_records_the_queue_in_event_order_and_removes_each_job() {
     assert!(pending_records(dir.path()).unwrap().is_empty());
 }
 
+/// A drain that fails on the record call names the memory server. A drain that cannot read the
+/// queue names the installation and the state folder. Neither names the file sink, which this job
+/// never reads (#4216).
+#[test]
+fn a_drain_failure_names_the_stage_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    let failure = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Err(failed("the memory backend is down")),
+        &mut || {},
+    )
+    .unwrap_err();
+    assert_eq!(failure.notice, DRAIN_FAILED_NOTICE);
+    assert!(failure.notice.contains("check the memory server"));
+    assert!(!failure.notice.contains("session_log.file.path"));
+
+    // A regular file where the checkpoint folder belongs makes the queue unreadable.
+    let unreadable = tempfile::tempdir().unwrap();
+    std::fs::write(unreadable.path().join("checkpoints"), b"not a folder").unwrap();
+    let failure = drain_with(
+        unreadable.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap_err();
+    assert_eq!(failure.notice, DRAIN_STATE_NOTICE);
+    assert!(failure.notice.contains("check the llmenv installation"));
+    assert!(!failure.notice.contains("session_log.file.path"));
+}
+
 #[test]
 fn a_failed_record_keeps_its_job_and_stops_the_drain() {
     let dir = tempfile::tempdir().unwrap();
@@ -97,7 +139,7 @@ fn a_failed_record_keeps_its_job_and_stops_the_drain() {
     let result = drain_with(
         dir.path(),
         MAX_DRAIN_PER_RUN,
-        &mut |_checkpoint, _payload| anyhow::bail!("the memory backend is down"),
+        &mut |_checkpoint, _payload| Err(failed("the memory backend is down")),
         &mut || {},
     );
 
@@ -164,7 +206,7 @@ fn a_job_that_fails_three_times_is_dropped_and_the_next_job_records() {
     let mut times = Vec::new();
     let mut record = |_checkpoint: &Checkpoint, payload: RecordPayload| {
         if payload.event.ts == "2026-12-04T04:00:01Z" {
-            anyhow::bail!("the project has no memory backend");
+            return Err(failed("the project has no memory backend"));
         }
         times.push(payload.event.ts.clone());
         Ok(())

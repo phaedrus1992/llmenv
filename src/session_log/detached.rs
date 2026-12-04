@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::hook_run::idempotency::{self, Guard};
 use crate::hook_run::mcp_client::McpHttpClient;
+use crate::session_log::Failure;
 use crate::session_log::dispatch;
 use crate::session_log::event::SessionLogEvent;
 
@@ -75,12 +76,28 @@ pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPaylo
     }
 }
 
+/// The notice for a record that failed on the ICM call. It names the memory server, because this
+/// job writes to the transcript only and never to the file sink (#4216).
+const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
+     doctor` to check the memory server. The cause is in the llmenv log.";
+
+/// The notice for a record that failed before it reached the memory server: a payload or a
+/// checkpoint that cannot be read, or a config that cannot be loaded (#4216).
+const RECORD_STATE_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
+     doctor` to check the llmenv installation, the config, and the state folder. The cause is in \
+     the llmenv log.";
+
 /// Tell the agent that one session log record was not written, and why. The hook's stderr never
 /// reaches the agent, so a log line alone is lost (#3398).
+///
+/// `cause` is a fixed text, never an error, because the notice spools to whichever project runs the
+/// next hook (#3507).
 fn record_lost(cause: &str) {
+    // This job only writes to the ICM transcript, so a spawn or serialize failure names the
+    // llmenv installation, not the file sink (#4216).
     crate::agent_notice::record_logged(format!(
         "llmenv: a session log record was not written: {cause}. Fix: run `llmenv doctor` to \
-         check session_log.file.path."
+         check the llmenv installation, the config, and the state folder."
     ));
 }
 
@@ -136,7 +153,9 @@ fn spawn_record_in(
     if let Some(mut stdin) = child.stdin.take()
         && let Err(e) = stdin.write_all(payload_json.as_bytes())
     {
-        record_lost(&format!("the event cannot be sent to the record job: {e}"));
+        // The error text stays in the log, because the notice spools to another project (#3507).
+        tracing::error!(error = %e, "cannot send the event to the record job");
+        record_lost("the event cannot be sent to the record job");
         // The child would read no event and record a second notice of its own, so it is stopped.
         if let Err(kill) = child.kill() {
             tracing::error!(error = %kill, "cannot stop the record job that got no event");
@@ -226,46 +245,51 @@ pub(crate) fn run_record(
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    // The notice names the setting to check. The cause stays in the log (#3507).
-    result.inspect_err(|e| {
-        crate::agent_notice::record_job_notice_with_cause(
-            "llmenv: a session log record was not written. Fix: run `llmenv doctor` to check \
-             session_log.file.path. The cause is in the llmenv log.",
-            e,
-        );
+    // The notice names the stage that failed (#4216). The cause stays in the log (#3507).
+    result.map_err(|failure| {
+        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        failure.error
     })
 }
 
 /// [`run_record`] with the record call injected, so a test needs no memory backend. A payload that
 /// does not parse cannot succeed on a retry, so its checkpoint is deleted with a successful one's.
+///
+/// The failure carries the notice of the stage that failed: a payload or checkpoint that cannot be
+/// read never reaches the memory server (#4216).
 fn run_record_with(
     payload_json: &str,
     checkpoint: Option<&std::path::Path>,
-    record: impl FnOnce(RecordPayload) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+    record: impl FnOnce(RecordPayload) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     // The parent can fail to pipe all of the payload, so the checkpoint backs it up.
-    let parsed = checkpoint::inputs_or_checkpoint::<RecordPayload>(payload_json, checkpoint);
-    // A checkpoint that could not be read may succeed on a retry, so its file stays (#2779).
-    let unparseable = parsed.as_ref().err().is_some_and(|e| !e.keep_checkpoint);
-    let result = parsed
-        .map_err(checkpoint::InputsError::into_error)
-        .and_then(record);
-    match &result {
-        Ok(()) => checkpoint::finish(checkpoint),
-        Err(_) => {
-            if unparseable {
+    let payload = match checkpoint::inputs_or_checkpoint::<RecordPayload>(payload_json, checkpoint)
+    {
+        Ok(payload) => payload,
+        Err(e) => {
+            // A checkpoint that could not be read may succeed on a retry, so its file stays (#2779).
+            if !e.keep_checkpoint {
                 checkpoint::finish(checkpoint);
             }
+            return Err(Failure {
+                notice: RECORD_STATE_NOTICE,
+                error: e.into_error(),
+            });
         }
-    }
-    result
+    };
+    // The record call decides its own notice: a config that cannot be loaded never reaches the
+    // memory server (#4216).
+    record(payload).inspect(|()| checkpoint::finish(checkpoint))
 }
 
-fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
-    let client = client_for_cwd()?;
+/// The record call, which decides its own notice: a config or a runtime that cannot be set up
+/// never reaches the memory server (#4216).
+fn run_record_inner(payload: RecordPayload) -> Result<(), Failure> {
+    let client = client_for_cwd().map_err(state_failure)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?;
+        .build()
+        .map_err(|e| state_failure(e.into()))?;
     let state_dir = crate::paths::state_dir()
         .inspect_err(|e| {
             crate::agent_notice::record_logged(format!(
@@ -276,6 +300,18 @@ fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
         })
         .ok();
     rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))
+        .map_err(|error| Failure {
+            notice: RECORD_FAILED_NOTICE,
+            error,
+        })
+}
+
+/// A failure before the memory server is contacted, so the notice names the local parts (#4216).
+fn state_failure(error: anyhow::Error) -> Failure {
+    Failure {
+        notice: RECORD_STATE_NOTICE,
+        error,
+    }
 }
 
 /// The memory client for the working directory of this process: the project and the backend
