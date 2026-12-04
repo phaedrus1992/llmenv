@@ -1273,10 +1273,13 @@ fn regenerate_adapters(
     active: &ActiveScopes,
     shared_manifest: &Option<(MergedManifest, PathBuf)>,
 ) -> anyhow::Result<(bool, Vec<String>)> {
+    if shared_manifest.is_none() {
+        crate::throttle::store_active_throttle(None)?;
+    }
     let mut materialized_any = false;
     let mut failed: Vec<String> = Vec::new();
     for adapter in installed_adapters(config) {
-        match materialize_one_adapter(adapter.as_ref(), shared_manifest, active, config)? {
+        match materialize_one_adapter(adapter.as_ref(), shared_manifest, active, config) {
             Ok(Some((cache_path, _))) => {
                 materialized_any = true;
                 eprintln!(
@@ -1303,31 +1306,18 @@ fn regenerate_adapters(
     Ok((materialized_any, failed))
 }
 
-/// Materialize one adapter from the shared manifest, or store an empty throttle state when the
-/// manifest has no content.
+/// Materialize one adapter from the shared manifest. `None` when the manifest has no content.
 fn materialize_one_adapter(
     adapter: &dyn AgentAdapter,
     shared_manifest: &Option<(MergedManifest, PathBuf)>,
     active: &ActiveScopes,
     config: &Config,
-) -> anyhow::Result<anyhow::Result<Option<Materialized>>> {
-    match shared_manifest {
-        Some((manifest, cache_root)) => {
-            let mut cloned = manifest.clone();
-            Ok(materialize_from_manifest(
-                adapter,
-                &mut cloned,
-                cache_root,
-                active,
-                config,
-                false,
-            ))
-        }
-        None => {
-            crate::throttle::store_active_throttle(None)?;
-            Ok(Ok(None))
-        }
-    }
+) -> anyhow::Result<Option<Materialized>> {
+    let Some((manifest, cache_root)) = shared_manifest else {
+        return Ok(None);
+    };
+    let mut cloned = manifest.clone();
+    materialize_from_manifest(adapter, &mut cloned, cache_root, active, config, false)
 }
 
 /// Report the result of a regenerate. A partial failure is still a failure (#1346), because the
@@ -2189,37 +2179,27 @@ pub(crate) fn run_check_stale(use_color: bool, auto_fix: bool) -> anyhow::Result
         return Ok(());
     };
 
-    report_stale(
-        booted.as_deref(),
-        &current,
-        use_color,
-        auto_fix,
-        &config,
-        &config_dir,
-        &active,
-        &firing,
-    )
+    let ctx = MaterializeContext {
+        config: &config,
+        config_dir: &config_dir,
+        active: &active,
+        firing: &firing,
+    };
+    report_stale(booted.as_deref(), &current, use_color, auto_fix, &ctx)
 }
 
 /// Report the stale status, and re-materialize the config when `auto_fix` is set.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the stale report names every input that it checks"
-)]
 fn report_stale(
     booted: Option<&str>,
     current: &str,
     use_color: bool,
     auto_fix: bool,
-    config: &Config,
-    config_dir: &Path,
-    active: &ActiveScopes,
-    firing: &[&Bundle],
+    ctx: &MaterializeContext<'_>,
 ) -> anyhow::Result<()> {
     match stale_status(booted, current) {
         StaleStatus::Stale { .. } => {
             if auto_fix {
-                return auto_fix_claude(config, config_dir, active, firing);
+                return auto_fix_claude(ctx);
             }
             let warn = doctor_warning(use_color);
             eprintln!(
@@ -2278,17 +2258,12 @@ fn current_content_hash(
 }
 
 /// Re-materialize the Claude Code config, which is the only engine that `check-stale` tracks.
-fn auto_fix_claude(
-    config: &Config,
-    config_dir: &Path,
-    active: &ActiveScopes,
-    firing: &[&Bundle],
-) -> anyhow::Result<()> {
+fn auto_fix_claude(ctx: &MaterializeContext<'_>) -> anyhow::Result<()> {
     let materialize_ctx = MaterializeContext {
-        config,
-        config_dir,
-        active,
-        firing,
+        config: ctx.config,
+        config_dir: ctx.config_dir,
+        active: ctx.active,
+        firing: ctx.firing,
     };
     match build_and_materialize(&ClaudeCodeAdapter, materialize_ctx, false) {
         Ok(Some((cache_path, _))) => {
@@ -3121,8 +3096,10 @@ fn classify_scope(kind: &str, id: &str, tags: &[String], ctx: &ScopeClassify<'_>
     if !is_active {
         return ScopeLine::Inactive(format!("  {name}{annotation}"));
     }
-    let why_str = if ctx.why {
-        format!(" [why: tags={}]", matched_tags(tags, ctx.active))
+    // An active scope can hold no tag that the context matched, so the note is left out then.
+    let matched = matched_tags(tags, ctx.active);
+    let why_str = if ctx.why && !matched.is_empty() {
+        format!(" [why: tags={matched}]")
     } else {
         String::new()
     };
@@ -3560,11 +3537,7 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
     let fail = doctor_fail(use_color);
     let warn = doctor_warning(use_color);
     warn_unknown_config_keys(&config_path, &warn);
-    let mut valid = check_duplicate_bundles(&config, &fail);
-    let mut seen_names = HashSet::new();
-    for bundle in &config.bundle {
-        seen_names.insert(bundle.name.as_str());
-    }
+    let (mut valid, seen_names) = check_duplicate_bundles(&config, &fail);
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;
     let active = crate::scope::evaluate(&config, &env);
     valid &= check_project_scopes(&active, &seen_names, &fail, &warn);
@@ -3579,7 +3552,7 @@ fn run_validate(use_color: bool) -> anyhow::Result<()> {
 }
 
 /// Report each bundle name that appears twice, and say whether the config is valid.
-fn check_duplicate_bundles(config: &Config, fail: &str) -> bool {
+fn check_duplicate_bundles<'a>(config: &'a Config, fail: &str) -> (bool, HashSet<&'a str>) {
     let mut seen = HashSet::new();
     let mut valid = true;
     for bundle in &config.bundle {
@@ -3588,7 +3561,7 @@ fn check_duplicate_bundles(config: &Config, fail: &str) -> bool {
             valid = false;
         }
     }
-    valid
+    (valid, seen)
 }
 
 /// Report each project-scope bundle reference that names no bundle, and each bundle that is both

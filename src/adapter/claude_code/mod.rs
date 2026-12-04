@@ -351,7 +351,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
         // Validate that skills are properly structured with SKILL.md frontmatter
         crate::adapter::skills::validate_written_skills(out, &owned)?;
 
-        owned.extend(write_settings(out, manifest)?);
+        generate_settings_json(out, manifest)?;
+        owned.push(PathBuf::from("settings.json"));
         finish_render(out, manifest)?;
 
         Ok(owned)
@@ -366,12 +367,6 @@ impl AgentAdapter for ClaudeCodeAdapter {
             super::SessionStartContext::Accepted,
         )
     }
-}
-
-/// Write `settings.json`, and return its owned path.
-fn write_settings(out: &Path, manifest: &MergedManifest) -> anyhow::Result<Vec<PathBuf>> {
-    generate_settings_json(out, manifest)?;
-    Ok(vec![PathBuf::from("settings.json")])
 }
 
 /// Write the files that follow `settings.json`: the plugin list, the MCP servers of
