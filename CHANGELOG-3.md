@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Deny more `/tmp` writes in the tmp-guard hook: the command of a `find -exec` action, the file operands of `sed -i`, the folder of `git worktree add`, an ANSI-C quoted path, a path built from a variable that the command sets or the environment holds, and a relative path after a `cd` into a temp root. A path that still holds an unknown variable is denied with its name. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4061]
 - Block every `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit` call when the tmp guard cannot start, on Claude Code 2.1.295 and later: the guard now sets `onFailure: block`. A broken `llmenv` binary blocks those calls until it is fixed. Crush keeps its fail-open behavior. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4062]
 - Skip memory recall for five minutes after three failed recall calls in a row, and print one notice, instead of waiting out a timeout on every hook. [feat:hook] [#3896]
 - Add `failure_recall: false` on a `features.memory` entry to skip the memory recall after a failed tool call. The error is still recorded. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#featuresmemory). [feat:memory] [#3897]

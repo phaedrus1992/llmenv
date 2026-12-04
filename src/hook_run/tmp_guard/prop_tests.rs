@@ -2,6 +2,9 @@
 
 use proptest::prelude::*;
 
+use super::shell_writers::{
+    UNCHECKABLE, decode_ansi_c, find_paths, git_worktree_paths, resolve_vars, sed_paths,
+};
 use super::writers::{option_values, written_by_option};
 use super::{
     all_operands, deny_reason, destination, is_tmp_path, redirect_target, space_redirects,
@@ -32,6 +35,102 @@ proptest! {
     #[test]
     fn a_path_without_a_leading_slash_is_never_a_tmp_path(path in "[^/][ -~]{0,20}") {
         prop_assert!(!is_tmp_path(&path));
+    }
+
+    /// Without `-i` or `--in-place`, sed writes no file. With it, every returned path is an input
+    /// operand, and the script is not one.
+    #[test]
+    fn sed_writes_nothing_without_in_place_and_only_operands_with_it(
+        operands in prop::collection::vec(operand(), 1..5),
+        in_place in proptest::bool::ANY,
+        script_option in proptest::bool::ANY,
+    ) {
+        let mut args: Vec<&str> = Vec::new();
+        if in_place {
+            args.push("-i");
+        }
+        if script_option {
+            args.push("-e");
+            args.push("s/a/b/");
+        }
+        args.extend(operands.iter().map(String::as_str));
+        let paths = sed_paths(&args, |path| path.starts_with("/tmp"));
+        if !in_place {
+            prop_assert!(paths.is_empty(), "{:?}", paths);
+            return Ok(());
+        }
+        if script_option {
+            // `-e` names the script, so every operand is a file.
+            prop_assert_eq!(paths, operands);
+        } else if operands.len() > 1 {
+            // The first operand is the script.
+            prop_assert_eq!(paths, operands[1..].to_vec());
+        } else {
+            // No file operand: the splitter may have hoisted one out.
+            prop_assert_eq!(paths, vec![UNCHECKABLE.to_string()]);
+        }
+    }
+
+    /// `worktree add` names the first token after its value options that is not an option, and
+    /// `move` names the second operand.
+    #[test]
+    fn git_worktree_names_the_folder_it_writes(
+        folder in operand(),
+        branch in "[a-z]{1,5}",
+        tracked in proptest::bool::ANY,
+    ) {
+        let mut args: Vec<&str> = vec!["worktree", "add"];
+        if tracked {
+            args.push("--track");
+        }
+        args.push("-b");
+        args.push(&branch);
+        args.push(&folder);
+        prop_assert_eq!(git_worktree_paths(&args), vec![folder.clone()]);
+        prop_assert_eq!(
+            git_worktree_paths(&["worktree", "move", "old", &folder]),
+            vec![folder]
+        );
+    }
+
+    /// A generated find command list is split exactly at each action's terminator, and its file
+    /// actions name the next word.
+    #[test]
+    fn find_splits_each_action_at_its_terminator(
+        words in prop::collection::vec("[a-z/.-]{1,6}", 1..4),
+        terminator in prop_oneof![Just(";"), Just("+")],
+    ) {
+        let mut args: Vec<&str> = vec!["/tmp", "-exec", "touch", "/tmp/x"];
+        args.push(terminator);
+        args.push("-fprint");
+        args.extend(words.iter().map(String::as_str));
+        let (files, actions, starts) = find_paths(&args);
+        prop_assert_eq!(starts, vec!["/tmp".to_string()]);
+        prop_assert_eq!(actions.len(), 1);
+        prop_assert_eq!(&actions[0].words, &vec!["touch".to_string(), "/tmp/x".to_string()]);
+        prop_assert_eq!(files.len(), 1);
+    }
+
+    /// A body with no backslash is decoded to itself, and an escape decodes to its byte.
+    #[test]
+    fn ansi_c_quoting_round_trips_plain_text(body in "[a-z/._-]{0,12}") {
+        prop_assert_eq!(decode_ansi_c(&format!("$'{body}'")), Some(body));
+    }
+
+    /// A word with no `$` is returned unchanged, and one pass is enough when the values hold no
+    /// `$`.
+    #[test]
+    fn resolve_vars_leaves_a_word_without_references_alone(
+        word in "[a-zA-Z0-9/._-]{0,12}",
+        values in prop::collection::vec(("[a-z]{1,4}", "[a-zA-Z0-9/._-]{0,8}"), 0..3),
+    ) {
+        let mut vars = std::collections::HashMap::new();
+        for (name, value) in &values {
+            vars.insert(name.clone(), value.clone());
+        }
+        prop_assert_eq!(resolve_vars(&word, &vars), word.clone());
+        let once = resolve_vars(&format!("${{{}}}/{word}", values.first().map_or("x", |(n, _)| n.as_str())), &vars);
+        prop_assert_eq!(resolve_vars(&once, &vars), once);
     }
 
     #[test]

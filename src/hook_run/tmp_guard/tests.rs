@@ -66,6 +66,111 @@ fn a_bash_write_to_tmp_is_denied_with_the_tmpdir_rule() {
 }
 
 #[test]
+fn the_forms_that_the_option_scan_did_not_read_are_denied() {
+    let denied = [
+        // find actions (#4061).
+        "find . -name '*.md' -exec touch /tmp/x \\;",
+        "find . -exec cp {} /tmp/ \\;",
+        "find . -execdir mkdir -p /tmp/sub +",
+        "find . -fprint /tmp/list",
+        "find . -fprintf /tmp/out '%p\\n'",
+        // sed in place, with and without a suffix.
+        "sed -i '' s/a/b/ /tmp/x",
+        "sed -i.bak -e s/a/b/ /tmp/x",
+        "sed --in-place=.bak s/a/b/ /tmp/x",
+        // git worktree add.
+        "git worktree add /tmp/wt",
+        "git -C repo worktree add -b b /tmp/wt",
+        "git worktree move old /tmp/new",
+        // ANSI-C quoted paths.
+        "touch $'/tmp/x'",
+        "echo hi > $'/tmp/x'",
+        // A variable that holds a temp root.
+        "X=/tmp; touch $X",
+        "D=/tmp; echo hi > $D/out",
+        // The braced forms must not leave the closing brace in the path.
+        "X=/tmp; touch ${X}/y",
+        "X=/tmp; echo hi > ${X}/out",
+        "touch ${UNSET_LLMENV_DIR:-/tmp}/y",
+        // A relative write after cd into a temp root.
+        "cd /tmp && touch x",
+        "cd /tmp; mkdir sub",
+        "cd /private/tmp && cp a b",
+        // A write target that a command substitution builds.
+        "touch $(mktemp -u)",
+        "echo hi > $(mktemp -u)",
+        "cp a $(mktemp -u)",
+        "install a $(mktemp)",
+        "echo hi | tee $(mktemp)",
+        "rsync a $(mktemp -d)",
+        "sed -i s/a/b/ $(mktemp -u)",
+        "git worktree add $(mktemp -d)",
+        // A find that starts under a temp root, and one that runs a shell.
+        "find /tmp -exec touch {} +",
+        "find /tmp -type f -exec sed -i s/a/b/ {} +",
+        "find . -exec sh -c 'touch /tmp/x' \\;",
+        "find /tmp -execdir touch x +",
+        // A `git worktree add` whose `--track` takes no value.
+        "git worktree add --track -b x /tmp/wt",
+        // A cd whose destination the guard cannot know.
+        "cd $LLMENV_UNKNOWN_DIR && touch x",
+        "cd ../../../../tmp && touch x",
+        "cd - && touch x",
+        "pushd /tmp && touch x",
+        "popd; touch x",
+        // A GNU sed that permutes the options after the file, and a prefixed long option.
+        "sed /tmp/x -i s/a/b/",
+        "sed --in-p s/a/b/ /tmp/x",
+        // A set-but-empty variable takes the `:-` default, as the shell does.
+        "X=; touch ${X:-/tmp}/y",
+        // A global git option that takes a value hides the subcommand.
+        "git --namespace foo worktree add /tmp/wt",
+        "git --exec-path /x worktree add /tmp/wt",
+        // A relative `cd` that lands in a temp root.
+        "cd / && cd tmp && touch x",
+        // An argument that looks like an assignment does not change the variable.
+        "X=/tmp; somecmd X=/home; touch $X",
+    ];
+    for command in denied {
+        let reason = bash(command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("llmenv blocked this call"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+#[test]
+fn a_variable_that_names_another_folder_is_allowed() {
+    let allowed = [
+        "X=/home/me; touch $X/x",
+        "touch \"$HOME/x\"",
+        "D=$TMPDIR; echo hi > $D/out",
+        // The `-f` value is the script, so the operand is the file to edit.
+        "sed -i -f script.sed /home/x",
+        // A relative write after a `cd` out of a temp root is not under a temp root.
+        "cd /tmp && cd .. && touch x",
+    ];
+    for command in allowed {
+        assert_eq!(bash(command), None, "denied: {command}");
+    }
+}
+
+#[test]
+fn a_variable_that_cannot_be_resolved_is_denied_with_its_name() {
+    let reason = bash("touch $UNKNOWN_DIR/x").unwrap();
+    assert!(reason.contains("UNKNOWN_DIR"), "{reason}");
+    assert!(reason.contains("cannot resolve"), "{reason}");
+}
+
+#[test]
+fn an_ansi_c_quoted_path_is_denied_as_the_path_it_names() {
+    let reason = bash("touch $'/tmp/x'").unwrap();
+    assert!(reason.contains("/tmp/x"), "{reason}");
+    assert!(!reason.contains("variable"), "{reason}");
+}
+
+#[test]
 fn the_reason_names_the_path_that_the_command_writes() {
     let reason = bash("cp a.txt /tmp/b.txt").unwrap();
     assert_eq!(

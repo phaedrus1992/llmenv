@@ -359,13 +359,29 @@ fn gh_subcommands<'a>(tail: &[&'a str]) -> Vec<&'a str> {
     subcommands
 }
 
-/// The first subcommand word of a `git` call. A `-C`, `-c`, `--git-dir`, or `--work-tree` value is
-/// skipped with its flag.
+/// The global options of `git` that take a value in the next word, before the subcommand. `-C`
+/// is separate, because it also moves the working folder.
+pub(crate) const GIT_GLOBAL_VALUE_OPTIONS: [&str; 8] = [
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--exec-path",
+    "--config-env",
+    "--attr-source",
+    "--super-prefix",
+];
+
+/// The first subcommand word of a `git` call. The value of a global option is skipped with its
+/// flag, so `git --namespace x commit` still names `commit`.
 fn git_subcommand<'a>(tail: &[&'a str]) -> Option<&'a str> {
     let mut iter = tail.iter();
     while let Some(word) = iter.next() {
         match *word {
-            "-C" | "-c" | "--git-dir" | "--work-tree" => {
+            "-C" => {
+                iter.next();
+            }
+            w if GIT_GLOBAL_VALUE_OPTIONS.contains(&w) => {
                 iter.next();
             }
             w if w.starts_with('-') => {}
