@@ -79,7 +79,11 @@ jobs:
     # A forward-merge ports a large diff into a slower baseline (the 4.x test takes about 360 s),
     # and its shards ran out of budget on #4071 (#4073). The job limit and the shard budget grow
     # for that head branch only; a normal PR keeps the smaller pair.
-    timeout-minutes: ${{ startsWith(github.head_ref, 'forward-merge/') && 90 || 45 }}
+    #
+    # The budget stays 5 minutes below the job limit, so the artifact upload and the
+    # incomplete-shard report still run (scripts/mutants-shard.sh). A same-repo clause keeps
+    # another branch named `forward-merge/…` from taking the larger pair.
+    timeout-minutes: ${{ github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'forward-merge/') && 95 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +120,7 @@ jobs:
       - env:
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ needs.plan.outputs.shards }}
-          MUTANTS_BUDGET: ${{ startsWith(github.head_ref, 'forward-merge/') && 5400 || 2400 }}
+          MUTANTS_BUDGET: ${{ github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'forward-merge/') && 5400 || 2400 }}
         run: scripts/mutants-shard.sh "$SHARD" "$SHARDS" mutants-pr.diff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()

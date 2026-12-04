@@ -16,8 +16,10 @@
 # Environment:
 #   JOB_START           Unix time at the start of the job. The setup steps before this script
 #                       count against the budget. Unset, the budget starts with the script.
-#   MUTANTS_BUDGET      Seconds from the job start to the stop. Default 2400 (the job limit is
-#                       45 minutes, and 5 minutes stay free for the artifact upload).
+#   MUTANTS_BUDGET      Seconds from the job start to the stop. Keep it at least 5 minutes below
+#                       the job limit, so the artifact upload and the incomplete-shard report
+#                       still run. Default 2400 (a 45 minute job limit). A forward-merge PR uses
+#                       5400 with a 95 minute limit (#4073).
 #   MUTANTS_MIN_BUDGET  Seconds below which a shard does not start. Default 120.
 #   MUTANTS_KILL_AFTER  Seconds between the TERM at the budget and the KILL of a process that
 #                       ignores TERM. Default 60.
