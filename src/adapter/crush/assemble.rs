@@ -245,6 +245,10 @@ fn render_hooks(
     pre_tool_use.push(json!({ "command": hook_command("hook-run --engine crush pre_tool_use")? }));
     // #4052: deny a write under /tmp. The command reads the tool name itself, so it takes no
     // matcher. A deny from either guard blocks the call, so the order of the two does not matter.
+    // #4057: the command also reads Crush's `download` tool, and Crush has no fail-closed setting
+    // for a hook, so a missing binary prints the shell's error and the call runs.
+    // The config guard is not registered here: it finds the cache root from the engine's config
+    // folder, and no Crush entry exists, so it would compare against the Claude Code cache (#4211).
     pre_tool_use.push(json!({ "command": hook_command("tmp-guard --engine crush")? }));
     let mut value =
         serde_json::Value::Object(by_event.into_iter().map(|(k, v)| (k, json!(v))).collect());
