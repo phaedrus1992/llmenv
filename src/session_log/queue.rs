@@ -24,14 +24,16 @@ const DRAIN_LOCK: &str = "transcript-drain";
 
 /// The pause between two records, so a drain cannot saturate the one MCP pipe. A turn at the
 /// observed peak sends about five records a second, and the drain holds to the same rate.
-pub(crate) const DRAIN_INTERVAL: Duration = Duration::from_millis(200);
+const DRAIN_INTERVAL: Duration = Duration::from_millis(200);
 
 /// The most records one drainer writes. The next event that arrives starts another drainer, so a
 /// long backlog is worked in steps and a drain that hangs holds the lock for a bounded time.
 pub(crate) const MAX_DRAIN_PER_RUN: usize = 50;
 
 /// Queue `ev` and start a drainer. Returns false when the job has no durable checkpoint, so the
-/// caller starts the per-event child and no event is lost.
+/// caller starts the per-event child and no event is lost. `true` means the job is queued; the
+/// drainer may start later, and a drainer that cannot start leaves the job for the next event or
+/// the next `SessionStart` resume.
 pub(crate) fn enqueue(session_id: &str, ev: &SessionLogEvent) -> bool {
     let state_dir = checkpoint::spawner_state_dir();
     enqueue_in(state_dir.as_deref(), session_id, ev, start_drainer)
@@ -62,7 +64,7 @@ fn enqueue_in(
 }
 
 /// Start one drainer when none runs. Returns true when a child started.
-pub(crate) fn start_drainer(state_dir: &Path) -> bool {
+fn start_drainer(state_dir: &Path) -> bool {
     start_drainer_with(state_dir, || detached::spawn_drainer().map(|_child| ()))
 }
 
@@ -86,7 +88,7 @@ fn start_drainer_with(state_dir: &Path, spawn: impl FnOnce() -> anyhow::Result<(
             crate::agent_notice::record_logged(format!(
                 "llmenv: the transcript queue drain did not start ({e:#}). The events stay in \
                  the queue and the next event starts it again. Fix: run `llmenv doctor` to check \
-                 the state folder."
+                 the llmenv binary and the state folder."
             ));
             false
         }
@@ -94,21 +96,23 @@ fn start_drainer_with(state_dir: &Path, spawn: impl FnOnce() -> anyhow::Result<(
 }
 
 /// Drain the queue: record every pending job, in the order the events happened, and delete its
-/// checkpoint after the record succeeds. Returns the number recorded.
+/// checkpoint after the record succeeds.
 ///
-/// A record that fails stops the drain and leaves its job, and every job after it, in the queue.
-/// The next event starts a drainer again, so a long outage does not lose a record.
+/// A record that fails leaves its job in the queue and stops the drain, so a memory server that
+/// is down is not hit once for every queued event. A job that fails three times is dropped with a
+/// notice, so a job that can never succeed does not block the jobs behind it. The next event
+/// starts a drainer again.
 ///
 /// # Errors
-/// The drain lock cannot be taken, or a record fails.
-pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<usize> {
+/// The drain lock cannot be taken, a job cannot be read, or a record fails.
+pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
     let Some(_lock) = try_lock_state_file(state_dir, DRAIN_LOCK, "transcript queue drain")
         .map_err(anyhow::Error::msg)?
     else {
-        return Ok(0);
+        return Ok(());
     };
     let t0 = std::time::Instant::now();
-    let result = Recorder::new().and_then(|mut recorder| {
+    let result = Recorder::new(state_dir).and_then(|mut recorder| {
         drain_with(
             state_dir,
             MAX_DRAIN_PER_RUN,
@@ -122,10 +126,10 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<usize> {
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    result.inspect_err(|e| {
+    result.map(|_recorded| ()).inspect_err(|e| {
         crate::agent_notice::record_job_notice_with_cause(
             "llmenv: a queued session log record was not written. Fix: run `llmenv doctor` to \
-             check session_log.file.path. The cause is in the llmenv log.",
+                 check session_log.file.path. The cause is in the llmenv log.",
             e,
         );
     })
@@ -144,7 +148,7 @@ fn drain_with(
     while recorded < max {
         // List again on each turn: an event that arrives while the drain runs is sent out by
         // this run, not left for the next one.
-        let Some((path, checkpoint)) = pending_records(state_dir)
+        let Some((path, checkpoint)) = pending_records(state_dir)?
             .into_iter()
             .find(|(path, _)| !seen.contains(path))
         else {
@@ -168,9 +172,30 @@ fn drain_with(
                 continue;
             }
         };
-        record(&checkpoint, payload)
-            .with_context(|| format!("recording the queued event {}", path.display()))?;
-        checkpoint::complete(&path)?;
+        if let Err(e) = record(&checkpoint, payload) {
+            // A job that keeps failing is dropped, as `resume_pending` does at its attempt cap.
+            // Without it, one job that can never succeed would hold every later record.
+            if checkpoint::note_failure(&path)? {
+                checkpoint::drop_unrunnable(
+                    &path,
+                    &checkpoint,
+                    &format!("its record failed three times ({e:#})"),
+                );
+                continue;
+            }
+            return Err(e)
+                .with_context(|| format!("recording the queued event {}", path.display()));
+        }
+        if let Err(e) = checkpoint::complete(&path) {
+            // The record is safe. The job file stays, and the request id stops a second record.
+            crate::agent_notice::record_logged(format!(
+                "llmenv: a queued session log record was written, but its job file {} cannot be \
+                 removed ({e:#}). The duplicate check stops a second record. Fix: run `llmenv \
+                 doctor` to check the state folder.",
+                path.display()
+            ));
+            continue;
+        }
         recorded += 1;
         if recorded < max {
             pause();
@@ -179,17 +204,27 @@ fn drain_with(
     Ok(recorded)
 }
 
-/// The pending transcript records, in the order they happened.
-fn pending_records(state_dir: &Path) -> Vec<(PathBuf, Checkpoint)> {
+/// The pending transcript records, in the order they happened. A corrupt job file is removed with
+/// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.
+/// A queue folder that cannot be read is an error, because "no jobs" there would read as success.
+fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
+    let dir = checkpoint::dir_path(state_dir);
     let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
     for entry in checkpoint::list(state_dir) {
-        let Entry::Ready(path, checkpoint) = entry else {
-            continue;
-        };
-        if checkpoint.kind != JobKind::SessionLogRecord {
-            continue;
+        match entry {
+            Entry::Ready(path, checkpoint) => {
+                if checkpoint.kind == JobKind::SessionLogRecord {
+                    jobs.push((event_millis(&checkpoint), path, checkpoint));
+                }
+            }
+            Entry::Unreadable(path, reason) if path == dir => {
+                return Err(anyhow::anyhow!(
+                    "cannot read the transcript queue {}: {reason}",
+                    dir.display()
+                ));
+            }
+            Entry::Unreadable(path, reason) => drop_corrupt(&path, &reason),
         }
-        jobs.push((event_millis(&checkpoint), path, checkpoint));
     }
     // A record whose time cannot be read sorts last. It is still recorded, and the file order
     // keeps it stable between two runs.
@@ -198,9 +233,26 @@ fn pending_records(state_dir: &Path) -> Vec<(PathBuf, Checkpoint)> {
             .cmp(&b.0.unwrap_or(i128::MAX))
             .then_with(|| a.1.cmp(&b.1))
     });
-    jobs.into_iter()
+    Ok(jobs
+        .into_iter()
         .map(|(_, path, checkpoint)| (path, checkpoint))
-        .collect()
+        .collect())
+}
+
+/// Remove a job file that cannot be read, and tell the agent that its record is lost.
+fn drop_corrupt(path: &Path, reason: &str) {
+    match checkpoint::complete(path) {
+        Ok(()) => crate::agent_notice::record_logged(format!(
+            "llmenv: removed the queued session log record {} because it cannot be read: {reason}. \
+             That record is lost. Fix: none is needed.",
+            path.display()
+        )),
+        Err(e) => crate::agent_notice::record_logged(format!(
+            "llmenv: the queued session log record {} cannot be read ({reason}) and its job file \
+             cannot be removed ({e:#}). Fix: run `llmenv doctor` to check the state folder.",
+            path.display()
+        )),
+    }
 }
 
 /// The event time in the checkpoint, in milliseconds, or `None` when it cannot be read.
@@ -219,16 +271,20 @@ fn event_millis(checkpoint: &Checkpoint) -> Option<i128> {
 struct Recorder {
     runtime: tokio::runtime::Runtime,
     client: Option<(PathBuf, McpHttpClient)>,
+    /// The state folder of the duplicate check. It is the folder the queue was read from, so the
+    /// drain needs no second lookup that could fail silently.
+    state_dir: PathBuf,
 }
 
 impl Recorder {
-    fn new() -> anyhow::Result<Self> {
+    fn new(state_dir: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .context("building the drain runtime")?,
             client: None,
+            state_dir: state_dir.to_path_buf(),
         })
     }
 
@@ -242,10 +298,9 @@ impl Recorder {
             .as_ref()
             .map(|(_, client)| client)
             .context("the drain client was not set")?;
-        let state_dir = crate::paths::state_dir().ok();
         self.runtime.block_on(detached::record_payload(
             client,
-            state_dir.as_deref(),
+            Some(self.state_dir.as_path()),
             &payload,
         ))
     }

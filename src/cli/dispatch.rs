@@ -222,8 +222,15 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
 
 /// The detached job that records the queued session-log events (#4035).
 fn run_session_log_drain() -> anyhow::Result<()> {
-    let state_dir = paths::state_dir()?;
-    crate::session_log::queue::run_drain(&state_dir).map(|_recorded| ())
+    let state_dir = checked_state_dir()?;
+    crate::session_log::queue::run_drain(&state_dir)
+}
+
+/// The state folder of a job that has no checkpoint file. The check starts the notice spool, so a
+/// notice from the job reaches the agent (#3398).
+fn checked_state_dir() -> anyhow::Result<PathBuf> {
+    checked_checkpoint(None)?;
+    paths::state_dir()
 }
 
 /// The detached job that stores a memory.
@@ -281,7 +288,7 @@ mod tests {
 
     /// The number of subcommands that the groups above run. A new subcommand must join a group,
     /// and this number then changes. Without a group, the dispatch ends in an error at run time.
-    const GROUPED_COMMANDS: usize = 39;
+    const GROUPED_COMMANDS: usize = 40;
 
     #[test]
     fn every_subcommand_has_a_group() {

@@ -430,6 +430,26 @@ mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
 pub(crate) use unrunnable::{drop_unrunnable, unrunnable_reason};
 
+/// The checkpoint folder under `state_dir`.
+pub(crate) fn dir_path(state_dir: &Path) -> PathBuf {
+    dir(state_dir)
+}
+
+/// Bump the attempt count of a job that failed, and say whether it has used its attempts.
+/// `resume_pending` gives up on a job at [`MAX_ATTEMPTS`], and so does the transcript queue, so
+/// one job that can never succeed does not block the jobs behind it forever.
+///
+/// # Errors
+/// The checkpoint cannot be read or written.
+pub(crate) fn note_failure(path: &Path) -> anyhow::Result<bool> {
+    let mut exhausted = false;
+    update(path, |checkpoint| {
+        checkpoint.attempts = checkpoint.attempts.saturating_add(1);
+        exhausted = checkpoint.attempts >= MAX_ATTEMPTS;
+    })?;
+    Ok(exhausted)
+}
+
 /// Delete the checkpoint of a job that finished, or that cannot succeed on a retry. A job that
 /// failed in a way a later run may fix leaves its file. Fail-soft.
 ///

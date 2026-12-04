@@ -30,12 +30,12 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 /// the child).
 #[derive(Serialize, Deserialize)]
 pub(crate) struct RecordPayload {
-    pub(crate) session_id: String,
+    session_id: String,
     pub(crate) event: SessionLogEvent,
     /// Derived from the event so a re-spawn or a resumed job sends the same id (#2397). Empty in
     /// a payload from an older llmenv: the child then records without a guard.
     #[serde(default)]
-    pub(crate) request_id: String,
+    request_id: String,
 }
 
 /// The id of one transcript record. `run_tag` is new for each event: two events with the same kind
@@ -96,7 +96,7 @@ fn record_lost(cause: &str) {
 /// (#1095) — production intentionally drops it unwaited, identical to the
 /// previous behavior, since the child is process-group-detached and outlives
 /// this process regardless.
-pub(crate) fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
+fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
     spawn_record_in(checkpoint::spawner_state_dir().as_deref(), session_id, ev)
 }
 
