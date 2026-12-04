@@ -1264,6 +1264,16 @@ fn two_bundles_merge_into_deterministic_settings_json() {
     // Snapshot pins the full deterministic shape: ordering, dedup, permission
     // union, and native passthrough merge across both bundles.
     // Redact the temp directory so the snapshot is stable across runs.
+    // The /tmp guard writes onFailure only when the local Claude Code reads it (#4062), so that
+    // host-dependent key is dropped here; the unit tests cover it.
+    let mut parsed = parsed;
+    if let Some(entries) = parsed["hooks"]["PreToolUse"].as_array_mut() {
+        for entry in entries {
+            if let Some(handler) = entry["hooks"][0].as_object_mut() {
+                handler.remove("onFailure");
+            }
+        }
+    }
     let tmp_dir = tmp.path().to_string_lossy().into_owned();
     let parsed_str = serde_json::to_string_pretty(&parsed).expect("serialize");
     let stable = claude_hooks::redact_llmenv_program(&parsed_str.replace(&tmp_dir, "<CACHE_DIR>"));

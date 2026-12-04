@@ -110,10 +110,29 @@ mod tests {
         assert_eq!(handler["onFailure"], "block");
     }
 
-    // An engine before 2.1.295 may reject the key, so it is left out and the guard fails open.
+    // An engine before 2.1.295 may reject the key, so it is left out and the guard fails open,
+    // with a notice that names the fix.
     #[test]
     fn tmp_guard_has_no_on_failure_on_an_old_engine() {
-        let handler = tmp_guard_handler(&settings_with_version(Some("2.1.294")));
+        let mut handler = Value::Null;
+        crate::test_log_capture::capture_logs(|| {
+            handler = tmp_guard_handler(&settings_with_version(Some("2.1.294")));
+        });
+        let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(handler.get("onFailure").is_none(), "{handler}");
+        assert!(notices.contains("does not read onFailure"), "{notices}");
+        assert!(notices.contains("Fix: upgrade Claude Code"), "{notices}");
+    }
+
+    // An unknown version may be old enough to refuse the settings file, so it gets no key either.
+    #[test]
+    fn tmp_guard_has_no_on_failure_when_the_version_is_unknown() {
+        let mut handler = Value::Null;
+        crate::test_log_capture::capture_logs(|| {
+            handler = tmp_guard_handler(&settings_with_version(None));
+        });
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(handler.get("onFailure").is_none(), "{handler}");
+        assert!(notices.contains("version not read"), "{notices}");
     }
 }
