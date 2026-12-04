@@ -10,8 +10,18 @@ use crate::paths;
 fn engine_config_var(engine: &str) -> (&'static str, &'static str) {
     match engine {
         "opencode" => ("OPENCODE_CONFIG_DIR", "opencode"),
+        "crush" => ("CRUSH_GLOBAL_CONFIG", "crush"),
         _ => ("CLAUDE_CONFIG_DIR", "claude-code"),
     }
+}
+
+/// The cache root of a config folder `dir`: the parent of the adapter folder `adapter_dir`, which
+/// the materialized path holds. `None` when the folder has no such ancestor.
+fn cache_root_in(dir: &std::path::Path, adapter_dir: &str) -> Option<PathBuf> {
+    dir.ancestors()
+        .skip(1)
+        .find(|p| p.file_name().is_some_and(|n| n == adapter_dir))
+        .and_then(|p| p.parent().map(PathBuf::from))
 }
 
 /// Read the engine's config folder variable `name` for the config guard. Unset means the default
@@ -78,27 +88,19 @@ pub(super) fn run(engine: &str) {
             println!("\u{26a0} llmenv config-guard: {msg}");
             return;
         }
-        Ok(Some(dir)) => {
-            let path = PathBuf::from(&dir);
-            match path
-                .ancestors()
-                .skip(1)
-                .find(|p| p.file_name().is_some_and(|n| n == adapter_dir))
-                .and_then(|p| p.parent().map(PathBuf::from))
-            {
-                Some(root) => root,
-                None => {
-                    eprintln!(
-                        "llmenv config-guard: could not locate cache root from \
-                         {var}={dir}; falling back to default"
-                    );
-                    let Some(default_cache) = config_guard_default_cache() else {
-                        return;
-                    };
-                    default_cache
-                }
+        Ok(Some(dir)) => match cache_root_in(std::path::Path::new(&dir), adapter_dir) {
+            Some(root) => root,
+            None => {
+                eprintln!(
+                    "llmenv config-guard: could not locate cache root from \
+                     {var}={dir}; falling back to default"
+                );
+                let Some(default_cache) = config_guard_default_cache() else {
+                    return;
+                };
+                default_cache
             }
-        }
+        },
     };
 
     for path_str in extract_hook_file_paths(&stdin_buf) {

@@ -188,3 +188,22 @@ fn a_patch_call_names_each_file_against_its_cwd() {
     let edit = serde_json::json!({ "tool_name": "Edit", "tool_input": { "file_path": "/x" } });
     assert_eq!(extract_hook_file_paths(&edit.to_string()), ["/x"]);
 }
+
+#[test]
+fn the_crush_config_folder_is_read_from_its_own_variable() {
+    assert_eq!(engine_config_var("crush"), ("CRUSH_GLOBAL_CONFIG", "crush"));
+}
+
+#[test]
+fn the_crush_cache_root_is_the_parent_of_its_adapter_folder() {
+    let dir = std::path::Path::new("/home/u/.cache/llmenv/crush/3/abcd");
+    assert_eq!(
+        cache_root_in(dir, "crush"),
+        Some(std::path::PathBuf::from("/home/u/.cache/llmenv"))
+    );
+}
+
+#[test]
+fn a_config_folder_outside_the_cache_has_no_root() {
+    assert_eq!(cache_root_in(std::path::Path::new("/tmp/x"), "crush"), None);
+}
