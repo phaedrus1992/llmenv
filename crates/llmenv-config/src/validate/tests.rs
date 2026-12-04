@@ -59,6 +59,7 @@ fn arb_session_log() -> impl Strategy<Value = crate::SessionLog> {
                     enabled,
                     level,
                     retention_days,
+                    queue: false,
                 }),
                 max_content_bytes,
             },
@@ -2065,6 +2066,7 @@ fn retention_days_zero_is_rejected() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: Some(0),
+                queue: false,
             }),
             ..Default::default()
         }),
@@ -2084,6 +2086,7 @@ fn retention_days_positive_is_accepted() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: Some(7),
+                queue: false,
             }),
             ..Default::default()
         }),
@@ -2100,6 +2103,7 @@ fn retention_days_none_is_accepted() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             ..Default::default()
         }),

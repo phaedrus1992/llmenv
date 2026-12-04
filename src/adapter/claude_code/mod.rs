@@ -2869,6 +2869,7 @@ mod tests {
                     enabled: false,
                     level: crate::config::LogLevel::Info,
                     retention_days: None,
+                    queue: false,
                 }),
                 ..Default::default()
             },
@@ -3048,6 +3049,7 @@ mod tests {
                     enabled: true,
                     level: crate::config::LogLevel::Info,
                     retention_days: None,
+                    queue: false,
                 }),
                 ..Default::default()
             },
@@ -4500,6 +4502,7 @@ mod tests {
                             enabled: transcript_on,
                             level: crate::config::LogLevel::Info,
                             retention_days: None,
+                            queue: false,
                         }),
                         ..Default::default()
                     },

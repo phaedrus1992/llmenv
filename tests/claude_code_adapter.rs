@@ -585,6 +585,7 @@ fn native_hooks_merge_into_settings_hooks() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             ..Default::default()
         },
@@ -1404,6 +1405,7 @@ fn two_bundles_merge_into_deterministic_settings_json() {
             enabled: false,
             level: llmenv::config::LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..Default::default()
     };
@@ -2033,6 +2035,7 @@ fn task_tracker_registers_stop_hook_when_session_log_disabled() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             file: None,
             max_content_bytes: None,
@@ -2080,6 +2083,7 @@ fn no_stop_hook_when_task_tracker_and_session_log_both_disabled() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             file: None,
             max_content_bytes: None,

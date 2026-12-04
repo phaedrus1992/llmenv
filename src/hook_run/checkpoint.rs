@@ -428,7 +428,7 @@ use describe::record_unrun_notices;
 mod inputs;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
-use unrunnable::{drop_unrunnable, unrunnable_reason};
+pub(crate) use unrunnable::{drop_unrunnable, unrunnable_reason};
 
 /// Delete the checkpoint of a job that finished, or that cannot succeed on a retry. A job that
 /// failed in a way a later run may fix leaves its file. Fail-soft.

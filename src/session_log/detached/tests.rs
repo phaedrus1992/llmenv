@@ -221,10 +221,10 @@ async fn the_same_payload_records_once() {
         .await;
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+    record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
         .await
         .unwrap();
-    record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+    record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
         .await
         .unwrap();
     assert_eq!(tool_calls(&server).await, 1);
@@ -248,12 +248,12 @@ async fn a_failed_record_is_retried() {
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     assert!(
-        record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+        record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
             .await
             .is_err()
     );
     assert!(
-        record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+        record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
             .await
             .is_err()
     );

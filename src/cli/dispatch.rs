@@ -189,6 +189,7 @@ fn job_commands(command: Command, _use_color: bool, _color: ColorMode) -> anyhow
     let result = match command {
         Command::HookRun { event, engine } => run_hook_run(&event, &engine),
         Command::SessionLogRecord { checkpoint } => run_session_log_record(checkpoint),
+        Command::SessionLogDrain => run_session_log_drain(),
         Command::IcmStore { checkpoint } => run_icm_store(checkpoint),
         Command::StatuslinePrRefresh => crate::cli::statusline::widget::pr_refresh::run(),
         Command::ConsolidationRun { checkpoint } => run_consolidation(checkpoint),
@@ -217,6 +218,12 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
     let checkpoint = checked_checkpoint(checkpoint)?;
     let payload_json = read_job_payload()?;
     crate::session_log::detached::run_record(&payload_json, checkpoint.as_deref())
+}
+
+/// The detached job that records the queued session-log events (#4035).
+fn run_session_log_drain() -> anyhow::Result<()> {
+    let state_dir = paths::state_dir()?;
+    crate::session_log::queue::run_drain(&state_dir).map(|_recorded| ())
 }
 
 /// The detached job that stores a memory.
