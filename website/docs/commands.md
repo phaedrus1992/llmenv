@@ -1268,6 +1268,7 @@ It covers the `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit
 No config setting is needed.
 Claude Code, opencode, and Crush run it.
 The command takes `--engine`, and for Crush it reads the lower-case tool names (`bash`, `write`, `edit`, `multiedit`).
+It also reads the Crush `download` tool, and treats its `file_path` as a write.
 On opencode, the hook is a gate: a run that cannot start, or that times out, blocks the call.
 On Claude Code 2.1.295 and later, the hook also fails closed: llmenv writes `onFailure: block`,
 so a run that cannot start blocks every call that the matcher names, and not only a call that
@@ -1306,6 +1307,7 @@ The guard denies:
   A `tar` that creates an archive reads from its `-C` folder, so that folder is allowed.
 - A `Write`, `Edit`, `MultiEdit`, or `NotebookEdit` call with a path there.
 - An opencode `patch` call whose patch text adds, updates, deletes, or moves a file there.
+- A Crush `download` call whose `file_path` is there.
 
 The guard reads a path as text, with `.` and `..` resolved.
 It decodes an ANSI-C quoted word, such as `$'/tmp/x'`.

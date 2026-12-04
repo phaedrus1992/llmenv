@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Deny a Crush `download` call that saves into `/tmp`, which the tmp guard did not read. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [fix:hook] [#4057]
 - Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
 - Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]

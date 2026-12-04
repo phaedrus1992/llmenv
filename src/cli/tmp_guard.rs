@@ -39,6 +39,11 @@ fn decide(payload: &str, engine: &str) -> Option<String> {
         Ok(mut payload) => {
             // Crush names its tools in lower case, and the check reads the neutral names.
             neutralize_for_engine(engine, Some(&mut payload));
+            if engine == "crush" {
+                // Crush's `download` tool writes its `file_path` (#4057). Only this guard reads
+                // it, so the mapping stays here: the other guards must not see it as a Write.
+                map_crush_download(&mut payload);
+            }
             deny_reason(&payload)
         }
         Err(e) => {
@@ -47,6 +52,13 @@ fn decide(payload: &str, engine: &str) -> Option<String> {
                 "the hook payload is not JSON ({e})"
             )))
         }
+    }
+}
+
+/// Name a Crush `download` call as the write that it is, so the file check reads its `file_path`.
+fn map_crush_download(payload: &mut serde_json::Value) {
+    if payload.get("tool_name").and_then(|name| name.as_str()) == Some("download") {
+        payload["tool_name"] = serde_json::Value::String("Write".to_string());
     }
 }
 
@@ -97,6 +109,17 @@ mod tests {
         assert!(decide(shell, "crush").is_some());
         // Claude Code never sends a lower-case name, so the name is not a tool that the guard reads.
         assert_eq!(decide(shell, "claude_code"), None);
+    }
+
+    #[test]
+    fn a_crush_download_to_tmp_is_denied_by_its_file_path() {
+        let to_tmp =
+            r#"{"tool_name":"download","tool_input":{"url":"https://h/x","file_path":"/tmp/x"}}"#;
+        let reason = decide(to_tmp, "crush").unwrap();
+        assert!(reason.contains("/tmp/x"), "{reason}");
+
+        let to_home = r#"{"tool_name":"download","tool_input":{"url":"https://h/x","file_path":"/home/me/x"}}"#;
+        assert_eq!(decide(to_home, "crush"), None);
     }
 
     #[test]
