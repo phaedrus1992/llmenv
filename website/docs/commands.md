@@ -462,6 +462,9 @@ The age-based sweeps remove:
   The sweep logs the path and then reads the folder, so one such folder no longer keeps its whole tree.
   This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
   A link is never changed, and a folder that another user owns is reported once and kept.
+  (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
+  It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.
+  A time less than 30 days ahead is still kept, so a clock that stepped back deletes nothing.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
 - Old session-log rotations, of the default path and of a configured `session_log.file.path` (changed in v3.14.0).
