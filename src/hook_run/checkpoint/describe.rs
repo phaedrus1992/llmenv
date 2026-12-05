@@ -68,6 +68,18 @@ pub(crate) fn removed_notice(count: usize, example: &str) -> String {
     )
 }
 
+/// The one notice for the jobs that could not finish and were removed, so their work is lost. It
+/// names a fix (#4217).
+#[must_use]
+pub(crate) fn failed_notice(count: usize, example: &str) -> String {
+    let jobs = if count == 1 { "job" } else { "jobs" };
+    format!(
+        "llmenv: removed {count} background {jobs} that could not finish, so their work is lost. \
+         The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
+         check the memory server and the state folder."
+    )
+}
+
 /// The one notice for the jobs that cannot run again and whose checkpoint files could not be
 /// removed (#4197).
 #[must_use]

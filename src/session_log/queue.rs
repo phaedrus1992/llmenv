@@ -191,7 +191,7 @@ fn drain_with(
                 // The parse error can quote the queued text, so the reason is fixed and the error
                 // goes to the log (#3507).
                 tracing::error!(error = %e, "a queued record has a payload that cannot be read");
-                dropped.drop_job(&path, &checkpoint, "its payload cannot be read");
+                dropped.drop_failed_job(&path, &checkpoint, "its payload cannot be read");
                 continue;
             }
         };
@@ -206,7 +206,7 @@ fn drain_with(
                 // The drop notice spools to whichever project runs the next hook, so it carries a
                 // fixed reason and the chain stays in the log (#3507).
                 tracing::error!(error = %cause, "the queued record failed three times");
-                dropped.drop_job(&path, &checkpoint, "its record failed three times");
+                dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
                 continue;
             }
             return Err(Failure {
