@@ -2,6 +2,7 @@ pub mod claude_code;
 pub(crate) mod context_cap;
 pub mod crush;
 pub(crate) mod hook_command;
+pub(crate) mod hook_identity;
 pub(crate) mod hook_program;
 pub(crate) mod hook_support;
 mod json_nulls;

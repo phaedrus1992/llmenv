@@ -392,6 +392,8 @@ fn finish(manifest: &MergedManifest, hooks: HooksByEvent) -> anyhow::Result<serd
         &mut value,
         manifest.capabilities.native_hooks.get("claude_code"),
     )?;
+    // An overlay entry that repeats a rendered hook with another timeout replaces it (#4218).
+    crate::adapter::hook_identity::dedup_tuned_twins(&mut value);
     dedup_hooks_doc(&mut value);
     Ok(value)
 }

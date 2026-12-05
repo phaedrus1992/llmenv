@@ -262,6 +262,8 @@ fn render_hooks(
         manifest.capabilities.native_hooks.get("crush"),
         "native_hooks.crush",
     )?;
+    // An overlay entry that repeats a rendered hook with another timeout replaces it (#4218).
+    crate::adapter::hook_identity::dedup_tuned_twins(&mut value);
     reject_unsupported_events(&value)?;
     Ok(value
         .as_object()
