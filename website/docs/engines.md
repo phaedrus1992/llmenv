@@ -33,6 +33,12 @@ Every modeled feature has **both** of these:
    `capabilities:`: `native_permissions`, `native_hooks`, `native_plugins`,
    `native_mcp`, `native_model_providers`.
 
+(added in v3.14.2) A `native_hooks` entry that repeats a hook that llmenv renders replaces it.
+Two entries are the same hook when they are equal except for `timeout`, `onFailure`, and `name`.
+A key such as `if`, `async`, or `type` makes a second hook.
+The hook is written once, with the keys of the `native_hooks` entry, on Claude Code and on Crush.
+When the rendered hook has `onFailure: block` and the entry has no `onFailure`, the hook keeps `block`.
+
 A feature with only layer 1 is considered incomplete — there is always some
 platform-specific need (a Claude-only permission grammar, a Codex-only hook
 event) that requires the override.

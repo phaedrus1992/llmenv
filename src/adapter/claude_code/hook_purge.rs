@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::normalized_hook;
+use crate::adapter::hook_identity::hook_identity;
 
 /// Drop the on-disk hooks that this render replaces, and keep a foreign hook that llmenv never
 /// rendered: the ones llmenv no longer renders (#991), the ones of a disabled plugin (#1793), and
@@ -17,14 +18,6 @@ pub(super) fn purge_replaced_hooks(
     purge_stale_owned_hooks(existing, prev_owned, fresh);
     purge_hooks_from_disabled_plugins(existing, prev_plugin_paths, fresh_obj.get("enabledPlugins"));
     supersede_replaced_hooks(existing, fresh);
-}
-
-/// The matcher and the commands of a hook entry. They identify the entry across a render that
-/// changes its other keys, such as the `onFailure` that #4062 added to the tmp guard.
-#[derive(PartialEq, Eq)]
-struct HookIdentity {
-    matcher: String,
-    commands: Vec<String>,
 }
 
 /// Drop from the on-disk `existing` hooks doc any entry that a fresh entry replaces: the same
@@ -71,40 +64,6 @@ fn is_replaced_by_a_fresh_entry(
         );
     }
     replaced
-}
-
-/// The matcher and the commands of `entry`. `None` when llmenv cannot identify the entry, so an
-/// entry it cannot read is never removed.
-fn hook_identity(entry: &serde_json::Value) -> Option<HookIdentity> {
-    let matcher = match entry.get("matcher") {
-        // An event that passes no tool name has no matcher, and that is its identity too.
-        None | Some(serde_json::Value::Null) => String::new(),
-        Some(serde_json::Value::String(matcher)) => matcher.clone(),
-        Some(_) => return None,
-    };
-    let commands = hook_commands(entry);
-    (!commands.is_empty()).then_some(HookIdentity { matcher, commands })
-}
-
-/// The commands of `entry`, whether it holds one `command` or a `hooks` list. They are sorted, so
-/// a reordered `hooks` list still matches.
-fn hook_commands(entry: &serde_json::Value) -> Vec<String> {
-    let mut commands: Vec<String> = match entry.get("command") {
-        Some(serde_json::Value::String(command)) => vec![command.clone()],
-        _ => entry
-            .get("hooks")
-            .and_then(serde_json::Value::as_array)
-            .map(|hooks| {
-                hooks
-                    .iter()
-                    .filter_map(|hook| hook.get("command").and_then(serde_json::Value::as_str))
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default(),
-    };
-    commands.sort_unstable();
-    commands
 }
 
 /// Drop from the on-disk `existing` hooks doc any entry that llmenv rendered in
