@@ -267,6 +267,8 @@ pub(crate) fn resume_pending(
     };
     let mut resumed = 0;
     let (mut gave_up, mut waiting) = (0, 0);
+    let mut dropped = DroppedJobs::new();
+    let mut failed = RestartFailures::new();
     for entry in list(state_dir) {
         let Entry::Ready(path, checkpoint) = entry else {
             continue;
@@ -275,7 +277,7 @@ pub(crate) fn resume_pending(
             continue;
         }
         if let Some(reason) = unrunnable_reason(&checkpoint) {
-            drop_unrunnable(&path, &checkpoint, &reason);
+            dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
         if checkpoint.attempts >= MAX_ATTEMPTS {
@@ -287,7 +289,7 @@ pub(crate) fn resume_pending(
             waiting += 1;
             continue;
         }
-        if restart(&path, &checkpoint, now, &mut spawn) {
+        if restart(&path, &checkpoint, now, &mut spawn, &mut failed) {
             resumed += 1;
         }
     }
@@ -295,31 +297,54 @@ pub(crate) fn resume_pending(
     resumed
 }
 
+/// The jobs that could not be resumed, in two batches that each give one notice (#4197).
+struct RestartFailures {
+    not_saved: crate::agent_notice::Batch,
+    not_started: crate::agent_notice::Batch,
+}
+
+impl RestartFailures {
+    fn new() -> Self {
+        Self {
+            not_saved: crate::agent_notice::Batch::new(describe::not_saved_notice),
+            not_started: crate::agent_notice::Batch::new(describe::not_started_notice),
+        }
+    }
+}
+
 /// Save the bumped checkpoint and start the job. A failed start keeps the bumped count: a restore
 /// would also reset the age of the file, so a start that always fails would run at every session
-/// start, never reach [`MAX_ATTEMPTS`], and never be pruned (#2912, #2720).
+/// start, never reach [`MAX_ATTEMPTS`], and never be pruned (#2912, #2720). A failure is counted in
+/// `failed`, which gives one notice for the pass.
 fn restart(
     path: &Path,
     checkpoint: &Checkpoint,
     now: u64,
     spawn: &mut impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
+    failed: &mut RestartFailures,
 ) -> bool {
     let mut bumped = checkpoint.clone();
     bumped.attempts += 1;
     bumped.started_at = now;
     if let Err(e) = save(path, &bumped) {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: background job {} not resumed, its checkpoint cannot be saved ({e:#}). Fix: check the permissions of the checkpoint folder.",
-            path.display()
-        ));
+        failed.not_saved.add(
+            format!(
+                "background job {} not resumed, its checkpoint cannot be saved: {e:#}",
+                path.display()
+            ),
+            path.display().to_string(),
+        );
         return false;
     }
     if let Err(e) = spawn(&bumped, path) {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: background job {} not resumed (attempt {}/{MAX_ATTEMPTS}): {e:#}. Fix: fix the cause in the error, then start the job again.",
-            path.display(),
-            bumped.attempts
-        ));
+        failed.not_started.add(
+            format!(
+                "background job {} not resumed (attempt {}/{MAX_ATTEMPTS}): {e:#}",
+                path.display(),
+                bumped.attempts
+            ),
+            path.display().to_string(),
+        );
         return false;
     }
     true
@@ -428,7 +453,7 @@ use describe::record_unrun_notices;
 mod inputs;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
-pub(crate) use unrunnable::{drop_unrunnable, unrunnable_reason};
+pub(crate) use unrunnable::{DroppedJobs, unrunnable_reason};
 
 /// The checkpoint folder under `state_dir`.
 pub(crate) fn dir_path(state_dir: &Path) -> PathBuf {

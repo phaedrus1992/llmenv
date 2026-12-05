@@ -5,7 +5,9 @@
 
 use std::sync::{Mutex, PoisonError};
 
+mod batch;
 mod spool;
+pub(crate) use batch::Batch;
 pub(crate) use spool::start as start_spool;
 
 /// The most characters of one notice. A notice can carry an error chain, so the cap keeps one

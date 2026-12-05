@@ -14,23 +14,76 @@ fn a_job_whose_checkpoint_cannot_be_saved_names_the_fix() {
     let blocker = dir.path().join("blocker");
     std::fs::write(&blocker, b"x").unwrap();
     let path = blocker.join("job.json");
-    let started = restart(&path, &cp(JobKind::Consolidation, 0), 1, &mut |_, _| Ok(()));
-    assert!(!started);
+    {
+        let mut failed = RestartFailures::new();
+        let started = restart(
+            &path,
+            &cp(JobKind::Consolidation, 0),
+            1,
+            &mut |_, _| Ok(()),
+            &mut failed,
+        );
+        assert!(!started);
+    }
     assert!(
-        notices().contains("its checkpoint cannot be saved"),
+        notices().contains("because the checkpoint cannot be saved"),
         "{}",
         notices()
     );
 }
 
 #[test]
-fn a_job_whose_spawn_fails_names_the_attempt_and_the_fix() {
+fn a_job_whose_spawn_fails_names_the_job_and_the_fix() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("job.json");
     let spawn = &mut |_: &Checkpoint, _: &Path| Err(anyhow::anyhow!("no spawner"));
-    let started = restart(&path, &cp(JobKind::Consolidation, 0), 1, spawn);
-    assert!(!started);
-    assert!(notices().contains("not resumed (attempt"), "{}", notices());
+    {
+        let mut failed = RestartFailures::new();
+        let started = restart(&path, &cp(JobKind::Consolidation, 0), 1, spawn, &mut failed);
+        assert!(!started);
+    }
+    assert!(
+        notices().contains("because the start failed"),
+        "{}",
+        notices()
+    );
+    // The error chain stays in the log, because the notice spools to another project (#3507).
+    assert!(!notices().contains("no spawner"), "{}", notices());
+    assert!(notices().contains("job.json"), "{}", notices());
+}
+
+// #4197: five jobs that cannot start give one notice with the count and the first cause. The
+// path and the cause of each job stay in the log.
+#[test]
+fn several_jobs_that_cannot_start_give_one_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::agent_notice::forget_containing("job-4197-");
+    {
+        let mut failed = RestartFailures::new();
+        for n in 0..5 {
+            let path = dir.path().join(format!("job-4197-{n}.json"));
+            let spawn = &mut |_: &Checkpoint, _: &Path| Err(anyhow::anyhow!("no spawner {n}"));
+            assert!(!restart(
+                &path,
+                &cp(JobKind::IcmStore, n),
+                1,
+                spawn,
+                &mut failed
+            ));
+        }
+    }
+    let notices = notices();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("job-4197-"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{notices}");
+    assert!(
+        ours[0].contains("5 background jobs not resumed"),
+        "{}",
+        ours[0]
+    );
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
 }
 
 #[test]

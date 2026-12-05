@@ -33,6 +33,53 @@ pub(super) fn gave_up_notice(count: usize, folder: &Path) -> String {
     )
 }
 
+/// The one notice for the jobs whose bumped checkpoint could not be saved. The cause of each job
+/// is in the log (#4197).
+#[must_use]
+pub(super) fn not_saved_notice(count: usize, example: &str) -> String {
+    let jobs = if count == 1 { "job" } else { "jobs" };
+    format!(
+        "llmenv: {count} background {jobs} not resumed, because the checkpoint cannot be saved. \
+         The first is {example}, and the llmenv log lists each one. Fix: check the permissions \
+         of the checkpoint folder."
+    )
+}
+
+/// The one notice for the jobs that could not be started. The cause of each job is in the log
+/// (#4197).
+#[must_use]
+pub(super) fn not_started_notice(count: usize, example: &str) -> String {
+    let jobs = if count == 1 { "job" } else { "jobs" };
+    format!(
+        "llmenv: {count} background {jobs} not resumed, because the start failed. The first is \
+         {example}, and the llmenv log lists each one with its cause. Fix: fix the cause in the \
+         log, then start the jobs again."
+    )
+}
+
+/// The one notice for the jobs that were removed because they can never run again (#4197).
+#[must_use]
+pub(crate) fn removed_notice(count: usize, example: &str) -> String {
+    let jobs = if count == 1 { "job" } else { "jobs" };
+    format!(
+        "llmenv: removed {count} unfinished background {jobs} that cannot run again. The first \
+         is {example}, and the llmenv log lists each one. Fix: none is needed. Start the {jobs} \
+         again in an existing directory if still needed."
+    )
+}
+
+/// The one notice for the jobs that cannot run again and whose checkpoint files could not be
+/// removed (#4197).
+#[must_use]
+pub(crate) fn stuck_notice(count: usize, example: &str) -> String {
+    let jobs = if count == 1 { "job" } else { "jobs" };
+    format!(
+        "llmenv: {count} background {jobs} cannot run again, and the checkpoint files could not \
+         be removed. The first is {example}, and the llmenv log lists each one. Fix: run \
+         `llmenv doctor` to check the state directory."
+    )
+}
+
 /// Doctor's description of one checkpoint: kind, age, attempts, phase, and what to read.
 #[must_use]
 pub(crate) fn describe(checkpoint: &Checkpoint, now: u64, log: &Path) -> String {
