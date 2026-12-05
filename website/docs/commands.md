@@ -688,9 +688,11 @@ Only when the open session has no match does the search cover the whole project.
   `--format json` is the stable machine format.
   (added in v3.14.0) When `task ls` skips a task file that it cannot read, it prints the count
   and the first cause on stderr, so a short list has a stated reason. Stdout does not change.
-  A task file whose `created_at` or `updated_at` is not RFC 3339 is skipped the same way.
-  (added in v3.14.0) A command that changes one task, such as `task note`, refuses that file too, and the error names
-  the file and the fix.
+  (changed in v3.14.2) A task file whose `created_at` or `updated_at` is not RFC 3339, or is more than an hour
+  ahead of the clock, is no longer skipped or refused. Every reader takes the time of the file as the value, and
+  one notice names the file, the field, the bad value, and the new value. The next write of the task, such as
+  `task note` or `task done`, saves the new value, so no repair command is needed. A command that only reads,
+  such as `task ls` or the status line, does not write the file.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
   (alias `--active`) drops completed tasks; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current
@@ -808,7 +810,8 @@ project's hook.
   tell if such a session is yours. The checkpoint marks it "may be yours", and the `--replace` refusal marks it
   "cannot tell if it is yours". The cause of the `ps` failure shows as a notice.
   A session whose `last_activity` is in the future, or does not parse, is treated the same way.
-  A session file whose `started_at` is not RFC 3339 fails the session read, and the error names the file and the fix.
+  (changed in v3.14.2) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
+  clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
   works as before.
   (changed in v3.12.0) A session id must be a plain name.
