@@ -103,3 +103,67 @@ fn a_path_that_is_not_a_folder_is_recorded() {
     assert_eq!(got, None);
     assert_eq!(recorded, vec![not_a_folder]);
 }
+
+/// A stamp decades ahead is no clock step. #4132.
+fn far_future() -> SystemTime {
+    SystemTime::now() + Duration::from_secs(70 * 365 * 86_400)
+}
+
+/// #4132: a tree's newest stamp leaves a far-future file out, so a fresh file beside it decides,
+/// and the far file alone never pins the tree.
+#[test]
+fn a_far_future_file_is_left_out_of_the_newest_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let far = dir.path().join("far.txt");
+    std::fs::write(&far, b"x").unwrap();
+    File::open(&far)
+        .unwrap()
+        .set_modified(far_future())
+        .unwrap();
+    let fresh = dir.path().join("fresh.txt");
+    std::fs::write(&fresh, b"y").unwrap();
+    let stamp = set(&fresh, 1_000_000);
+
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+
+    assert_eq!(got, stamp, "the far file is left out");
+}
+
+/// #4132: a root folder stamped far ahead does not decide the verdict either. Its fresh child
+/// does, and a root with no readable stamp left reads as the oldest.
+#[test]
+fn a_far_future_root_stamp_does_not_decide_the_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    std::fs::write(&file, b"x").unwrap();
+    let stamp = set(&file, 1_000_000);
+    File::open(dir.path())
+        .unwrap()
+        .set_modified(far_future())
+        .unwrap();
+
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+
+    assert_eq!(got, stamp, "the file decides, not the far root");
+}
+
+/// #4132: a tree that holds only far-future stamps reads as the oldest, so the cleanup can
+/// remove it. Nothing in it is a live write.
+#[test]
+fn a_tree_of_only_far_future_stamps_reads_as_the_oldest() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f");
+    std::fs::write(&file, b"x").unwrap();
+    File::open(&file)
+        .unwrap()
+        .set_modified(far_future())
+        .unwrap();
+    File::open(dir.path())
+        .unwrap()
+        .set_modified(far_future())
+        .unwrap();
+
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+
+    assert_eq!(got, UNIX_EPOCH);
+}

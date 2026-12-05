@@ -52,10 +52,34 @@ pub(crate) fn newest_file_mtime_or_record(
     }
 }
 
-/// The newest mtimes under one folder: of any entry, and of entries that are not folders.
+/// The newest mtimes under one folder: of any entry, and of entries that are not folders. Stamps
+/// that are more than [`FAR_FUTURE`](crate::materialize::expiry) ahead of the clock are left out
+/// and counted, so one file from the year 2096 cannot keep a tree alive (#4132).
 struct Newest {
     any: SystemTime,
     non_dir: Option<SystemTime>,
+    far_future: usize,
+    first_far: Option<(PathBuf, std::time::Duration)>,
+}
+
+impl Newest {
+    /// Count `stamp` of `path` for the tree, or leave it out when it is far in the future.
+    fn see(&mut self, path: &Path, stamp: SystemTime, is_dir: bool) {
+        if crate::materialize::expiry::is_far_future(stamp) {
+            self.far_future += 1;
+            self.first_far.get_or_insert_with(|| {
+                let ahead = stamp
+                    .duration_since(SystemTime::now())
+                    .unwrap_or(std::time::Duration::ZERO);
+                (path.to_path_buf(), ahead)
+            });
+            return;
+        }
+        self.any = self.any.max(stamp);
+        if !is_dir {
+            self.non_dir = Some(self.non_dir.map_or(stamp, |n| n.max(stamp)));
+        }
+    }
 }
 
 /// Newest age stamp of an entry under `dir` that is not a folder. A folder mtime changes when a
@@ -71,6 +95,9 @@ struct Newest {
 /// new reset for a partial delete (#3184).
 pub(crate) fn newest_file_mtime(dir: &Path, age: AgeSource) -> anyhow::Result<SystemTime> {
     let newest = walk_from(dir, age)?;
+    if let Some((first, ahead)) = &newest.first_far {
+        crate::materialize::expiry::report_far_future(dir, newest.far_future, first, *ahead);
+    }
     Ok(newest.non_dir.unwrap_or(newest.any))
 }
 
@@ -78,8 +105,16 @@ fn walk_from(dir: &Path, age: AgeSource) -> anyhow::Result<Newest> {
     let meta = dir
         .metadata()
         .with_context(|| format!("stat {}", dir.display()))?;
-    let any = file_stamp(&meta, age).with_context(|| format!("stat {}", dir.display()))?;
-    let mut newest = Newest { any, non_dir: None };
+    let root = file_stamp(&meta, age).with_context(|| format!("stat {}", dir.display()))?;
+    // The root stamp starts the walk like any other, and a far-future one is left out, so the
+    // verdict never rests on it alone (#4132).
+    let mut newest = Newest {
+        any: SystemTime::UNIX_EPOCH,
+        non_dir: None,
+        far_future: 0,
+        first_far: None,
+    };
+    newest.see(dir, root, true);
     walk_mtime(dir, &mut newest, age)?;
     Ok(newest)
 }
@@ -117,11 +152,9 @@ fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result
             continue;
         };
         let stamp = file_stamp(&meta, age).with_context(|| format!("mtime {}", p.display()))?;
-        newest.any = newest.any.max(stamp);
+        newest.see(&p, stamp, meta.is_dir());
         if meta.is_dir() {
             walk_mtime(&p, newest, age)?;
-        } else {
-            newest.non_dir = Some(newest.non_dir.map_or(stamp, |n| n.max(stamp)));
         }
     }
     Ok(())

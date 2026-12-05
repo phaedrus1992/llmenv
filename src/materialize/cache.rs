@@ -1155,16 +1155,23 @@ mod tests {
     fn gc_clock_skew_keeps_a_future_mtime() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-skewtest"));
-        // A future mtime on the file, which the age check reads, simulates clock skew.
-        std::process::Command::new("touch")
-            .args(["-t", "209901010000", dir.join("file.txt").to_str().unwrap()])
-            .status()
+        // A file one day ahead, which the age check reads, simulates a clock that stepped back.
+        let file = dir.join("file.txt");
+        fs::write(&file, b"x").unwrap();
+        fs::File::open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(86_400))
+            .unwrap();
+        // The dir itself is as old as the file, so only the future file can keep it.
+        fs::File::open(&dir)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(86_400))
             .unwrap();
         // A clock that moved backward must not delete live data (#2860).
         let report = gc(
             tmp.path(),
             crate::materialize::expiry::AgeRule {
-                older_than: Duration::ZERO,
+                older_than: Duration::from_secs(3600),
                 source: AgeSource::MtimeOnly,
             },
             HashingMode::Strict,
@@ -1176,6 +1183,66 @@ mod tests {
             "a future-mtime dir must be kept"
         );
         assert_eq!(report.kept, 1);
+    }
+
+    /// #4132: a file stamped decades ahead is no clock step, so it cannot keep its folder. The
+    /// folder is judged by the rest of its files.
+    #[test]
+    fn gc_a_far_future_file_does_not_keep_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-farfuture"));
+        let file = dir.join("file.txt");
+        fs::write(&file, b"x").unwrap();
+        let far = SystemTime::now() + Duration::from_secs(70 * 365 * 86_400);
+        fs::File::open(&file).unwrap().set_modified(far).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+
+        let report = gc(
+            tmp.path(),
+            crate::materialize::expiry::AgeRule {
+                older_than: Duration::from_secs(86_400),
+                source: AgeSource::MtimeOnly,
+            },
+            HashingMode::Strict,
+            false,
+        )
+        .unwrap();
+
+        assert!(report.removed.contains(&dir), "{report:?}");
+        assert!(!dir.exists());
+    }
+
+    /// #4132: a fresh file beside a far-future one still keeps the folder, so leaving the far
+    /// stamp out never makes the pass fail open.
+    #[test]
+    fn gc_a_fresh_file_beside_a_far_future_one_still_keeps_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-farplusfresh"));
+        let far_file = dir.join("far.txt");
+        fs::write(&far_file, b"x").unwrap();
+        let far = SystemTime::now() + Duration::from_secs(70 * 365 * 86_400);
+        fs::File::open(&far_file)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+        fs::write(dir.join("fresh.txt"), b"y").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+
+        let report = gc(
+            tmp.path(),
+            crate::materialize::expiry::AgeRule {
+                older_than: Duration::from_secs(86_400),
+                source: AgeSource::MtimeOnly,
+            },
+            HashingMode::Strict,
+            false,
+        )
+        .unwrap();
+
+        assert!(!report.removed.contains(&dir), "{report:?}");
+        assert!(dir.exists(), "the fresh file keeps the folder");
     }
 
     #[test]
