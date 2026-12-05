@@ -170,6 +170,16 @@ and for the jobs that llmenv removes because they can never run again.
 Each kind gives one notice with the count and the first cause.
 The path and cause of every job are in the llmenv log (changed in v3.14.2).
 The inherit pass gives one notice for all the destinations that are symlinks, with the count and the first path.
+(added in v3.14.2) Each job holds a lock file while it runs, so a second job on the same work stops at once.
+The store job and the transcript record job lock a file beside their checkpoint.
+So a restarted job does not run beside a slow first job.
+The consolidation job locks one file for the project name, the same from a subfolder or a worktree.
+So two sessions that end in one project run one consolidation at a time.
+A job that stops leaves its checkpoint, and a later session starts it again.
+When the job that holds the lock has run past its time limit, the stopped job gives one notice with the process id to stop.
+A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
+A store job or a record job removes its lock file when it finishes.
+llmenv removes the lock files that no job has taken for 7 days.
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
 

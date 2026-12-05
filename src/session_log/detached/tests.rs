@@ -306,3 +306,22 @@ async fn a_failed_record_is_retried() {
     );
     assert_eq!(tool_calls(&server).await, 2);
 }
+
+/// #4040: a record job that finds the lock of its checkpoint held stops, and the first job settles
+/// the checkpoint.
+#[test]
+fn a_second_record_job_on_one_checkpoint_stops_while_the_first_runs() {
+    use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+    use crate::hook_run::job_lock;
+    let dir = tempfile::tempdir().unwrap();
+    let cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+    let _holder = job_lock::take(&job_lock::beside(&file), JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+
+    // The payload does not parse, so a job that did not stop would fail.
+    run_record("not json", Some(&file)).unwrap();
+
+    assert!(file.exists(), "a stopped job leaves the checkpoint");
+}

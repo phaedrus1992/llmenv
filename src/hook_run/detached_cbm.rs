@@ -7,9 +7,7 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::hook_run::checkpoint;
-
-mod lock;
+use crate::hook_run::{checkpoint, job_lock};
 
 /// The inputs of one index job: what the wrapper needs to build the indexer command.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -62,11 +60,9 @@ fn run_cbm_index_with(
     // The lock comes first, so a job never starts from the checkpoint of a job that ended while
     // it waited. A second job of the same project stops here, and the first job settles the
     // checkpoint.
-    let Some(_lock) = lock::take(checkpoint_path)? else {
-        lock::note_busy(
-            checkpoint_path,
-            checkpoint::JobKind::CbmIndex.deadline_secs(),
-        );
+    let lock = job_lock::beside(checkpoint_path);
+    let Some(_lock) = job_lock::take(&lock, checkpoint::JobKind::CbmIndex)? else {
+        job_lock::note_busy(&lock, checkpoint::JobKind::CbmIndex);
         return Ok(());
     };
     if !checkpoint_path.exists() {
@@ -194,7 +190,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = written(dir.path());
         let ran = dir.path().join("indexer-ran");
-        let held = lock::take(&path).unwrap();
+        let held = job_lock::take(&job_lock::beside(&path), checkpoint::JobKind::CbmIndex).unwrap();
         assert!(held.is_some());
         let script = format!("touch {}", ran.display());
         run_cbm_index_with(&path, |_, _, _| shell(&script)).unwrap();
