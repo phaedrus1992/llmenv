@@ -274,8 +274,10 @@ fn kill_process_group(pid: u32) {
         match rustix::process::kill_process_group(pid, rustix::process::Signal::KILL) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => {}
             Err(e) => {
-                notice(&format!(
-                    "consolidation: cannot kill the process group {pid_i32}, so it can still run: {e}"
+                // The cause goes to the log below, and the agent gets a fixed text (#4217).
+                notice_with_fix(&format!(
+                    "consolidation cannot stop the process group {pid_i32}, so it can still run. \
+                     Fix: stop that process group by hand. The cause is in the llmenv log."
                 ));
                 tracing::error!(
                     pid = pid_i32,
@@ -466,12 +468,7 @@ fn run_id(checkpoint: Option<&std::path::Path>) -> String {
             // An empty id on a resumed run makes the rule request ids differ from the first
             // run, so the seen-set misses a repeat.
             checkpoint::load(p)
-                .inspect_err(|e| {
-                    phase::notice(&format!(
-                        "consolidation: the run tag is lost, so a repeated rule may be stored \
-                         again: {e:#}"
-                    ));
-                })
+                .inspect_err(|e| phase::record_fixed_with_cause(phase::RUN_TAG_NOTICE, e))
                 .ok()
         })
         .and_then(|c| c.inputs["run_tag"].as_str().map(str::to_string))

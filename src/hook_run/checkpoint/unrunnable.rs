@@ -39,6 +39,7 @@ pub(crate) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
 /// instead of one notice for each job (#4197). The log keeps every job.
 pub(crate) struct DroppedJobs {
     removed: crate::agent_notice::Batch,
+    failed: crate::agent_notice::Batch,
     stuck: crate::agent_notice::Batch,
 }
 
@@ -46,6 +47,7 @@ impl DroppedJobs {
     pub(crate) fn new() -> Self {
         Self {
             removed: crate::agent_notice::Batch::new(super::describe::removed_notice),
+            failed: crate::agent_notice::Batch::new(super::describe::failed_notice),
             stuck: crate::agent_notice::Batch::new(super::describe::stuck_notice),
         }
     }
@@ -53,15 +55,32 @@ impl DroppedJobs {
     /// Delete a checkpoint that can never run, and count it for the notice of the pass. The
     /// reason is a fixed text, so the notice holds no error chain (#3507).
     pub(crate) fn drop_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
+        self.drop_into(path, checkpoint, reason, false);
+    }
+
+    /// [`Self::drop_job`] for a job that ran and failed until it used its attempts. Its work is
+    /// lost, so its notice names a fix (#4217).
+    pub(crate) fn drop_failed_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
+        self.drop_into(path, checkpoint, reason, true);
+    }
+
+    fn drop_into(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str, failed: bool) {
         let job = path
             .file_name()
             .map_or_else(|| checkpoint.kind.as_str().into(), |n| n.to_string_lossy());
         let example = format!("{job}, because {reason}");
         match complete(path) {
-            Ok(()) => self.removed.add(
-                format!("removed the unfinished background job {job}, because {reason}"),
-                example,
-            ),
+            Ok(()) => {
+                let batch = if failed {
+                    &mut self.failed
+                } else {
+                    &mut self.removed
+                };
+                batch.add(
+                    format!("removed the unfinished background job {job}, because {reason}"),
+                    example,
+                );
+            }
             Err(e) => self.stuck.add(
                 format!(
                     "the background job {job} cannot run again, because {reason}, but its \
@@ -123,6 +142,30 @@ mod notice_tests {
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(notices.contains("job-3217-removed"), "{notices}");
         assert!(notices.contains("Fix: none is needed"), "{notices}");
+    }
+
+    /// #4217: a job that failed until it used its attempts lost its work, so its notice names a fix.
+    /// A job whose folder is gone needs none.
+    #[test]
+    fn a_failed_job_notice_names_a_fix_and_a_gone_folder_notice_does_not() {
+        let dir = tempfile::tempdir().expect("test");
+        let path = dir.path().join("job-4217-failed.json");
+        std::fs::write(&path, b"{}").expect("test");
+        let checkpoint = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+        {
+            let mut dropped = DroppedJobs::new();
+            dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
+        }
+        assert!(!path.exists());
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("job-4217-failed"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(ours[0].contains("check the memory server"), "{}", ours[0]);
+        assert!(ours[0].contains("work is lost"), "{}", ours[0]);
+        assert!(!ours[0].contains("none is needed"), "{}", ours[0]);
     }
 
     /// #4197: several jobs that cannot run give one notice with the count and the first reason.

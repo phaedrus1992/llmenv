@@ -412,3 +412,29 @@ proptest::proptest! {
         prop_assert_eq!(actual, expected);
     }
 }
+
+/// #4217: a queued record that failed three times is removed, its work is lost, and the notice
+/// names a fix and holds no part of the error.
+#[test]
+fn a_record_that_failed_three_times_gives_a_lost_work_notice_with_a_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T04:00:09Z");
+    for _ in 0..3 {
+        let _ = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failed("cause-4217-backend-text")),
+            &mut || {},
+        );
+    }
+    assert!(!job.exists(), "the third failure removes the job");
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let found = notices
+        .lines()
+        .find(|line| line.contains("could not finish"));
+    assert!(found.is_some(), "no lost-work notice: {notices}");
+    let line = found.unwrap();
+    assert!(line.contains("work is lost"), "{line}");
+    assert!(line.contains("check the memory server"), "{line}");
+    assert!(!line.contains("cause-4217"), "no part of the error: {line}");
+}

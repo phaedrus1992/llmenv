@@ -465,7 +465,14 @@ A link or a folder in `notice_spool/` is removed unread.
   The notice names the installation, the config, and the state folder instead when the record job
   cannot start, cannot read its input, or cannot load the config.
   The file sink is not involved in any of these cases.
-- `memory consolidation failed` — the consolidation job at session end failed. Run `llmenv doctor`.
+- `memory consolidation failed`, `memory consolidation cannot start`, `memory consolidation cannot take its lock`,
+  and `memory consolidation cannot start its runtime` — the consolidation job at session end failed.
+  (changed in v3.14.2) Each notice names the part that failed and the fix for that part, and holds no error text.
+  The cause is in the llmenv log.
+  A step that only touches the checkpoint file, such as `consolidation cannot update its checkpoint`, names the state folder.
+- `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
+  llmenv removed it, and its work is lost.
+  (added in v3.14.2) Run `llmenv doctor` to check the memory server and the state folder.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —
   a file in `notice_spool/` is broken. Remove the file.
