@@ -79,8 +79,8 @@ fn ls_strips_control_characters_from_the_skipped_file_cause() {
     let evil = dir.path().join("tasks").join("evil.json");
     std::fs::write(
         &evil,
-        r#"{"slug":"\u001b[31mevil","title":"t","state":"open",
-            "created_at":"bad","updated_at":"bad"}"#,
+        r#"{"slug":"evil","title":"t","state":"\u001b[31mevil",
+            "created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}"#,
     )
     .unwrap();
 
