@@ -3111,6 +3111,7 @@ mod tests {
                 command: None,
                 tool: Some("x".into()),
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }];
@@ -3134,6 +3135,7 @@ mod tests {
                 command: Some("echo hello".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/foo")),
         }];

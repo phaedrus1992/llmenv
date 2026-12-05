@@ -259,6 +259,7 @@ mod tests {
                 command: Some(cmd.into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

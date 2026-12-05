@@ -7,7 +7,9 @@ mod task_tracker;
 mod throttle;
 
 pub use cache::{Cache, HashingMode};
-pub use hooks::{Hook, HookHandler, HookHandlerKind, HookOnFailure, dedup_hooks};
+pub use hooks::{
+    Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
+};
 use memory_defaults::{default_adaptive_recall, default_failure_recall, default_global_topics};
 pub use task_tracker::TaskTracker;
 pub use throttle::Throttle;

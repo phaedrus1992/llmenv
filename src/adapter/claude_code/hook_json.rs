@@ -22,6 +22,9 @@ pub(super) fn hook_handler_value(
             serde_json::Value::String("block".into()),
         );
     }
+    if let Some(seconds) = hook.handler.timeout {
+        m.insert("timeout".into(), serde_json::Value::from(seconds));
+    }
     if let Some(cmd) = resolved_command {
         m.insert("command".into(), serde_json::Value::String(cmd));
     }
@@ -140,6 +143,7 @@ mod tests {
                 command: Some("guard.sh".into()),
                 tool: None,
                 on_failure,
+                timeout: None,
             },
             bundle_origin: None,
         }
@@ -269,5 +273,52 @@ mod tests {
             proptest::prop_assert_eq!(object.get("tool").and_then(|v| v.as_str()), tool.as_deref());
             proptest::prop_assert_eq!(object.contains_key("onFailure"), write && block && is_command);
         }
+    }
+
+    /// #3931: every key of a handler reaches the generated entry, so a key that the config
+    /// accepts is never dropped without a word. Add a key to `HookHandler`, and this test names
+    /// the entry key that must carry it.
+    #[test]
+    fn every_handler_key_reaches_the_generated_entry() {
+        let full = Hook {
+            event: "PreToolUse".into(),
+            matcher: Some("Bash".into()),
+            handler: HookHandler {
+                kind: HookHandlerKind::Command,
+                command: Some("guard.sh".into()),
+                tool: None,
+                on_failure: Some(HookOnFailure::Block),
+                timeout: Some(10),
+            },
+            bundle_origin: None,
+        };
+        let value = hook_handler_value(&full, Some("guard.sh".into()), true);
+        assert_eq!(value["type"], "command", "{value}");
+        assert_eq!(value["command"], "guard.sh", "{value}");
+        assert_eq!(value["onFailure"], "block", "{value}");
+        assert_eq!(value["timeout"], 10, "{value}");
+
+        let tool = Hook {
+            handler: HookHandler {
+                kind: HookHandlerKind::McpTool,
+                command: None,
+                tool: Some("srv:check".into()),
+                on_failure: None,
+                timeout: Some(7),
+            },
+            ..full
+        };
+        let value = hook_handler_value(&tool, None, true);
+        assert_eq!(value["type"], "mcp_tool", "{value}");
+        assert_eq!(value["tool"], "srv:check", "{value}");
+        assert_eq!(value["timeout"], 7, "{value}");
+    }
+
+    /// #3931: a handler with no timeout writes no `timeout` key, so the engine default holds and a
+    /// re-render does not see a changed entry.
+    #[test]
+    fn a_handler_without_a_timeout_writes_no_key() {
+        let value = hook_handler_value(&hook(None), Some("guard.sh".into()), true);
+        assert!(value.get("timeout").is_none(), "{value}");
     }
 }

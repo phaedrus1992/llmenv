@@ -228,6 +228,7 @@ mod tests {
                 command: Some(command.into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }
@@ -400,6 +401,7 @@ mod tests {
                 command: None,
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -432,6 +434,7 @@ mod tests {
                 command: Some("echo hi".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -469,6 +472,7 @@ mod tests {
                 command: Some("bash hooks/guard.sh".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/mybundle")),
         });
@@ -500,6 +504,7 @@ mod tests {
                 command: Some("echo start".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -532,6 +537,7 @@ mod tests {
                 command: Some("echo post".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -839,6 +845,7 @@ mod tests {
                 command: Some(hook_command("throttle pre-tool").unwrap()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -981,6 +988,7 @@ mod tests {
                 command: Some("bash hooks/guard.sh".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/foo")),
         });
@@ -1201,6 +1209,7 @@ mod tests {
                 command: None,
                 tool: Some("my_tool".into()),
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });

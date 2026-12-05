@@ -329,6 +329,13 @@ capabilities:
 - A **hook** has an `event`, optional `matcher`, and a `handler` of type
   `command` (with `command:`) or `mcp_tool` (with `tool:`). Hook command paths
   declared in a bundle are bundle-relative and resolved at materialize time.
+- `handler.timeout` (added in v3.14.2) is how long the engine lets the hook run, in seconds.
+  Claude Code, opencode, and Crush read it.
+  An unset value leaves the engine default: 30 seconds on opencode and Crush.
+  A value from 1 to 86400 is valid, and `llmenv validate` refuses any other.
+  When two bundles add the same hook with different timeouts, the first one that sets a timeout wins.
+  A key that llmenv does not know, on a hook or on its handler, is an error that names the key, so a misspelled `timeout` is not lost without a word.
+  A config that has such a key no longer loads until the key is fixed or removed.
 - `handler.on_failure: block` (added in v3.14.0) makes a guard hook fail closed.
   Claude Code then blocks the action when the hook cannot start, times out, or exits with an unexpected code, instead of letting it through.
   Only a `command` hook can set it, and only `block` is a valid value.

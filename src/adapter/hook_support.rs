@@ -51,6 +51,7 @@ mod tests {
                 command: Some("guard.sh".into()),
                 tool: Some("srv:tool".into()),
                 on_failure,
+                timeout: None,
             },
             bundle_origin: None,
         }
