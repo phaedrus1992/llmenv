@@ -32,7 +32,12 @@ pub fn run_consolidation(
     checkpoint: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     let t0 = std::time::Instant::now();
-    let result = run_consolidation_at(config_path, checkpoint);
+    let result = match checkpoint {
+        // Two runs of one project have two checkpoints and one lock, so a second run stops while
+        // the first runs (#3913, #4040).
+        Some(path) => run_one_per_project(config_path, path),
+        None => run_consolidation_at(config_path, None),
+    };
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "consolidation",
         request_id: None,
@@ -46,6 +51,21 @@ pub fn run_consolidation(
              memory server and the consolidation backend."
         ));
     })
+}
+
+/// [`run_consolidation_at`] under the lock of the project of the current folder. A run that finds
+/// the lock held stops, and its checkpoint stays for a later session.
+fn run_one_per_project(
+    config_path: &std::path::Path,
+    checkpoint: &std::path::Path,
+) -> anyhow::Result<()> {
+    use crate::hook_run::checkpoint::JobKind;
+    use crate::hook_run::job_lock;
+    let lock = job_lock::of_project(checkpoint, JobKind::Consolidation)?;
+    job_lock::run_locked(&lock, JobKind::Consolidation, Some(checkpoint), || {
+        run_consolidation_at(config_path, Some(checkpoint))
+    })
+    .and_then(|ran| ran.unwrap_or(Ok(())))
 }
 
 /// Delete the checkpoint of a run that has nothing to do, such as consolidation switched off.
@@ -168,5 +188,37 @@ mod tests {
             file.exists(),
             "a failure a later run may fix keeps the file"
         );
+    }
+
+    /// #3913, #4040: a run stops while another run of the project holds the lock, even with a
+    /// checkpoint of its own, and its checkpoint stays for a later session.
+    #[test]
+    fn a_second_run_of_the_project_stops_and_keeps_its_checkpoint() {
+        use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+        use crate::hook_run::job_lock;
+        let dir = tempfile::tempdir().unwrap();
+        let first = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        let first = checkpoint::write(dir.path(), &first).unwrap().unwrap();
+        let second = Checkpoint::new(JobKind::Consolidation, serde_json::json!({"n": 2}), None);
+        let second = checkpoint::write(dir.path(), &second).unwrap().unwrap();
+        assert_ne!(first, second);
+        let held = job_lock::of_project(&first, JobKind::Consolidation).unwrap();
+        let _holder = job_lock::take(&held, JobKind::Consolidation)
+            .unwrap()
+            .unwrap();
+
+        // The config is missing, so a run that did not stop would fail.
+        run_consolidation(&dir.path().join("missing.yaml"), Some(&second)).unwrap();
+
+        assert!(second.exists(), "a stopped run leaves its checkpoint");
+    }
+
+    #[test]
+    fn a_run_that_finds_the_lock_free_runs() {
+        use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+        let dir = tempfile::tempdir().unwrap();
+        let cp = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        run_consolidation(&dir.path().join("missing.yaml"), Some(&file)).unwrap_err();
     }
 }

@@ -40,7 +40,7 @@ pub(crate) enum JobKind {
 }
 
 impl JobKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Consolidation => "consolidation",
             Self::IcmStore => "icm-store",
@@ -262,6 +262,7 @@ pub(crate) fn resume_pending(
     mut spawn: impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
 ) -> usize {
     prune_stale_json_files(&dir(state_dir), PRUNE_DAYS);
+    crate::hook_run::job_lock::prune(&dir(state_dir), PRUNE_DAYS);
     let Some(_lock) = lock_state_file(&dir(state_dir), "resume", "checkpoint resume") else {
         return 0;
     };

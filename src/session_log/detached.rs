@@ -238,7 +238,19 @@ pub(crate) fn run_record(
     let t0 = std::time::Instant::now();
     // The error is logged here and not in `run_record_with`: a test of that function would
     // otherwise reach this callsite outside a subscriber and break the capture test below.
-    let result = run_record_with(payload_json, checkpoint, run_record_inner);
+    let result = match checkpoint {
+        // A second job on one checkpoint stops while the first runs, and the first settles it
+        // (#4040). A lock that cannot be taken is a failure of the state folder.
+        Some(path) => crate::hook_run::job_lock::run_locked(
+            &crate::hook_run::job_lock::beside(path),
+            crate::hook_run::checkpoint::JobKind::SessionLogRecord,
+            Some(path),
+            || run_record_with(payload_json, checkpoint, run_record_inner),
+        )
+        .map_err(state_failure)
+        .and_then(|ran| ran.unwrap_or(Ok(()))),
+        None => run_record_with(payload_json, checkpoint, run_record_inner),
+    };
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "session-log-record",
         request_id: crate::trace::json_str(payload_json, "request_id").as_deref(),

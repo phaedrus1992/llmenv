@@ -15,6 +15,7 @@ mod bundle_names;
 mod bundle_notice;
 mod child_stderr;
 mod dedup_snapshot;
+pub(crate) mod job_lock;
 use child_stderr::redirect_stderr_to_bounded_log;
 pub(crate) use child_stderr::{detached_child_log_path, redirect_stderr_to_detached_log};
 use dedup_snapshot::{dedup_snapshot_path, dedup_write_target, read_dedup_snapshot};
