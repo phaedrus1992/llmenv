@@ -178,3 +178,23 @@ proptest! {
         prop_assert_eq!(written_skill_names(&owned), expected);
     }
 }
+
+// #4198: a cache that an older llmenv wrote can hold tool output with a hardcoded path in it. The
+// scan leaves that output out, and still reads the real files of the skill.
+#[test]
+fn the_hardcoded_path_scan_leaves_tool_output_out_and_reads_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let skill = tmp.path().join("skills").join("mine");
+    std::fs::create_dir_all(skill.join(".tmp")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: mine\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::write(skill.join(".tmp").join("note.md"), "see ~/.claude/x\n").unwrap();
+    validate_written_skills(tmp.path(), &owned(&["skills/mine/SKILL.md"])).unwrap();
+
+    std::fs::write(skill.join("notes.md"), "see ~/.claude/x\n").unwrap();
+    let err = validate_written_skills(tmp.path(), &owned(&["skills/mine/SKILL.md"])).unwrap_err();
+    assert!(err.to_string().contains("notes.md"), "{err}");
+}

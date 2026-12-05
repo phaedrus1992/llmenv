@@ -12,8 +12,8 @@ const MAX_SKILL_FILE_BYTES: u64 = crate::paths::bounded::MAX_ASSET_BYTES;
 
 /// Copy files from a source directory into a destination recursively, writing
 /// each file owner-only (0o600). Non-UTF-8 paths are skipped (same policy as
-/// `scan_skill_files_for_hardcoded_paths`). Returns the list of relative paths
-/// written (relative to `dest_dir`), for inclusion in the `owned` set.
+/// `scan_skill_files_for_hardcoded_paths`). An entry that `is_tool_output_name` accepts is skipped.
+/// Returns the paths written under `dest`, for inclusion in the `owned` set.
 pub(crate) fn copy_dir_owner_only(src: &Path, dest: &Path) -> anyhow::Result<Vec<PathBuf>> {
     // #1066: the walk descends by file descriptor, not by path. `src` is
     // resolved exactly once, here; every step below opens an entry of a
@@ -63,6 +63,9 @@ fn copy_dir_owner_only_inner(
     create_dir_owner_only(dest)?;
     for entry in crate::paths::dirfd::read_dir_entries(src_dir)? {
         let file_name = entry.name.clone();
+        if crate::paths::is_tool_output_name(&file_name) {
+            continue;
+        }
         let src_path = src.join(&file_name);
         if entry.is_symlink() {
             // #1341: a symlinked SKILL.md at the *skill's own root* is
@@ -199,6 +202,58 @@ mod tests {
                 proptest::prop_assert_eq!(mode, 0o600);
             }
         }
+    }
+
+    /// A tool leaves its output beside the files of a skill. The copy skips it at every depth,
+    /// and a file with a similar name stays (#4198).
+    #[test]
+    fn the_copy_skips_tool_output_at_every_depth_and_keeps_similar_names() {
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let root = src.path();
+        std::fs::write(root.join("SKILL.md"), "x").unwrap();
+        std::fs::write(root.join(".coverage"), "junk").unwrap();
+        std::fs::write(root.join(".coveragerc"), "keep").unwrap();
+        for dir in [
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".hypothesis",
+            ".tmp",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("junk.bin"), "junk").unwrap();
+        }
+        std::fs::create_dir_all(root.join("scripts/__pycache__")).unwrap();
+        std::fs::write(root.join("scripts/__pycache__/a.pyc"), "junk").unwrap();
+        std::fs::write(root.join("scripts/run.py"), "keep").unwrap();
+        std::fs::create_dir_all(root.join("tmp")).unwrap();
+        std::fs::write(root.join("tmp/note.md"), "keep").unwrap();
+
+        let dest = out.path().join("skill");
+        let mut written = copy_dir_owner_only(root, &dest).unwrap();
+        written.sort();
+        let mut expected: Vec<PathBuf> =
+            ["SKILL.md", ".coveragerc", "scripts/run.py", "tmp/note.md"]
+                .iter()
+                .map(|rel| dest.join(rel))
+                .collect();
+        expected.sort();
+        assert_eq!(written, expected);
+        assert!(!dest.join("__pycache__").exists());
+        assert!(!dest.join("scripts/__pycache__").exists());
+    }
+
+    /// A symlink with the name of a tool folder is skipped.
+    #[test]
+    fn a_symlink_named_like_tool_output_is_skipped() {
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("SKILL.md"), "x").unwrap();
+        std::os::unix::fs::symlink("/etc", src.path().join(".tmp")).unwrap();
+        let written = copy_dir_owner_only(src.path(), &out.path().join("s")).unwrap();
+        assert_eq!(written, vec![out.path().join("s/SKILL.md")]);
     }
 
     #[test]

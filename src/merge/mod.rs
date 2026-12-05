@@ -243,7 +243,7 @@ pub(crate) fn merge_signature(
 }
 
 /// Walk `dir` collecting regular files into `out`, keyed by their path
-/// relative to `bundle_root`. Symlinks are skipped.
+/// relative to `bundle_root`. Symlinks and tool output entries are skipped (#4198).
 fn walk(
     bundle_root: &Path,
     dir: &Path,
@@ -257,7 +257,7 @@ fn walk(
         let entry = entry?;
         let file_type = entry.file_type()?;
         let p = entry.path();
-        if file_type.is_symlink() {
+        if file_type.is_symlink() || crate::paths::is_tool_output_name(&entry.file_name()) {
             continue;
         }
         if file_type.is_dir() {
@@ -304,6 +304,37 @@ mod tests {
             manifest.rules[0].rel,
             std::path::PathBuf::from("rules/style.md")
         );
+    }
+
+    /// Tool output in a bundle skill folder is not in the manifest, so it does not reach the owned
+    /// set or the cache key (#4198).
+    #[test]
+    fn tool_output_in_a_bundle_skill_is_left_out_of_the_manifest() {
+        let tmp = tempdir().unwrap();
+        let bundle_dir = tmp.path().join("b");
+        let skill = bundle_dir.join("skills/x");
+        std::fs::create_dir_all(skill.join("scripts/__pycache__")).unwrap();
+        std::fs::create_dir_all(skill.join(".tmp")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "x").unwrap();
+        std::fs::write(skill.join("scripts/run.py"), "x").unwrap();
+        std::fs::write(skill.join("scripts/__pycache__/run.pyc"), "x").unwrap();
+        std::fs::write(skill.join(".tmp/note.md"), "x").unwrap();
+        std::fs::write(skill.join(".coverage"), "x").unwrap();
+        let bundle = BundleRef {
+            name: "b".into(),
+            path: bundle_dir,
+            precedence: 1,
+        };
+
+        let manifest = merge(&Capabilities::default(), &BTreeMap::new(), &[bundle]).unwrap();
+
+        let mut kept: Vec<String> = manifest
+            .files
+            .keys()
+            .map(|rel| rel.display().to_string())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, ["skills/x/SKILL.md", "skills/x/scripts/run.py"]);
     }
 
     #[test]
