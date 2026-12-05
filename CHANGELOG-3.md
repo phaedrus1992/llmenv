@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Refuse `llmenv doctor --restart-memory-proxy` together with `--gc`, `--all`, or `--probe-mcp`, and name the conflict, instead of restarting the proxy and silently dropping the requested checks. See [the doctor command](https://phaedrus1992.github.io/llmenv/docs/commands#doctor). [fix:cli] [#4212]
 - Refuse `llmenv completions --force` without `--install` or `--dir`, and name the fix, instead of printing the script and dropping the flag. [fix:cli] [#4212]
 - Show a background job whose start time is later than now as clock skew in `llmenv doctor`, and name a recall ring and a pending transcript link stamped in the future the same way, instead of an age of zero. [fix:cli] [#4043]
+- Replace an llmenv hook entry whose shape changed, such as the `/tmp` guard that gained `onFailure`, instead of leaving both entries in `settings.json` so the guard runs twice. The match is on the event, the matcher, and the command, so it needs no sidecar. [fix:adapter] [#4210]
 - Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
 - Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]
