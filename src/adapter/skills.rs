@@ -114,7 +114,12 @@ fn validate_skill_frontmatter(skill_md: &Path, skill_dir: &Path) -> anyhow::Resu
 /// non-UTF-8 files (binaries) are skipped — only text can carry a flaggable path.
 fn scan_skill_files_for_hardcoded_paths(dir: &Path) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        // A cache that an older llmenv wrote can still hold tool output (#4198).
+        if crate::paths::is_tool_output_name(&entry.file_name()) {
+            continue;
+        }
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
             continue;

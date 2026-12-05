@@ -1933,6 +1933,12 @@ by declaration order (first wins).
 A larger file fails the skill copy with an error that names the file.
 A FIFO or another special file in a skill folder is not copied.
 
+(added in v3.14.2) The skill copy leaves out the output folders and files of tools, at every depth: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `.coverage`, and `.tmp`.
+These entries are not in the adapter caches and do not count as files that llmenv owns.
+The match is on the exact name, and the copy prints no notice, so a skill cannot ship a file or folder with one of these names.
+The same names are left out of the bundle file list, so a change to them does not change the cache key.
+The source `.gitignore` is not read.
+
 ## `output_styles:`
 
 (added in v3.10.0)
