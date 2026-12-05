@@ -2479,6 +2479,7 @@ mod tests {
                 command: Some("echo hi".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

@@ -15,6 +15,7 @@ fn materialize_hook_unsupported_event_skipped() {
             command: Some("echo n".into()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -47,6 +48,7 @@ fn materialize_hook_with_supported_event_rendered_in_shim() {
             command: Some("echo hi".into()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -105,6 +107,7 @@ fn materialize_manifest_hook_mcp_tool_kind_skipped() {
             command: None,
             tool: Some("some_tool".into()),
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });

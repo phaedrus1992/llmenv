@@ -204,7 +204,11 @@ fn user_hook_entry(hook: &crate::config::Hook) -> anyhow::Result<Option<serde_js
         "event": hook.event,
         "matcher": hook.matcher,
         "command": command,
-        "timeout": USER_HOOK_TIMEOUT_MS,
+        // The config gives seconds and the plugin takes milliseconds (#3931).
+        "timeout": hook
+            .handler
+            .timeout
+            .map_or(USER_HOOK_TIMEOUT_MS, |seconds| u64::from(seconds) * 1000),
     })))
 }
 

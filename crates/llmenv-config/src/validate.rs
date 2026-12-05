@@ -277,6 +277,11 @@ pub enum ValidateError {
     )]
     HookOnFailureNeedsCommand { event: String },
     #[error(
+        "hook '{event}' sets timeout: {value}, and a hook timeout is a number of seconds from 1 \
+         to {max}. Fix: set timeout in that range, or remove it for the engine default."
+    )]
+    HookTimeoutOutOfRange { event: String, value: u32, max: u32 },
+    #[error(
         "widget {widget}: display \"{value}\" is not one of {allowed}. Fix: set display to one of \
          those values, or remove it."
     )]

@@ -65,6 +65,7 @@ pub(super) fn parse_plugin_hooks(
                         command: Some(resolved),
                         tool: None,
                         on_failure: None,
+                        timeout: None,
                     },
                     bundle_origin: None,
                 });

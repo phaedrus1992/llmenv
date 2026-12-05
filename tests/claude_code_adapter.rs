@@ -465,6 +465,7 @@ fn fresh_render_dedups_typed_and_native_hook_duplicate() {
                     command: Some("/bin/guard.sh".to_string()),
                     tool: None,
                     on_failure: None,
+                    timeout: None,
                 },
                 bundle_origin: None,
             }],
@@ -501,6 +502,40 @@ fn fresh_render_dedups_typed_and_native_hook_duplicate() {
         guard_count, 1,
         "typed + native duplicate of the same hook must render once, got: {pre_tool_use:?}"
     );
+}
+
+// #3931: a handler `timeout` reached no engine, and `llmenv validate` passed the key. The
+// generated hook entry now carries it, in seconds, as Claude Code reads it.
+#[test]
+fn a_handler_timeout_reaches_the_generated_settings() {
+    let hook: llmenv::config::Hook = serde_yaml::from_str(
+        "event: SessionStart\nhandler:\n  type: command\n  command: /bin/herdr.sh\n  timeout: 10\n",
+    )
+    .expect("parse the hook");
+    let m = llmenv::merge::MergedManifest {
+        capabilities: llmenv::config::Capabilities {
+            hooks: vec![hook],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let tmp = tempdir().expect("tempdir");
+    ClaudeCodeAdapter
+        .materialize(&m, tmp.path())
+        .expect("materialize");
+
+    let settings_json =
+        std::fs::read_to_string(tmp.path().join("settings.json")).expect("read settings.json");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&settings_json).expect("parse settings.json");
+    let handler = parsed["hooks"]["SessionStart"]
+        .as_array()
+        .expect("SessionStart rendered")
+        .iter()
+        .flat_map(|entry| entry["hooks"].as_array().cloned().unwrap_or_default())
+        .find(|h| h["command"] == "/bin/herdr.sh")
+        .expect("the herdr hook is rendered");
+    assert_eq!(handler["timeout"], 10, "{handler}");
 }
 
 // A feature that already routes `Bash` to hook-run leaves only the missing tools to the tracker.
