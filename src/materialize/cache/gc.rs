@@ -35,7 +35,7 @@ pub fn gc(
 ) -> anyhow::Result<GcReport> {
     let mut report = GcReport::new(dry_run);
     // #918: a missing cache dir → nothing to gc; a permission error propagates.
-    let Some(entries) = crate::paths::read_dir_optional(cache_root)? else {
+    let Some(entries) = super::write_bits::read_dir_healing(cache_root)? else {
         return Ok(report);
     };
     let now = SystemTime::now();

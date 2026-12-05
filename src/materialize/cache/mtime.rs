@@ -85,21 +85,35 @@ fn walk_from(dir: &Path, age: AgeSource) -> anyhow::Result<Newest> {
 }
 
 /// A child that another tool removes during the walk is skipped, not an error (#2835).
+///
+/// A folder that llmenv owns and cannot read or search is healed before it is listed (#4200). The
+/// walk starts at a GC candidate under the cache or state root, so every folder it reaches is
+/// llmenv's own, and a link is never descended or changed.
 fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result<()> {
-    let Some(entries) = skip_vanished(std::fs::read_dir(dir))
+    let Some(entries) = super::write_bits::read_dir_healing(dir)
         .with_context(|| format!("reading {}", dir.display()))?
     else {
         return Ok(());
     };
+    let mut healed_for_search = false;
     for entry in entries {
         let entry = entry.with_context(|| format!("reading entry under {}", dir.display()))?;
         let p = entry.path();
         // `DirEntry::metadata` does not follow a symlink, so one stat gives both the type and
         // the mtime. A symlink counts by its own mtime and is never descended, the same as the
         // other GC sweeps (#3076).
-        let Some(meta) =
-            skip_vanished(entry.metadata()).with_context(|| format!("stat {}", p.display()))?
-        else {
+        let stat = match skip_vanished(entry.metadata()) {
+            // A folder with the read bit and no search bit lists, and then every stat in it is
+            // refused. It is healed once and the stat is tried again.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !healed_for_search => {
+                healed_for_search = true;
+                super::write_bits::heal_mode(dir)
+                    .with_context(|| format!("stat {}: {e}; the heal failed", p.display()))?;
+                skip_vanished(entry.metadata())
+            }
+            other => other,
+        };
+        let Some(meta) = stat.with_context(|| format!("stat {}", p.display()))? else {
             continue;
         };
         let stamp = file_stamp(&meta, age).with_context(|| format!("mtime {}", p.display()))?;
@@ -223,23 +237,6 @@ mod tests {
         });
         assert_eq!(got, None);
         assert!(recorded.is_empty(), "{recorded:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_unreadable_entry_is_still_recorded() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let locked = dir.path().join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let mut recorded = Vec::new();
-        let got = newest_file_mtime_or_record(&locked, AgeSource::MtimeOrCtime, |path, _| {
-            recorded.push(path);
-        });
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(got, None);
-        assert_eq!(recorded, vec![locked]);
     }
 
     #[cfg(unix)]
@@ -370,3 +367,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod heal_tests;

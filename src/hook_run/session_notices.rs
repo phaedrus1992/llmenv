@@ -340,8 +340,10 @@ mod failure_tests {
         assert!(notice.contains("llmenv doctor"), "no fix named: {notice}");
     }
 
+    /// #4200: an unreadable entry is healed by the scan, so it is no longer counted as one and
+    /// the hint has nothing to say about a folder that is not stale.
     #[test]
-    fn an_unreadable_entry_is_counted_in_the_hint() {
+    fn an_unreadable_entry_is_healed_and_not_counted_in_the_hint() {
         let state = tempfile::tempdir().unwrap();
         let locked = state.path().join("tmp").join("locked");
         fs::create_dir_all(&locked).unwrap();
@@ -356,18 +358,17 @@ mod failure_tests {
             || Ok(Vec::new()),
         );
 
-        // Restore the mode before any assertion, so the tempdir can be removed.
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+        // Restore a mode that lets the tempdir be removed, whatever the result.
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        let notice = notice.expect("an unreadable entry gives a notice");
-        assert!(
-            notice.contains("1 state/tmp entries could not be read"),
-            "{notice}"
-        );
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert!(notice.is_none(), "{notice:?}");
     }
 
-    // #3746: an entry that the size walk skipped inside a stale folder is counted in the notice.
+    // #4200: an entry inside a stale folder is healed too, so the hint no longer counts it as
+    // unreadable (#3746).
     #[test]
-    fn an_entry_skipped_inside_a_stale_folder_is_counted_in_the_hint() {
+    fn an_entry_inside_a_stale_folder_is_healed_and_not_counted_in_the_hint() {
         let state = tempfile::tempdir().unwrap();
         let stale = state.path().join("tmp").join("stale");
         let locked = stale.join("locked");
@@ -385,12 +386,11 @@ mod failure_tests {
             || Ok(Vec::new()),
         );
 
-        // Restore the mode before any assertion, so the tempdir can be removed.
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        let notice = notice.expect("a stale folder gives a notice");
-        assert!(
-            notice.contains("1 state/tmp entries could not be read"),
-            "{notice}"
-        );
+        // The healed tree is a few bytes, below the size that earns a notice, and none of it is
+        // counted as unreadable.
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert!(notice.is_none(), "{notice:?}");
     }
 }

@@ -69,6 +69,46 @@ fn restore_dir_write_bits(dir: &Path) {
 /// owns. A folder that another user owns is refused, because the chmod would fail on it anyway.
 #[cfg(unix)]
 fn heal_unreadable_dir(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
+    heal_mode(dir)?;
+    crate::paths::dirfd::open_dir_nofollow(dir)
+}
+
+/// List `dir`, or `None` when it is gone. A folder that llmenv owns and cannot read is set to
+/// 0o700 and listed again, once, because one unreadable folder otherwise keeps its whole tree from
+/// the cleanup (#4200). A folder that cannot be healed returns the error of the first listing, so
+/// the caller reports it once and no loop retries it.
+///
+/// Callers pass a folder under the cache or the state root: the GC roots and the entries below
+/// them. A link is refused by [`heal_mode`], and another user's folder is refused too.
+pub(crate) fn read_dir_healing(dir: &Path) -> std::io::Result<Option<std::fs::ReadDir>> {
+    match super::skip_vanished(std::fs::read_dir(dir)) {
+        Err(first) if first.kind() == std::io::ErrorKind::PermissionDenied => {
+            if let Err(heal) = heal_mode(dir) {
+                return Err(std::io::Error::new(
+                    first.kind(),
+                    format!("{first}; the heal failed: {heal}"),
+                ));
+            }
+            super::skip_vanished(std::fs::read_dir(dir)).map_err(|second| {
+                std::io::Error::new(
+                    second.kind(),
+                    format!("{second}, after the folder was set to 0o700"),
+                )
+            })
+        }
+        other => other,
+    }
+}
+
+/// Set the mode of a folder that llmenv owns and cannot read to 0o700, and log it. It is used
+/// before a removal, and before a walk that must read the folder (#4200).
+///
+/// A link is refused by the lstat check, so a link target is never chmod'd. A folder that another
+/// user owns is refused, because the chmod would fail on it anyway, and the caller reports it. The
+/// chmod follows the path, so the folder is looked at again after it: a link swapped in between
+/// the two steps is reported as an error and logged.
+#[cfg(unix)]
+pub(super) fn heal_mode(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     let meta = std::fs::symlink_metadata(dir)?;
     if !meta.is_dir() {
@@ -83,10 +123,22 @@ fn heal_unreadable_dir(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
             dir.display()
         )));
     }
-    // Exactly 0o700, not the old mode with the owner bits added. The folder is removed next, so
-    // group and other bits are never needed.
+    // Exactly 0o700, not the old mode with the owner bits added. llmenv owns the folder, and
+    // 0o700 is the mode it gives every folder it makes.
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    crate::paths::dirfd::open_dir_nofollow(dir)
+    let after = std::fs::symlink_metadata(dir)?;
+    if (after.dev(), after.ino()) != (meta.dev(), meta.ino()) {
+        return Err(std::io::Error::other(format!(
+            "{} was replaced while its mode was set, so the mode of another path may have \
+             changed",
+            dir.display()
+        )));
+    }
+    tracing::info!(
+        "llmenv set {} to 0o700, because it could not be read",
+        dir.display()
+    );
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -146,6 +198,12 @@ fn restore_open_dir(handle: std::fs::File, label: &Path) {
 
 #[cfg(not(unix))]
 fn restore_dir_write_bits(_dir: &Path) {}
+
+/// Windows has no mode to restore, so the walk retries and reports the failure it meets.
+#[cfg(not(unix))]
+pub(super) fn heal_mode(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
 
 #[cfg(all(test, unix))]
 #[allow(clippy::expect_used, reason = "a test: a failed setup must stop it")]
@@ -269,6 +327,80 @@ mod tests {
         }
         result.expect("the heal must let the cache folder be removed");
         assert!(!folder.exists(), "the unreadable cache folder must be gone");
+    }
+
+    /// #4200: a root that no process can read is healed and listed, so the GC pass is not stopped
+    /// by one folder. A folder that cannot be healed keeps the error of the first listing.
+    #[test]
+    fn a_root_with_no_read_bit_is_healed_and_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("entry")).expect("create entries");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000))
+            .expect("make the root unreadable");
+
+        let entries = read_dir_healing(&root).expect("healed").expect("present");
+
+        let mode = std::fs::metadata(&root)
+            .expect("stat the root")
+            .permissions()
+            .mode();
+        assert_eq!(entries.count(), 1);
+        assert_eq!(mode & 0o777, 0o700, "{mode:o}");
+    }
+
+    /// #4200: a missing folder is gone, not a failure, and a link is never healed.
+    #[test]
+    fn a_missing_root_is_none_and_a_link_to_an_unreadable_root_is_an_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert!(
+            read_dir_healing(&dir.path().join("absent"))
+                .expect("a missing folder is not an error")
+                .is_none()
+        );
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).expect("create a test folder");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000))
+            .expect("make the target unreadable");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("create a test link");
+
+        let err = read_dir_healing(&link).expect_err("a link is not healed");
+
+        let mode = std::fs::metadata(&target)
+            .expect("stat the target")
+            .permissions()
+            .mode();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700))
+            .expect("restore the target mode");
+        assert!(err.to_string().contains("the heal failed"), "{err}");
+        assert_eq!(mode & 0o777, 0o000, "the target keeps its mode: {mode:o}");
+    }
+
+    /// #4200: the mode heal refuses a link, so a target outside the cache keeps its mode.
+    #[test]
+    fn the_mode_heal_refuses_a_link_and_leaves_its_target_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).expect("create a test folder");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o300))
+            .expect("make the target unreadable");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("create a test link");
+
+        let err = heal_mode(&link).expect_err("a link is refused");
+
+        let mode = std::fs::metadata(&target)
+            .expect("stat the target")
+            .permissions()
+            .mode();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
+            .expect("restore the target mode");
+        assert!(err.to_string().contains("not a folder"), "{err}");
+        assert_eq!(mode & 0o777, 0o300, "the target keeps its mode: {mode:o}");
     }
 
     /// #3223: a link where an unreadable cache folder should be is never chmod'd by path.

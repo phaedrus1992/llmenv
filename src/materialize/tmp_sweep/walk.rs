@@ -39,7 +39,7 @@ pub(super) fn scan(
     now: SystemTime,
 ) -> anyhow::Result<Scan> {
     let mut scan = Scan::default();
-    let Some(entries) = crate::paths::read_dir_optional(tmp_root)? else {
+    let Some(entries) = crate::materialize::cache::read_dir_healing(tmp_root)? else {
         return Ok(scan);
     };
     let root = std::fs::canonicalize(tmp_root)
