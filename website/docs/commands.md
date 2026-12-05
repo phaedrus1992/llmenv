@@ -223,6 +223,8 @@ Standard locations: `$BASH_COMPLETION_USER_DIR/completions/` (falling back to
 `~/.local/share/bash-completion/completions/`) for bash, `$ZSH_CUSTOM/completions/`
 (falling back to `~/.zsh/completions/`) for zsh, and `~/.config/fish/completions/`
 for fish. Refuses to overwrite an existing file unless `--force` is passed.
+A printed script overwrites nothing, so `--force` without `--install` or `--dir`
+is refused with the fix (changed in v3.14.2).
 Restart your shell (or `exec $SHELL`) afterward — for zsh, add the printed
 `fpath+=(...)` line to `~/.zshrc` first, before `compinit`.
 
@@ -1396,6 +1398,8 @@ pidfile names and starts it again; see [Troubleshooting](troubleshooting.md#memo
 It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the proxy does
 not stop within 5 seconds, when the pid belongs to another program, or when the new proxy does not start.
 On a host that does not serve memory it prints an info line and does nothing.
+It cannot be combined with `--gc`, `--all`, or `--probe-mcp`: `llmenv doctor` refuses the call and names the conflict
+(changed in v3.14.2).
 
 Validate adapter wiring and configuration. By default runs checks only for the
 active context (active bundles, active MCP servers, etc.). Checks:

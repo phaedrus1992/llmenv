@@ -36,13 +36,55 @@ pub(super) fn gave_up_notice(count: usize, folder: &Path) -> String {
 /// Doctor's description of one checkpoint: kind, age, attempts, phase, and what to read.
 #[must_use]
 pub(crate) fn describe(checkpoint: &Checkpoint, now: u64, log: &Path) -> String {
-    let age = now.saturating_sub(checkpoint.started_at);
     format!(
-        "{} started {} ago, {}/{MAX_ATTEMPTS} attempts, phase {}; log: {}",
+        "{} started {}, {}/{MAX_ATTEMPTS} attempts, phase {}; log: {}",
         checkpoint.kind.as_str(),
-        crate::util::time::format_age(std::time::Duration::from_secs(age)),
+        age_text(checkpoint.started_at, now),
         checkpoint.attempts,
         checkpoint.phase,
         log.display()
     )
+}
+
+/// How long ago the job started. A start time later than now is named as clock skew rather than
+/// shown as an age of zero (#4043).
+fn age_text(started_at: u64, now: u64) -> String {
+    let Some(age) = now.checked_sub(started_at) else {
+        // The failed subtraction proves the start time is later than now.
+        return format!(
+            "{} ahead of the current time (clock skew)",
+            crate::util::time::format_age(std::time::Duration::from_secs(
+                started_at.saturating_sub(now)
+            ))
+        );
+    };
+    format!(
+        "{} ago",
+        crate::util::time::format_age(std::time::Duration::from_secs(age))
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::age_text;
+    use crate::util::time::format_age;
+    use proptest::prelude::*;
+    use std::time::Duration;
+
+    proptest! {
+        /// A start time at or before now reads as an age, and a later one names the skew. Neither
+        /// branch shows an age of zero for a time in the future (#4043).
+        #[test]
+        fn age_text_names_the_age_or_the_skew(started_at in any::<u64>(), now in any::<u64>()) {
+            let text = age_text(started_at, now);
+            if started_at <= now {
+                let age = format_age(Duration::from_secs(now - started_at));
+                prop_assert_eq!(text, format!("{age} ago"));
+            } else {
+                let ahead = format_age(Duration::from_secs(started_at - now));
+                prop_assert_eq!(&text, &format!("{ahead} ahead of the current time (clock skew)"));
+                prop_assert!(!text.contains(" ago"), "{}", text);
+            }
+        }
+    }
 }

@@ -338,6 +338,20 @@ fn describe_names_kind_age_attempts_phase_and_log() {
     );
 }
 
+/// A start time later than now reads as clock skew, not as an age of zero, so a clock that stepped
+/// back is visible in `llmenv doctor` (#4043).
+#[test]
+fn describe_names_a_start_time_in_the_future_as_clock_skew() {
+    let mut c = cp(JobKind::Consolidation, 1);
+    c.started_at = 200;
+    let text = describe(&c, 100, Path::new("/s/detached-hook.log"));
+    assert!(
+        text.contains("started 1m 40s ahead of the current time (clock skew)"),
+        "{text}"
+    );
+    assert!(!text.contains("started 0s ago"), "{text}");
+}
+
 proptest! {
     #[test]
     fn format_age_is_never_empty_and_ends_in_a_unit(secs in 0u64..10_000_000) {

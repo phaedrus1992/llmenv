@@ -183,7 +183,7 @@ enum Command {
         #[arg(long)]
         probe_mcp: bool,
         /// Stop the local memory proxy that the pidfile names, then start it again
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["gc", "all", "probe_mcp"])]
         restart_memory_proxy: bool,
     },
     /// Export environment variables for a scope
