@@ -98,6 +98,8 @@ fn environment_commands(
     _color: ColorMode,
 ) -> anyhow::Result<Routed> {
     let result = match command {
+        // `clap` refuses `--restart-memory-proxy` together with `--gc`, `--all`, or `--probe-mcp`,
+        // so the three are false here and no requested check is dropped (#4212).
         Command::Doctor {
             restart_memory_proxy: true,
             ..
@@ -156,6 +158,13 @@ fn run_completions_command(
     if install || dir.is_some() {
         return run_completions_install(shell, dir, force);
     }
+    // A printed script overwrites nothing, so the flag would be dropped without a message
+    // (#4212).
+    anyhow::ensure!(
+        !force,
+        "--force has no effect without --install or --dir. Fix: add --install or --dir, or remove \
+         --force."
+    );
     let shell =
         shell.ok_or_else(|| anyhow::anyhow!("SHELL is required unless --install is passed"))?;
     run_completions(shell)
@@ -307,5 +316,37 @@ fn run_memory(command: MemoryCommand) -> anyhow::Result<()> {
         MemoryCommand::List => crate::memory::list(),
         MemoryCommand::Diff => crate::memory::diff(),
         MemoryCommand::Prune { dry_run } => crate::memory::prune(dry_run),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test code")]
+mod tests {
+    use clap::CommandFactory as _;
+
+    /// A proxy restart reports on the proxy only, and its arm ignores the diagnostic flags. Each
+    /// flag is refused with its name, so no check is dropped without a message (#4212).
+    #[test]
+    fn a_proxy_restart_refuses_the_diagnostic_flags() {
+        for flag in ["--gc", "--all", "--probe-mcp"] {
+            let err = crate::cli::Cli::command()
+                .try_get_matches_from(["llmenv", "doctor", "--restart-memory-proxy", flag])
+                .expect_err("the combination must be refused");
+            let text = err.to_string();
+            assert!(text.contains(flag), "{flag} is not named in {text}");
+            assert!(text.contains("--restart-memory-proxy"), "{text}");
+        }
+    }
+
+    /// A printed script overwrites nothing, so `--force` on its own is refused with the fix
+    /// rather than dropped (#4212).
+    #[test]
+    fn completions_refuses_force_without_an_install_mode() {
+        let err =
+            super::run_completions_command(Some(clap_complete::Shell::Zsh), false, None, true)
+                .expect_err("--force must be refused");
+        let text = err.to_string();
+        assert!(text.contains("--force"), "{text}");
+        assert!(text.contains("--install"), "{text}");
     }
 }
