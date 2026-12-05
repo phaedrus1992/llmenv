@@ -34,22 +34,42 @@ pub(crate) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
     }
 }
 
-/// Delete a checkpoint that can never run, and tell the agent once which job it was.
-pub(crate) fn drop_unrunnable(path: &Path, checkpoint: &Checkpoint, reason: &str) {
-    let job = path
-        .file_name()
-        .map_or_else(|| checkpoint.kind.as_str().into(), |n| n.to_string_lossy());
-    match complete(path) {
-        Ok(()) => crate::agent_notice::record_logged(format!(
-            "llmenv: removed the unfinished background job {job}, because {reason}. The job \
-             cannot run again. Fix: none is needed. Start the job again in an existing directory \
-             if it is still needed."
-        )),
-        Err(e) => crate::agent_notice::record_logged(format!(
-            "llmenv: the background job {job} cannot run again, because {reason}, but its \
-             checkpoint could not be removed ({e:#}). Fix: run `llmenv doctor` to check the \
-             state directory."
-        )),
+/// The checkpoints that a pass deleted because they can never run, or could not delete. A pass
+/// gives one notice for each kind when the value is dropped, with the count and the first reason,
+/// instead of one notice for each job (#4197). The log keeps every job.
+pub(crate) struct DroppedJobs {
+    removed: crate::agent_notice::Batch,
+    stuck: crate::agent_notice::Batch,
+}
+
+impl DroppedJobs {
+    pub(crate) fn new() -> Self {
+        Self {
+            removed: crate::agent_notice::Batch::new(super::describe::removed_notice),
+            stuck: crate::agent_notice::Batch::new(super::describe::stuck_notice),
+        }
+    }
+
+    /// Delete a checkpoint that can never run, and count it for the notice of the pass. The
+    /// reason is a fixed text, so the notice holds no error chain (#3507).
+    pub(crate) fn drop_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
+        let job = path
+            .file_name()
+            .map_or_else(|| checkpoint.kind.as_str().into(), |n| n.to_string_lossy());
+        let example = format!("{job}, because {reason}");
+        match complete(path) {
+            Ok(()) => self.removed.add(
+                format!("removed the unfinished background job {job}, because {reason}"),
+                example,
+            ),
+            Err(e) => self.stuck.add(
+                format!(
+                    "the background job {job} cannot run again, because {reason}, but its \
+                     checkpoint could not be removed: {e:#}"
+                ),
+                example,
+            ),
+        }
     }
 }
 
@@ -79,7 +99,10 @@ mod notice_tests {
         let path = dir.path().join("job-3217-stuck.json");
         std::fs::create_dir(&path).expect("test");
         let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
-        drop_unrunnable(&path, &checkpoint, "its working directory is gone");
+        {
+            let mut dropped = DroppedJobs::new();
+            dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+        }
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(notices.contains("job-3217-stuck"), "{notices}");
         assert!(notices.contains("Fix:"), "{notices}");
@@ -92,10 +115,47 @@ mod notice_tests {
         let path = dir.path().join("job-3217-removed.json");
         std::fs::write(&path, b"{}").expect("test");
         let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
-        drop_unrunnable(&path, &checkpoint, "its working directory is gone");
+        {
+            let mut dropped = DroppedJobs::new();
+            dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+        }
         assert!(!path.exists());
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(notices.contains("job-3217-removed"), "{notices}");
         assert!(notices.contains("Fix: none is needed"), "{notices}");
+    }
+
+    /// #4197: several jobs that cannot run give one notice with the count and the first reason.
+    /// Each job stays in the log.
+    #[test]
+    fn several_removed_jobs_give_one_notice() {
+        let dir = tempfile::tempdir().expect("test");
+        crate::agent_notice::forget_containing("job-4197-batch-");
+        {
+            let mut dropped = DroppedJobs::new();
+            for n in 0..4 {
+                let path = dir.path().join(format!("job-4197-batch-{n}.json"));
+                std::fs::write(&path, b"{}").expect("test");
+                let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
+                dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+            }
+        }
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("job-4197-batch-"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(
+            ours[0].contains("removed 4 unfinished background jobs"),
+            "{}",
+            ours[0]
+        );
+        assert!(
+            ours[0].contains("job-4197-batch-0"),
+            "the first is the example: {}",
+            ours[0]
+        );
+        assert!(!ours[0].contains("job-4197-batch-3"), "{}", ours[0]);
     }
 }

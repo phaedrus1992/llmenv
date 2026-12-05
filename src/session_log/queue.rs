@@ -165,6 +165,8 @@ fn drain_with(
     pause: &mut dyn FnMut(),
 ) -> Result<usize, Failure> {
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    // The jobs that this run removes give one notice when it ends, not one for each job (#4197).
+    let mut dropped = checkpoint::DroppedJobs::new();
     let mut recorded = 0;
     while recorded < max {
         // List again on each turn: an event that arrives while the drain runs is sent out by
@@ -178,7 +180,7 @@ fn drain_with(
         };
         seen.insert(path.clone());
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
-            checkpoint::drop_unrunnable(&path, &checkpoint, &reason);
+            dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
@@ -186,11 +188,10 @@ fn drain_with(
             Err(e) => {
                 // A payload that does not parse cannot succeed on a retry. It is named and
                 // removed, so it does not block the queue behind it.
-                checkpoint::drop_unrunnable(
-                    &path,
-                    &checkpoint,
-                    &format!("its payload cannot be read ({e})"),
-                );
+                // The parse error can quote the queued text, so the reason is fixed and the error
+                // goes to the log (#3507).
+                tracing::error!(error = %e, "a queued record has a payload that cannot be read");
+                dropped.drop_job(&path, &checkpoint, "its payload cannot be read");
                 continue;
             }
         };
@@ -205,7 +206,7 @@ fn drain_with(
                 // The drop notice spools to whichever project runs the next hook, so it carries a
                 // fixed reason and the chain stays in the log (#3507).
                 tracing::error!(error = %cause, "the queued record failed three times");
-                checkpoint::drop_unrunnable(&path, &checkpoint, "its record failed three times");
+                dropped.drop_job(&path, &checkpoint, "its record failed three times");
                 continue;
             }
             return Err(Failure {

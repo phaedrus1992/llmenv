@@ -165,6 +165,11 @@ At each new session start, llmenv runs a stale job again, up to 3 attempts, and 
 A job runs in the directory of its first run. If that directory is gone, llmenv does not run it.
 After the third attempt the file stays, so doctor keeps showing it.
 Each session start prints one notice with the number of jobs that gave up, not one line for each job (changed in v3.15.0).
+The same holds for the jobs that could not be saved or started again,
+and for the jobs that llmenv removes because they can never run again.
+Each kind gives one notice with the count and the first cause.
+The path and cause of every job are in the llmenv log (changed in v3.14.2).
+The inherit pass gives one notice for all the destinations that are symlinks, with the count and the first path.
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
 
