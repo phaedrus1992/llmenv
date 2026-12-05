@@ -19,6 +19,7 @@ mod owner;
 mod write_bits;
 pub(crate) use entries::{counts_as_removed, is_gone, is_vanished};
 use entries::{entry_and_type, skip_vanished};
+pub(crate) use write_bits::read_dir_healing;
 use write_bits::remove_dir_all_forcing_writable;
 
 pub use crate::materialize::expiry::AgeRule;
@@ -308,7 +309,7 @@ pub(crate) fn prune(
     let mut report = PruneReport::default();
     // #918: a missing cache dir → nothing to prune; a permission error on it
     // propagates instead of an exists() stat masking it as absent.
-    let Some(entries) = crate::paths::read_dir_optional(cache_root)? else {
+    let Some(entries) = write_bits::read_dir_healing(cache_root)? else {
         return Ok(report);
     };
     let now = SystemTime::now();
@@ -1004,9 +1005,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn prune_records_an_unreadable_folder_and_keeps_going() {
-        // #1372: an mtime-scan error must name its path. #2859: it must also not stop
-        // the pass, so the readable folders after it are still pruned.
+    fn prune_heals_an_unreadable_folder_and_keeps_going() {
+        // #4200: an unreadable folder that llmenv owns is set to 0o700, so it is scanned and the
+        // pass goes on. A folder that cannot be healed is still reported, not fatal (#2859).
         let tmp = tempfile::tempdir().unwrap();
         let cache_root = tmp.path().join("cache");
         let shape = touch_dir(&cache_root, "shape");
@@ -1026,17 +1027,17 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable folder is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&shape]);
-        assert!(shape.exists(), "the unreadable folder is kept");
-        assert_eq!(report.removed, vec![other.clone()]);
+        let report = result.expect("a healed folder is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert!(!shape.exists(), "the healed folder is scanned and removed");
         assert!(!other.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn gc_records_an_unreadable_folder_and_keeps_going() {
+    fn gc_heals_an_unreadable_folder_and_keeps_going() {
+        // #4200: an unreadable folder that llmenv owns is scanned after the heal, so it no longer
+        // holds back the rest of the pass.
         let tmp = tempfile::tempdir().unwrap();
         let bad = touch_dir(tmp.path(), &format!("{VERSION_TAG}-bad"));
         let good = touch_dir(tmp.path(), &format!("{VERSION_TAG}-good"));
@@ -1060,16 +1061,16 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable folder is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&bad]);
-        assert!(bad.exists());
-        assert_eq!(report.removed, vec![good.clone()]);
+        let report = result.expect("a healed folder is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        // Both folders are scanned now, so both are old enough to remove.
+        assert_eq!(report.removed.len(), 2, "{:?}", report.removed);
+        assert!(!bad.exists() && !good.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn gc_normal_shapes_records_an_unreadable_leaf_and_keeps_going() {
+    fn gc_normal_shapes_heals_an_unreadable_leaf_and_keeps_going() {
         let tmp = tempfile::tempdir().unwrap();
         let generation = tmp.path().join(version_major());
         let bad = touch_dir(&generation, "bad-shape");
@@ -1088,10 +1089,9 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable leaf is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&bad]);
-        assert!(bad.exists());
+        let report = result.expect("a healed leaf is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert!(!bad.exists(), "the healed shape is scanned and removed");
     }
 
     #[test]

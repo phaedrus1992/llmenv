@@ -457,6 +457,11 @@ The age-based sweeps remove:
   (changed in v3.14.0) An entry's age comes from the newest file in it, not from folder mtimes.
   A file's age is the later of its mtime and its change time.
   So a partial delete does not make an old tree look new, and an unpack does not make a new tree look old.
+  (added in v3.14.2) A folder in the cache or `state/tmp` that no process can read,
+  such as one left at mode `000`, is set to `0700`.
+  The sweep logs the path and then reads the folder, so one such folder no longer keeps its whole tree.
+  This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
+  A link is never changed, and a folder that another user owns is reported once and kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
 - Old session-log rotations, of the default path and of a configured `session_log.file.path` (changed in v3.14.0).
