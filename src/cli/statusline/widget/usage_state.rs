@@ -6,8 +6,19 @@ use super::*;
 /// `" (+4.5)"`. Best-effort: reads/writes a small `<state_dir>/<key>` file
 /// (`"<pct> <unix_ts>"`), rewriting at most once a minute so the delta
 /// reflects real change rather than per-render noise. Empty when there's no
-/// state dir, no prior sample, or the change rounds to zero.
-pub(super) fn usage_delta(state_dir: Option<&Path>, key: &str, pct: f64, now: i64) -> String {
+/// state dir, no prior sample, the change rounds to zero, or the prior sample
+/// is from an earlier usage zone or dated after `now`.
+///
+/// `zone` is `(start, end)` of the usage window that holds `now`. It is `None`
+/// when the window has no reset time, or the reset has already passed. The
+/// delta then shows the unknown marker, as an unreadable state does (#3745).
+pub(super) fn usage_delta(
+    state_dir: Option<&Path>,
+    key: &str,
+    pct: f64,
+    now: i64,
+    zone: Option<(i64, i64)>,
+) -> String {
     let Some(dir) = state_dir else {
         return String::new();
     };
@@ -20,12 +31,15 @@ pub(super) fn usage_delta(state_dir: Option<&Path>, key: &str, pct: f64, now: i6
     if stale {
         write_usage_state(&path, pct, now);
     }
-    match prev {
-        UsageState::Sample(prev_pct, _) => format_delta(pct - prev_pct),
-        UsageState::First => String::new(),
-        // The marker takes the value, so an unreadable state does not look like no change
-        // (#3745). The write above replaces the file for the next render.
-        UsageState::Unreadable => format!(" ({})", crate::cli::statusline::UNKNOWN_MARKER),
+    // The marker takes the value, so an unreadable state or an unknown zone does not look like no
+    // change (#3745). The write above replaces the file for the next render.
+    let unknown = || format!(" ({})", crate::cli::statusline::UNKNOWN_MARKER);
+    match (prev, zone) {
+        (UsageState::Sample(..), None) | (UsageState::Unreadable, _) => unknown(),
+        (UsageState::Sample(prev_pct, ts), Some((start, _))) if ts >= start && ts <= now => {
+            format_delta(pct - prev_pct)
+        }
+        (UsageState::Sample(..) | UsageState::First, _) => String::new(),
     }
 }
 
@@ -152,3 +166,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "usage_delta_tests.rs"]
+mod usage_delta_tests;
