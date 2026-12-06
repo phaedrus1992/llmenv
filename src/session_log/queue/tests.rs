@@ -438,3 +438,90 @@ fn a_record_that_failed_three_times_gives_a_lost_work_notice_with_a_fix() {
     assert!(line.contains("check the memory server"), "{line}");
     assert!(!line.contains("cause-4217"), "no part of the error: {line}");
 }
+
+/// #4231: a record child holds the lock of its checkpoint, so the drain leaves that job to it
+/// and does not send the record twice.
+#[test]
+fn the_drain_leaves_a_job_whose_record_child_holds_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T05:00:00Z");
+    let _child = crate::hook_run::job_lock::take(
+        &crate::hook_run::job_lock::beside(&job),
+        JobKind::SessionLogRecord,
+    )
+    .unwrap()
+    .unwrap();
+    let mut calls = 0;
+
+    let recorded = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| {
+            calls += 1;
+            Ok(())
+        },
+        &mut || {},
+    )
+    .unwrap();
+
+    assert_eq!(recorded, 0);
+    assert_eq!(
+        calls, 0,
+        "the drain must not record a job that a child runs"
+    );
+    assert!(job.exists(), "the child settles the checkpoint");
+}
+
+/// A job that the drain records leaves no lock file.
+#[test]
+fn a_recorded_job_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T05:00:01Z");
+    let recorded = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap();
+    assert_eq!(recorded, 1);
+    assert!(!job.exists());
+    assert!(!crate::hook_run::job_lock::beside(&job).exists());
+}
+
+/// A job that a record child runs is skipped, and the jobs behind it are still recorded.
+#[test]
+fn a_busy_job_does_not_stop_the_jobs_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let busy = queue_at(dir.path(), "2026-12-04T06:00:00Z");
+    let behind = queue_at(dir.path(), "2026-12-04T06:00:01Z");
+    let _child = crate::hook_run::job_lock::take(
+        &crate::hook_run::job_lock::beside(&busy),
+        JobKind::SessionLogRecord,
+    )
+    .unwrap()
+    .unwrap();
+
+    let (recorded, times) = drain_times(dir.path());
+
+    assert_eq!(recorded, 1);
+    assert_eq!(times, ["2026-12-04T06:00:01Z"]);
+    assert!(busy.exists() && !behind.exists());
+}
+
+/// A job that is dropped after three failures leaves no lock file.
+#[test]
+fn a_job_dropped_after_three_failures_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T06:00:02Z");
+    for _ in 0..3 {
+        let _ = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failed("cause-4231")),
+            &mut || {},
+        );
+    }
+    assert!(!job.exists());
+    assert!(!crate::hook_run::job_lock::beside(&job).exists());
+}

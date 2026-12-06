@@ -173,6 +173,8 @@ The inherit pass gives one notice for all the destinations that are symlinks, wi
 (added in v3.14.2) Each job holds a lock file while it runs, so a second job on the same work stops at once.
 The store job and the transcript record job lock a file beside their checkpoint.
 So a restarted job does not run beside a slow first job.
+The transcript drain takes the lock of a queued record before it sends the record.
+So it leaves a job to a record job that runs the same checkpoint, and records the jobs behind it first.
 The consolidation job locks one file for the project name, the same from a subfolder or a worktree.
 So two sessions that end in one project run one consolidation at a time.
 A job that stops leaves its checkpoint, and a later session starts it again.

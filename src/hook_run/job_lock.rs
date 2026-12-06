@@ -173,25 +173,59 @@ pub(crate) fn run_locked<T>(
         }
         return Ok(None);
     };
-    if checkpoint.is_some_and(|path| !path.exists()) {
+    if let Some(path) = checkpoint.filter(|path| !path.exists()) {
         tracing::info!(
             lock = %lock.display(),
             "the {} job already finished, so this job stops",
             kind.as_str()
         );
+        drop(held);
+        if beside(path) == lock {
+            remove_if_finished(path);
+        }
         return Ok(None);
     }
     let result = job();
     drop(held);
     if let Some(path) = checkpoint
         && beside(path) == lock
-        && !path.exists()
-        && let Err(e) = std::fs::remove_file(lock)
+    {
+        remove_if_finished(path);
+    }
+    Ok(Some(result))
+}
+
+/// The lock beside the checkpoint at `checkpoint`, for a caller that runs the job in its own
+/// process. `None` when another job holds the lock, which `note_busy` has told, or when the
+/// checkpoint is gone: the job that held the lock before finished it.
+///
+/// # Errors
+/// The lock cannot be opened or taken.
+pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
+    let lock = beside(checkpoint);
+    let Some(held) = take(&lock, kind)? else {
+        note_busy(&lock, kind);
+        return Ok(None);
+    };
+    if checkpoint.exists() {
+        return Ok(Some(held));
+    }
+    // The checkpoint is gone, and the lock above made its file again.
+    drop(held);
+    remove_if_finished(checkpoint);
+    Ok(None)
+}
+
+/// Remove the lock file beside `checkpoint` when the checkpoint is gone. Call it after the lock
+/// is released. A file that cannot be removed is logged, and the prune removes it later.
+pub(crate) fn remove_if_finished(checkpoint: &Path) {
+    let lock = beside(checkpoint);
+    if !checkpoint.exists()
+        && let Err(e) = std::fs::remove_file(&lock)
         && e.kind() != std::io::ErrorKind::NotFound
     {
         tracing::error!("cannot remove the job lock {}: {e}", lock.display());
     }
-    Ok(Some(result))
 }
 
 /// Undo the attempt that a resume counted for a job that stopped on a held lock. The job did not
@@ -588,5 +622,42 @@ mod tests {
         assert!(fresh.exists(), "a new job lock stays");
         assert!(other.exists(), "a lock of another kind stays");
         assert!(checkpoint.exists(), "a checkpoint is not a lock");
+    }
+
+    /// A caller that runs the job itself gets the lock, or `None` when another job holds it or
+    /// the checkpoint is gone (#4231).
+    #[test]
+    fn take_unfinished_stops_on_a_held_lock_and_on_a_gone_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("session-log-record-1.json");
+        std::fs::write(&checkpoint, "{}").unwrap();
+        let kind = JobKind::SessionLogRecord;
+        let first = take_unfinished(&checkpoint, kind).unwrap();
+        assert!(first.is_some());
+        assert!(
+            take_unfinished(&checkpoint, kind).unwrap().is_none(),
+            "held"
+        );
+        drop(first);
+        std::fs::remove_file(&checkpoint).unwrap();
+        assert!(
+            take_unfinished(&checkpoint, kind).unwrap().is_none(),
+            "gone"
+        );
+        assert!(
+            !beside(&checkpoint).exists(),
+            "no lock file stays for a gone checkpoint"
+        );
+        remove_if_finished(&checkpoint);
+    }
+
+    #[test]
+    fn remove_if_finished_keeps_the_lock_file_of_a_live_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("session-log-record-2.json");
+        std::fs::write(&checkpoint, "{}").unwrap();
+        std::fs::write(beside(&checkpoint), "").unwrap();
+        remove_if_finished(&checkpoint);
+        assert!(beside(&checkpoint).exists());
     }
 }
