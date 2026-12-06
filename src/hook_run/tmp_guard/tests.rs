@@ -123,7 +123,7 @@ fn the_forms_that_the_option_scan_did_not_read_are_denied() {
         "git worktree add --track -b x /tmp/wt",
         // A cd whose destination the guard cannot know.
         "cd $LLMENV_UNKNOWN_DIR && touch x",
-        "cd ../../../../tmp && touch x",
+        "cd ../../../../../../../../../../../../tmp && touch x",
         "cd - && touch x",
         "pushd /tmp && touch x",
         "popd; touch x",
