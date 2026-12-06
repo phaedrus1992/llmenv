@@ -88,21 +88,14 @@ fn start_drainer_with(state_dir: &Path, spawn: impl FnOnce() -> anyhow::Result<(
         Ok(Some(_free)) => {}
         Ok(None) => return false,
         Err(why) => {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: the transcript queue drain did not start: {why}. Fix: run `llmenv \
-                 doctor` to check the state folder."
-            ));
+            crate::agent_notice::record_fixed_with_cause(DRAIN_LOCK_NOTICE, &why);
             return false;
         }
     }
     match spawn() {
         Ok(()) => true,
         Err(e) => {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: the transcript queue drain did not start ({e:#}). The events stay in \
-                 the queue and the next event starts it again. Fix: run `llmenv doctor` to check \
-                 the llmenv binary and the state folder."
-            ));
+            crate::agent_notice::record_fixed_with_cause(DRAIN_SPAWN_NOTICE, &e);
             false
         }
     }
@@ -230,12 +223,10 @@ fn drain_with(
         }
         if let Err(e) = checkpoint::complete(&path) {
             // The record is safe. The job file stays, and the request id stops a second record.
-            crate::agent_notice::record_logged(format!(
-                "llmenv: a queued session log record was written, but its job file {} cannot be \
-                 removed ({e:#}). The duplicate check stops a second record. Fix: run `llmenv \
-                 doctor` to check the state folder.",
-                path.display()
-            ));
+            crate::agent_notice::record_fixed_with_cause(
+                &format!("{JOB_FILE_STUCK_NOTICE} The file is {}.", path.display()),
+                &e,
+            );
             continue;
         }
         drop(held);
@@ -247,6 +238,22 @@ fn drain_with(
     }
     Ok(recorded)
 }
+
+/// The notice for a drain lock that cannot be checked (#4233). The cause is in the log only.
+const DRAIN_LOCK_NOTICE: &str = "llmenv: the transcript queue drain did not start, because the \
+     lock file in the state folder cannot be checked. Fix: run `llmenv doctor` to check the state \
+     folder. The cause is in the llmenv log.";
+
+/// The notice for a drain child that did not start (#4233).
+const DRAIN_SPAWN_NOTICE: &str = "llmenv: the transcript queue drain did not start. The events \
+     stay in the queue, and the next event starts it again. Fix: run `llmenv doctor` to check the \
+     llmenv binary and the state folder. The cause is in the llmenv log.";
+
+/// The notice for a job file that stays after its record was written (#4233). The log names the
+/// file.
+const JOB_FILE_STUCK_NOTICE: &str = "llmenv: a queued session log record was written, but its job \
+     file cannot be removed. The duplicate check stops a second record. Fix: run `llmenv doctor` \
+     to check the state folder. The cause is in the llmenv log.";
 
 /// The pending transcript records, in the order they happened. A corrupt job file is removed with
 /// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.

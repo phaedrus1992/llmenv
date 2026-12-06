@@ -38,7 +38,10 @@ mod bullets;
 mod phase;
 mod recent;
 mod store_new;
-use phase::{note_phase, notice, notice_with_fix, saved_summary, settle};
+use phase::{
+    LLM_NOTICE, RECALL_NOTICE, RECALL_REPLY_NOTICE, note_phase, notice, notice_with_fix,
+    record_fixed_with_cause, saved_summary, settle,
+};
 mod dedup;
 use store_new::store_new_rules;
 
@@ -553,7 +556,7 @@ async fn distill(
         Ok(out) => out,
         Err(e) => {
             let msg = format!("consolidation: recall failed (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(RECALL_NOTICE, &e);
             return Distilled::Stop {
                 msg,
                 settled: false,
@@ -565,7 +568,7 @@ async fn distill(
         Ok(records) => records,
         Err(e) => {
             let msg = format!("consolidation: recall reply unreadable (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(RECALL_REPLY_NOTICE, &e);
             return Distilled::Stop {
                 msg,
                 settled: false,
@@ -608,7 +611,7 @@ async fn distill(
         }
         Err(e) => {
             let msg = format!("consolidation: LLM call failed (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(LLM_NOTICE, &e);
             Distilled::Stop {
                 msg,
                 settled: false,
@@ -1191,8 +1194,13 @@ mod tests {
         assert!(msg.contains("Fix: upgrade icm to 0.11.5 or later"), "{msg}");
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(
-            notices.contains("recall reply unreadable"),
+            notices.contains("could not read the reply of the memory server"),
             "the agent is told: {notices}"
+        );
+        // #4233: the error chain stays in the log.
+        assert!(
+            !notices.contains("invalid type"),
+            "no error text: {notices}"
         );
         let asked = server.received_requests().await.expect("recorded");
         assert!(

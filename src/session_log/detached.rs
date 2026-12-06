@@ -87,6 +87,11 @@ const RECORD_STATE_NOTICE: &str = "llmenv: a session log record was not written.
      doctor` to check the llmenv installation, the config, and the state folder. The cause is in \
      the llmenv log.";
 
+/// The notice for a record job with no state folder (#4233). The cause is in the log only.
+const NO_STATE_NOTICE: &str = "llmenv: the session log record job has no state folder, so it \
+     skips the duplicate check and an event can be recorded twice. Fix: set HOME, or set \
+     LLMENV_STATE_DIR to a valid absolute path. The cause is in the llmenv log.";
+
 /// Tell the agent that one session log record was not written, and why. The hook's stderr never
 /// reaches the agent, so a log line alone is lost (#3398).
 ///
@@ -304,11 +309,7 @@ fn run_record_inner(payload: RecordPayload) -> Result<(), Failure> {
         .map_err(|e| state_failure(e.into()))?;
     let state_dir = crate::paths::state_dir()
         .inspect_err(|e| {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: the session log record job has no state folder, so it skips the \
-                 duplicate check and an event can be recorded twice: {e:#}. Fix: set HOME, or set \
-                 LLMENV_STATE_DIR to a valid absolute path."
-            ));
+            crate::agent_notice::record_fixed_with_cause(NO_STATE_NOTICE, e);
         })
         .ok();
     rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))

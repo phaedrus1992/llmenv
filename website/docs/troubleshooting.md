@@ -486,6 +486,15 @@ A link or a folder in `notice_spool/` is removed unread.
   (changed in v3.14.2) Each notice names the part that failed and the fix for that part, and holds no error text.
   The cause is in the llmenv log.
   A step that only touches the checkpoint file, such as `consolidation cannot update its checkpoint`, names the state folder.
+  (changed in v3.14.2) The recall, the recall reply, and the model call of a run each have their own notice.
+- `the transcript queue drain did not start`, `a job checkpoint is not written`, `the code index job failed`,
+  and the notices for the code index result file and for a checkpoint that stays.
+  (changed in v3.14.2) A detached job writes a fixed text that names the part that failed.
+  It holds no error text, because another project can read it.
+  The cause is in the llmenv log.
+  The code index job names its lock or checkpoint file when it cannot use one.
+  It names `codebase-memory-mcp` when the indexer fails.
+  The notice for jobs that gave up names the kinds of job.
 - `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
   llmenv removed it, and its work is lost.
   (added in v3.14.2) Run `llmenv doctor` to check the memory server and the state folder.
