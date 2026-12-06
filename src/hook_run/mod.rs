@@ -624,6 +624,8 @@ pub(crate) enum HookExit {
 pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
     use std::io::Read;
 
+    crate::agent_notice::mark_delivering();
+
     let mut stdin_buf = String::new();
     // Without the input the hook has no session id, so every per-session feature turns off.
     // The agent is told, because a log line or stderr never reaches it.
