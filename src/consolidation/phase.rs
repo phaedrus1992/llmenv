@@ -62,8 +62,24 @@ pub(super) fn notice(msg: &str) {
     ));
 }
 
+/// The notice for a recall call that failed. The error can quote project memory, so it is in the
+/// log only (#4233).
+pub(super) const RECALL_NOTICE: &str = "llmenv: consolidation could not recall the memories from the \
+     memory server. Fix: run `llmenv doctor` to check the memory server. The cause is in the llmenv \
+     log.";
+
+/// The notice for a recall reply that is not a list of records (#4233).
+pub(super) const RECALL_REPLY_NOTICE: &str = "llmenv: consolidation could not read the reply of the \
+     memory server. Fix: upgrade icm to 0.11.5 or later, then run `llmenv doctor`. The cause is \
+     in the llmenv log.";
+
+/// The notice for a model call that failed. The error can quote a model reply, so it is in the
+/// log only (#4233).
+pub(super) const LLM_NOTICE: &str = "llmenv: consolidation could not get a reply from the model. \
+     Fix: run `llmenv doctor` to check the consolidation backend. The cause is in the llmenv log.";
+
 /// Record a fixed notice for a failure whose chain stays in the log (#4217).
-pub(super) fn record_fixed_with_cause(text: &str, cause: &anyhow::Error) {
+pub(super) fn record_fixed_with_cause(text: &str, cause: &dyn std::fmt::Display) {
     crate::agent_notice::record_fixed_with_cause(text, cause);
 }
 

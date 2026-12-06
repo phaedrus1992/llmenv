@@ -558,3 +558,23 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
         ours[0]
     );
 }
+
+/// #4233: a drain child that does not start gives a fixed notice, and none of the error.
+#[test]
+fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let started = start_drainer_with(dir.path(), || {
+        Err(anyhow::anyhow!("spawn cause-4233 /another/project"))
+    });
+
+    assert!(!started);
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("the transcript queue drain did not start"))
+        .collect();
+    assert!(!ours.is_empty(), "{notices}");
+    assert!(ours.iter().all(|l| !l.contains("cause-4233")), "{ours:?}");
+    assert!(ours.iter().all(|l| l.contains("Fix:")), "{ours:?}");
+}

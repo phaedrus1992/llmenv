@@ -88,13 +88,22 @@ fn several_jobs_that_cannot_start_give_one_notice() {
 #[test]
 fn the_give_up_notice_counts_the_jobs_and_names_the_folder_and_the_fix() {
     let folder = Path::new("/state/checkpoints");
-    let one = describe::gave_up_notice(1, folder);
+    let one = describe::gave_up_notice(&[JobKind::IcmStore], folder);
     assert!(
-        one.contains("1 background job gave up after 3 attempts"),
+        one.contains("1 background job (icm-store) gave up after 3 attempts"),
         "{one}"
     );
-    let many = describe::gave_up_notice(4, folder);
-    assert!(many.contains("4 background jobs gave up"), "{many}");
+    let kinds = [
+        JobKind::IcmStore,
+        JobKind::Consolidation,
+        JobKind::IcmStore,
+        JobKind::IcmStore,
+    ];
+    let many = describe::gave_up_notice(&kinds, folder);
+    assert!(
+        many.contains("4 background jobs (consolidation, icm-store) gave up"),
+        "{many}"
+    );
     assert!(many.contains("/state/checkpoints"), "{many}");
     assert!(many.contains("llmenv doctor"), "{many}");
 }
@@ -114,7 +123,7 @@ fn several_given_up_jobs_give_one_notice_and_keep_their_files() {
     assert_eq!(resumed, 0);
     let text = notices();
     assert!(
-        text.contains("3 background jobs gave up after 3 attempts"),
+        text.contains("3 background jobs (icm-store) gave up after 3 attempts"),
         "{text}"
     );
     for path in &paths {
@@ -150,6 +159,35 @@ fn a_given_up_job_after_the_resume_cap_is_still_counted() {
     let resumed = resume_pending(dir.path(), 1 + 100_000, |_, _| Ok(()));
     assert_eq!(resumed, MAX_RESUMED_PER_START);
     let text = notices();
-    assert!(text.contains("2 background jobs gave up"), "{text}");
+    assert!(
+        text.contains("2 background jobs (icm-store) gave up"),
+        "{text}"
+    );
     assert!(text.contains("so 1 wait for the next session"), "{text}");
+}
+
+/// #4233: a checkpoint that cannot be written gives a fixed notice, and none of the error.
+#[test]
+fn a_checkpoint_that_cannot_be_written_gives_a_notice_with_no_error_text() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file where the checkpoint folder should be stops the write.
+    std::fs::write(dir.path().join("checkpoints"), b"x").unwrap();
+
+    let path = begin(
+        Some(dir.path()),
+        JobKind::IcmStore,
+        &serde_json::json!({"a": 1}),
+        None,
+    );
+
+    assert!(path.is_none());
+    let text = notices();
+    let ours: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("a job checkpoint is not written"))
+        .collect();
+    assert!(!ours.is_empty(), "{text}");
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+    assert!(!ours[0].contains("os error"), "no error text: {}", ours[0]);
+    assert!(!ours[0].contains("Not a directory"), "{}", ours[0]);
 }

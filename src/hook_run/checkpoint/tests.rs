@@ -210,7 +210,7 @@ fn a_checkpoint_that_stays_after_its_job_finished_is_a_notice() {
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(
         notices.contains("its checkpoint stays")
-            && notices.contains(&format!("Fix: remove {}", stuck.display())),
+            && notices.contains(&format!("The file is {}", stuck.display())),
         "{notices}"
     );
 }

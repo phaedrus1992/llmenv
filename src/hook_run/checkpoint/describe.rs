@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use super::{Checkpoint, MAX_ATTEMPTS, MAX_RESUMED_PER_START, PRUNE_DAYS};
+use super::{Checkpoint, JobKind, MAX_ATTEMPTS, MAX_RESUMED_PER_START, PRUNE_DAYS};
 
 /// Record the notices for the jobs that did not run: one for the jobs that gave up, and one for
 /// the jobs that wait because a start runs at most [`MAX_RESUMED_PER_START`] of them.
-pub(super) fn record_unrun_notices(gave_up: usize, waiting: usize, folder: &Path) {
-    if gave_up > 0 {
+pub(super) fn record_unrun_notices(gave_up: &[JobKind], waiting: usize, folder: &Path) {
+    if !gave_up.is_empty() {
         crate::agent_notice::record_logged(gave_up_notice(gave_up, folder));
     }
     if waiting > 0 {
@@ -21,14 +21,18 @@ pub(super) fn record_unrun_notices(gave_up: usize, waiting: usize, folder: &Path
 
 /// The one notice for every checkpoint that used all its attempts. One line for the set keeps a
 /// long outage from printing a line for each job at every session start (#4182). The files stay
-/// in `folder`, because each holds a job that did not finish.
+/// in `folder`, because each holds a job that did not finish. The notice names the kinds of job,
+/// so the agent knows which part failed (#4233).
 #[must_use]
-pub(super) fn gave_up_notice(count: usize, folder: &Path) -> String {
+pub(super) fn gave_up_notice(kinds: &[JobKind], folder: &Path) -> String {
+    let count = kinds.len();
     let jobs = if count == 1 { "job" } else { "jobs" };
+    let names: std::collections::BTreeSet<&str> = kinds.iter().map(|k| k.as_str()).collect();
+    let names = names.into_iter().collect::<Vec<_>>().join(", ");
     format!(
-        "llmenv: {count} background {jobs} gave up after {MAX_ATTEMPTS} attempts. The checkpoint \
-         files stay in {} for {PRUNE_DAYS} days. Fix: run `llmenv doctor`, then start the jobs \
-         again.",
+        "llmenv: {count} background {jobs} ({names}) gave up after {MAX_ATTEMPTS} attempts. The \
+         checkpoint files stay in {} for {PRUNE_DAYS} days. Fix: run `llmenv doctor` to check the \
+         part that each kind names, then start the jobs again.",
         folder.display()
     )
 }

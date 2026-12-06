@@ -267,7 +267,7 @@ pub(crate) fn resume_pending(
         return 0;
     };
     let mut resumed = 0;
-    let (mut gave_up, mut waiting) = (0, 0);
+    let (mut gave_up, mut waiting) = (Vec::new(), 0);
     let mut dropped = DroppedJobs::new();
     let mut failed = RestartFailures::new();
     for entry in list(state_dir) {
@@ -282,7 +282,7 @@ pub(crate) fn resume_pending(
             continue;
         }
         if checkpoint.attempts >= MAX_ATTEMPTS {
-            gave_up += 1;
+            gave_up.push(checkpoint.kind);
             continue;
         }
         // The loop goes on after the cap, so a job that gave up later in the list is counted too.
@@ -294,7 +294,7 @@ pub(crate) fn resume_pending(
             resumed += 1;
         }
     }
-    record_unrun_notices(gave_up, waiting, &dir(state_dir));
+    record_unrun_notices(&gave_up, waiting, &dir(state_dir));
     resumed
 }
 
@@ -477,10 +477,13 @@ pub(crate) fn begin(
 ) -> Option<PathBuf> {
     let state_dir = state_dir?;
     let inputs = serde_json::to_value(inputs)
-        .inspect_err(|e| crate::agent_notice::record_logged(format!(
-            "llmenv: the {} checkpoint is not written ({e}), so the job runs without resume. Fix: check the permissions of the checkpoint folder.",
-            kind.as_str()
-        )))
+        .inspect_err(|e| {
+            tracing::error!(
+                kind = kind.as_str(),
+                "the checkpoint inputs do not serialize"
+            );
+            crate::agent_notice::record_fixed_with_cause(UNSERIALIZABLE_NOTICE, e);
+        })
         .ok()?;
     let mut checkpoint = Checkpoint::new(kind, inputs, session_id);
     if kind == JobKind::CbmIndex {
@@ -491,21 +494,42 @@ pub(crate) fn begin(
             }
             Err(_) if !earlier_path.exists() => {}
             // A count that restarts at 1 hides an indexer that always fails.
-            Err(e) => crate::agent_notice::record_logged(format!(
-                "llmenv: the earlier code index checkpoint {} cannot be read, so its attempt count \
-                 restarts at 1: {e:#}. Fix: remove the file.",
-                earlier_path.display()
-            )),
+            Err(e) => {
+                tracing::error!(file = %earlier_path.display(), "the earlier checkpoint is unreadable");
+                crate::agent_notice::record_fixed_with_cause(
+                    &format!(
+                        "{EARLIER_UNREADABLE_NOTICE} The file is {}.",
+                        earlier_path.display()
+                    ),
+                    &e,
+                );
+            }
         }
     }
     write(state_dir, &checkpoint)
-        .inspect_err(|e| crate::agent_notice::record_logged(format!(
-            "llmenv: the {} checkpoint is not written ({e:#}), so the job runs without resume. Fix: check the permissions of the checkpoint folder.",
-            kind.as_str()
-        )))
+        .inspect_err(|e| {
+            tracing::error!(kind = kind.as_str(), "the checkpoint is not written");
+            crate::agent_notice::record_fixed_with_cause(NOT_WRITTEN_NOTICE, e);
+        })
         .ok()
         .flatten()
 }
+
+/// The notice for job inputs that do not serialize (#4233). The cause is in the log only.
+const UNSERIALIZABLE_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs \
+     without resume. Fix: report this to the llmenv maintainers. The cause is in the llmenv log.";
+
+/// The notice for an earlier index checkpoint that cannot be read (#4233).
+const EARLIER_UNREADABLE_NOTICE: &str = "llmenv: the earlier code index checkpoint cannot be read, \
+     so its attempt count restarts at 1. Fix: run `llmenv doctor` to check the state folder.";
+
+/// The notice for a checkpoint that cannot be written (#4233).
+const NOT_WRITTEN_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs without \
+     resume. Fix: check the permissions of the checkpoint folder. The cause is in the llmenv log.";
+
+/// The notice for a finished job whose checkpoint cannot be removed (#4233).
+const STAYS_NOTICE: &str = "llmenv: a background job finished, but its checkpoint stays, so a later \
+     session can run it again. Fix: run `llmenv doctor` to check the state folder.";
 
 mod describe;
 pub(crate) use describe::describe;
@@ -544,11 +568,11 @@ pub(crate) fn finish(path: Option<&Path>) {
     if let Some(path) = path
         && let Err(e) = complete(path)
     {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: a background job finished, but its checkpoint stays, so a later session can \
-             run it again: {e:#}. Fix: remove {}.",
-            path.display()
-        ));
+        tracing::error!(file = %path.display(), "a finished job's checkpoint stays");
+        crate::agent_notice::record_fixed_with_cause(
+            &format!("{STAYS_NOTICE} The file is {}.", path.display()),
+            &e,
+        );
     }
 }
 

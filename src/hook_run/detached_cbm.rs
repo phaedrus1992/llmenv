@@ -45,12 +45,63 @@ pub fn run_cbm_index(checkpoint_path: &Path) -> anyhow::Result<()> {
     });
     result.inspect_err(|e| {
         // The child runs alone, so the notice reaches the agent through the spool (#3398).
-        crate::agent_notice::record_logged(format!(
-            "llmenv: the code index job failed: {e:#}. Fix: run `llmenv doctor` to check \
-             codebase-memory-mcp."
-        ));
+        record_failure(e);
     })
 }
+
+/// Record the fixed notice for a failed index job.
+fn record_failure(error: &anyhow::Error) {
+    crate::agent_notice::record_job_notice_with_cause(failure_notice(error), error);
+}
+
+/// The fixed notice for a failed index job: the checkpoint, or the indexer (#4233).
+fn failure_notice(error: &anyhow::Error) -> &'static str {
+    if error.downcast_ref::<StateFault>().is_some() {
+        STATE_NOTICE
+    } else {
+        INDEX_FAILED_NOTICE
+    }
+}
+
+/// Marks an error of the lock or the checkpoint file in the state folder, so the notice names the
+/// state folder and not the indexer (#4233).
+#[derive(Debug)]
+struct StateFault;
+
+impl std::fmt::Display for StateFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the lock or checkpoint of the index job is not usable")
+    }
+}
+
+/// The notice for an index job whose lock or checkpoint cannot be used. The cause is in the log
+/// only.
+const STATE_NOTICE: &str = "llmenv: the code index job cannot use its lock or checkpoint file, so \
+     it did not run. Fix: run `llmenv doctor` to check the state folder. The cause is in the \
+     llmenv log.";
+
+/// The notice for an indexer that did not start or did not succeed (#4233).
+const INDEX_FAILED_NOTICE: &str = "llmenv: the code index job failed. Fix: run `llmenv doctor` to \
+     check codebase-memory-mcp. The cause is in the llmenv log.";
+
+/// The notice `text` with the file it is about. A path is not error text, so it is safe in a
+/// spooled notice.
+fn at(text: &str, file: &Path) -> String {
+    format!("{text} The file is {}.", file.display())
+}
+
+/// The notice for an index result file that cannot be created (#4233).
+const RESULT_CREATE_NOTICE: &str = "llmenv: cannot create the index result file, so doctor cannot \
+     report the result. Fix: check that the state folder is writable. The cause is in the llmenv \
+     log.";
+
+/// The notice for an index result that cannot be saved (#4233).
+const RESULT_SAVE_NOTICE: &str = "llmenv: cannot save the index result, so doctor shows an older \
+     result. Fix: check that the state folder is writable. The cause is in the llmenv log.";
+
+/// The notice for a pending index result that cannot be removed (#4233).
+const RESULT_STALE_NOTICE: &str = "llmenv: cannot remove a stale pending index result. Fix: run \
+     `llmenv clean` to remove it.";
 
 /// [`run_cbm_index`] with the command builder injected, so a test can run a stub indexer.
 fn run_cbm_index_with(
@@ -61,7 +112,9 @@ fn run_cbm_index_with(
     // it waited. A second job of the same project stops here, and the first job settles the
     // checkpoint.
     let lock = job_lock::beside(checkpoint_path);
-    let Some(_lock) = job_lock::take(&lock, checkpoint::JobKind::CbmIndex)? else {
+    let Some(_lock) =
+        job_lock::take(&lock, checkpoint::JobKind::CbmIndex).map_err(|e| e.context(StateFault))?
+    else {
         job_lock::note_busy(&lock, checkpoint::JobKind::CbmIndex);
         return Ok(());
     };
@@ -72,9 +125,10 @@ fn run_cbm_index_with(
         );
         return Ok(());
     }
-    let loaded = checkpoint::load(checkpoint_path)?;
+    let loaded = checkpoint::load(checkpoint_path).map_err(|e| e.context(StateFault))?;
     let inputs: IndexInputs = serde_json::from_value(loaded.inputs)
-        .context("the checkpoint holds no project root for the indexer")?;
+        .context("the checkpoint holds no project root for the indexer")
+        .map_err(|e| e.context(StateFault))?;
     let mut cmd = build(
         Path::new(&inputs.project_root),
         inputs.index_path.as_deref(),
@@ -93,11 +147,11 @@ fn run_cbm_index_with(
                 Some((pending, final_path.to_string()))
             }
             Err(e) => {
-                crate::agent_notice::record_logged(format!(
-                    "llmenv: cannot create the index result file {}, so doctor cannot report the \
-                     result: {e}. Fix: check that the state folder is writable.",
-                    pending.display()
-                ));
+                tracing::error!(file = %pending.display(), "cannot create the index result file");
+                crate::agent_notice::record_fixed_with_cause(
+                    &at(RESULT_CREATE_NOTICE, &pending),
+                    &e,
+                );
                 None
             }
         }
@@ -124,11 +178,8 @@ fn pending_result_path(result: &Path) -> std::path::PathBuf {
 fn publish_result(pending: &Path, result: &Path, started: bool) {
     if started {
         if let Err(e) = std::fs::rename(pending, result) {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: cannot save the index result to {}, so doctor shows an older result: \
-                 {e}. Fix: check that the state folder is writable.",
-                result.display()
-            ));
+            tracing::error!(file = %result.display(), "cannot save the index result");
+            crate::agent_notice::record_fixed_with_cause(&at(RESULT_SAVE_NOTICE, result), &e);
         }
     } else {
         match std::fs::remove_file(pending) {
@@ -137,11 +188,10 @@ fn publish_result(pending: &Path, result: &Path, started: bool) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::debug!(path = %pending.display(), "pending index result already gone");
             }
-            Err(e) => crate::agent_notice::record_logged(format!(
-                "llmenv: cannot remove the stale pending index result {}: {e}. Fix: remove it by \
-                 hand.",
-                pending.display()
-            )),
+            Err(e) => {
+                tracing::error!(file = %pending.display(), "cannot remove a pending index result");
+                crate::agent_notice::record_fixed_with_cause(&at(RESULT_STALE_NOTICE, pending), &e);
+            }
         }
     }
 }
@@ -240,6 +290,26 @@ mod tests {
         // Either codebase-memory-mcp is missing, or it rejects the path: both are errors.
         assert!(run_cbm_index(&file).is_err());
         assert!(file.exists());
+    }
+
+    /// #4233: a checkpoint that cannot be read names the checkpoint, and an indexer that fails
+    /// names the indexer. Neither notice holds a part of the error.
+    #[test]
+    fn the_failure_notice_names_the_part_that_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "not json at all").unwrap();
+        let from_checkpoint = run_cbm_index_with(&broken, |_, _, _| shell("exit 0")).unwrap_err();
+        assert_eq!(failure_notice(&from_checkpoint), STATE_NOTICE);
+
+        let file = written(dir.path());
+        let from_indexer = run_cbm_index_with(&file, |_, _, _| shell("exit 3")).unwrap_err();
+        assert_eq!(failure_notice(&from_indexer), INDEX_FAILED_NOTICE);
+
+        record_failure(&from_indexer);
+        let text = crate::agent_notice::current().unwrap_or_default();
+        assert!(text.contains(INDEX_FAILED_NOTICE), "{text}");
+        assert!(!text.contains("exited with"), "no error text: {text}");
     }
 
     #[test]
