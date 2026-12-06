@@ -13,7 +13,9 @@ fn run(payload: &str) -> (bool, String, String) {
 
 fn run_for(engine: &str, payload: &str) -> (bool, String, String) {
     let dir = tempfile::TempDir::new().expect("temp dir");
+    // llmenv sets TMPDIR for a session, and a test must not depend on the machine that sets it.
     let output = isolated_llmenv_cmd(dir.path())
+        .env("TMPDIR", "/home/u/.cache/llmenv/state/tmp")
         .args(["tmp-guard", "--engine", engine])
         .write_stdin(payload.to_string())
         .output()

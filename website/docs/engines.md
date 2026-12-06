@@ -33,6 +33,24 @@ Every modeled feature has **both** of these:
    `capabilities:`: `native_permissions`, `native_hooks`, `native_plugins`,
    `native_mcp`, `native_model_providers`.
 
+(added in v3.14.2) A `native_hooks` entry that repeats a hook that llmenv renders replaces it.
+Two entries are the same hook when they are equal except for `timeout`, `onFailure`, and `name`.
+A key such as `if`, `async`, or `type` makes a second hook.
+The hook is written once, with the keys of the `native_hooks` entry, on Claude Code and on Crush.
+When the rendered hook has `onFailure: block` and the entry has no `onFailure`, the hook keeps `block`.
+(added in v3.14.2) The opencode hook table keeps one entry for the same event, matcher, and command.
+A matcher that is missing, empty, or `*` selects every call, so those three are one matcher.
+The first entry decides the timeout.
+When a repeat is fail-closed, the kept entry fails closed and takes the longer timeout.
+This covers a hook from the config, a hook from a plugin `hooks.json`, and the built-in hooks.
+(changed in v3.14.2) A `timeout` in seconds on a hook of a plugin `hooks.json` reaches the opencode hook table.
+Before, that hook ran with the default timeout.
+A `timeout` that is not a whole number of seconds is ignored with a warning.
+On Claude Code, a hook that you wrote by hand in `settings.json` is replaced on the next render when llmenv renders a hook with the same event, matcher, and commands in another shape.
+The matcher is compared as text, so `Bash|Write` and `Write|Bash` are two matchers.
+Your copy loses its own extra keys, such as `if` or `async`.
+To keep your own copy, give it another matcher or another command.
+
 A feature with only layer 1 is considered incomplete — there is always some
 platform-specific need (a Claude-only permission grammar, a Codex-only hook
 event) that requires the override.
@@ -275,7 +293,7 @@ coexist in a single shell session without conflict.
 | Permissions (`allow`) | **Coarse — tool-level only** | An unscoped rule (no `pattern`/`paths`) is translated from llmenv's neutral tool vocabulary (`Bash`, `Read`, `WebFetch` — Claude Code's PascalCase names) to Crush's own tool identifiers (`bash`, `view`, `fetch`, ...) and rendered to `allowed_tools` (changed in v3.10.0 — previously rendered the neutral name verbatim, which never matched Crush's case-sensitive, differently-named tools; see [#1321](https://github.com/phaedrus1992/llmenv/issues/1321)). A neutral tool with no Crush equivalent (`NotebookEdit`, `Skill`, ...) is dropped and logged, same as a `pattern`/`paths`-scoped rule below — the neutral permission list is shared across engines, so a Claude-Code-only tool name is a normal config, not a Crush-specific error. **`Edit`/`MultiEdit` also imply file creation** under Crush: its `edit`/`multiedit` tools create missing files and parent directories on an empty old-content diff, unlike Claude Code's `Edit`, which requires an existing path — allowing `Edit` for Crush is closer to allowing `Edit` **and** `Write` combined. A `pattern`/`paths`-scoped rule is dropped entirely rather than widened to a whole-tool grant, since Crush's matcher can't express scoping at all (changed in v3.10.0; see [#1306](https://github.com/phaedrus1992/llmenv/issues/1306)) |
 | Permissions (`ask`/`deny`) | **No dedicated rendering, but cross-checked against `allow`** | Crush's `PermissionsConfig` has no `denied_tools`/`default_mode` concept, so `ask`/`deny` rules produce no key of their own. As of v3.10.0 they still suppress a same-tool entry in `allowed_tools` (Crush has nothing else to enforce a conflicting deny with) — before the `allow`-side name mapping landed, `allow` never matched a real Crush tool either, so this cross-check wasn't needed; see [#1321](https://github.com/phaedrus1992/llmenv/issues/1321) |
 | Permissions (`deny`, unscoped) | Supported | Rendered to `options.disabled_tools`, which removes the tool from the agent (added in v3.14.0). A deny on `Edit` also disables `multiedit`, and a deny on `WebFetch` also disables `agentic_fetch`. A deny on `Write` withholds the `edit` and `multiedit` grants, because they also create files. `native_permissions.crush.deny` entries are added to `disabled_tools`. A `native.crush` fragment may not set `options.disabled_tools`, and llmenv rejects it. A `pattern`/`paths`-scoped deny is not rendered and is logged. The tool is withheld from `allowed_tools`, so it prompts. |
-| Hooks — `PreToolUse` | Supported | `command`-kind handlers only. llmenv's own guards also run on every tool call: the adapter registers `llmenv hook-run --engine crush pre_tool_use`, and hook-run maps Crush's tool names (`bash`, `view`) to neutral names (`Bash`, `Read`) before the guards match (added in v3.14.0). A Crush tool with no neutral name, such as `agentic_fetch` or `download`, gets no llmenv guard. |
+| Hooks — `PreToolUse` | Supported | `command`-kind handlers only. llmenv's own guards also run on every tool call: the adapter registers `llmenv hook-run --engine crush pre_tool_use`, and hook-run maps Crush's tool names (`bash`, `view`) to neutral names (`Bash`, `Read`) before the guards match (added in v3.14.0). The tmp guard also reads `download`, `lsp_replace_symbol`, and `lsp_rename`, and resolves a relative path against the session's working folder (added in v3.14.2, [#4057](https://github.com/phaedrus1992/llmenv/issues/4057)). The config guard warns a write inside the managed cache (added in v3.14.2, [#4211](https://github.com/phaedrus1992/llmenv/issues/4211)). A Crush tool with no neutral name, such as `agentic_fetch`, gets no llmenv guard. |
 | Bundle env (`capabilities.env`) | Supported | Rendered to the top-level `env` key (added in v3.14.0). Crush expands each value as a shell word at startup, so llmenv escapes `\\`, `$`, and backticks. Crush reads each value literally, as the other engines do. Crush before v0.88.0 ignores the key. |
 | Hooks — other events | **Hard error** | Crush supports only `PreToolUse`; any other event in config is an error |
 | Hooks — `mcp_tool` kind | **Hard error** | No Crush equivalent; use `command`-kind instead |

@@ -223,6 +223,8 @@ Standard locations: `$BASH_COMPLETION_USER_DIR/completions/` (falling back to
 `~/.local/share/bash-completion/completions/`) for bash, `$ZSH_CUSTOM/completions/`
 (falling back to `~/.zsh/completions/`) for zsh, and `~/.config/fish/completions/`
 for fish. Refuses to overwrite an existing file unless `--force` is passed.
+A printed script overwrites nothing, so `--force` without `--install` or `--dir`
+is refused with the fix (changed in v3.14.2).
 Restart your shell (or `exec $SHELL`) afterward — for zsh, add the printed
 `fpath+=(...)` line to `~/.zshrc` first, before `compinit`.
 
@@ -364,7 +366,10 @@ gracefully: a missing or unreachable backend logs a warning and exits cleanly
 sink is independent of MCP reachability — it still writes even when ICM is
 down. Per-event transcript records dispatch via a short-lived detached child
 (`llmenv session-log-record`, internal plumbing) so `hook-run` itself never
-blocks on the network round trip.
+blocks on the network round trip. With `session_log.transcript.queue: true`
+(added in v3.14.2), a hook writes the record to a local queue instead, and one
+detached drainer (`llmenv session-log-drain`, internal plumbing) records the
+queue in order at a bounded rate.
 
 ## `memory`
 
@@ -452,6 +457,22 @@ The age-based sweeps remove:
   (changed in v3.14.0) An entry's age comes from the newest file in it, not from folder mtimes.
   A file's age is the later of its mtime and its change time.
   So a partial delete does not make an old tree look new, and an unpack does not make a new tree look old.
+  (added in v3.14.2) A folder in the cache or `state/tmp` that no process can read,
+  such as one left at mode `000`, is set to `0700`.
+  The sweep logs the path and then reads the folder, so one such folder no longer keeps its whole tree.
+  This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
+  (added in v3.14.2) It also covers the code index folder and a `claude-<uid>` folder in `state/tmp`.
+  The session log folder is not changed, because `session_log.file.path` can name a folder that llmenv does not own.
+  A dry run and the check that decides whether to ask which files are open set such a folder to `0700` too.
+  They list it the same way.
+  A link is never changed, and a folder that another user owns is reported once and kept.
+  (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
+  It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.
+  A time less than 30 days ahead is still kept, so a clock that stepped back deletes nothing.
+  (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
+  This holds when its modification time is that far ahead.
+  The same holds for each file of a code index unit and for a staging folder of the cache.
+  When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
 - Old session-log rotations, of the default path and of a configured `session_log.file.path` (changed in v3.14.0).
@@ -675,9 +696,14 @@ Only when the open session has no match does the search cover the whole project.
   `--format json` is the stable machine format.
   (added in v3.14.0) When `task ls` skips a task file that it cannot read, it prints the count
   and the first cause on stderr, so a short list has a stated reason. Stdout does not change.
-  A task file whose `created_at` or `updated_at` is not RFC 3339 is skipped the same way.
-  (added in v3.14.0) A command that changes one task, such as `task note`, refuses that file too, and the error names
-  the file and the fix.
+  (changed in v3.14.2) A task file whose `created_at` or `updated_at` is not RFC 3339, or is more than an hour
+  ahead of the clock, is no longer skipped or refused. Every reader takes the time of the file as the value, and
+  one notice names the file, the field, the bad value, and the new value. The next write of the task, such as
+  `task note` or `task done`, saves the new value, so no repair command is needed. A command that only reads,
+  such as `task ls` or the status line, does not write the file.
+  The notice shows once for each bad value, across runs.
+  A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
+  Only a hook run makes a marker, so a status line render cannot use up the notice.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
   (alias `--active`) drops completed tasks; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current
@@ -795,7 +821,8 @@ project's hook.
   tell if such a session is yours. The checkpoint marks it "may be yours", and the `--replace` refusal marks it
   "cannot tell if it is yours". The cause of the `ps` failure shows as a notice.
   A session whose `last_activity` is in the future, or does not parse, is treated the same way.
-  A session file whose `started_at` is not RFC 3339 fails the session read, and the error names the file and the fix.
+  (changed in v3.14.2) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
+  clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
   works as before.
   (changed in v3.12.0) A session id must be a plain name.
@@ -1042,6 +1069,9 @@ The Stop reminder repeats that line for a session that has unfinished tasks.
 A branch alone does not count, because it does not say what the work is.
 
 llmenv removes control characters from this text before it prints the text.
+(changed in v3.14.2) It also removes invisible characters that hide text.
+These are zero-width and bidirectional marks, tag characters, variation selectors, and fillers.
+The emoji selectors stay.
 A state file from before v3.12.0 loads without these fields.
 
 ### Agent config
@@ -1250,6 +1280,10 @@ auto-registered `PreToolUse` hook with matcher `Write|Edit|MultiEdit`). Checks
 whether the target path is inside the llmenv cache and prints a redirection hint
 pointing at the source config. Always exits 0 (fail-soft — the write is not
 blocked). Invoked automatically — not normally run by users.
+It takes `--engine`, and Claude Code, opencode, and Crush all run it (Crush added in v3.14.2).
+On Crush it reads the lower-case tools that write a file, finds the cache root from its own
+config folder, resolves a relative path against the session's working folder, and prints the
+warning as the JSON envelope that Crush shows the model.
 
 ## `tmp-guard`
 
@@ -1265,9 +1299,18 @@ It covers the `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit
 No config setting is needed.
 Claude Code, opencode, and Crush run it.
 The command takes `--engine`, and for Crush it reads the lower-case tool names (`bash`, `write`, `edit`, `multiedit`).
+It also reads the Crush `download` and `lsp_replace_symbol` tools, and the search folder of `lsp_rename`.
+A relative Crush path resolves against the session's working folder, as Crush resolves it.
 On opencode, the hook is a gate: a run that cannot start, or that times out, blocks the call.
-On Claude Code and Crush, a run that cannot start, such as a missing `llmenv` binary,
-does not block the call, so the write goes through.
+On Claude Code 2.1.295 and later, the hook also fails closed: llmenv writes `onFailure: block`,
+so a run that cannot start blocks every call that the matcher names, and not only a call that
+writes under `/tmp`.
+A broken `llmenv` binary therefore blocks `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and
+`NotebookEdit` calls until it is fixed; run `llmenv regenerate` after the fix.
+An older Claude Code may reject that key, so llmenv leaves it out there, and the hook fails open,
+with an error that names the fix.
+Crush has no fail-closed setting for a hook.
+A missing `llmenv` binary there prints the shell's `command not found` error, and the call runs.
 
 The deny message is `Use "$TMPDIR" for scratch files. /tmp is not cleaned up.`, with the path that the call writes.
 
@@ -1282,6 +1325,10 @@ The guard denies:
   A `-t` value can be attached, as in `-t/tmp/x`, or in a cluster, as in `-rt`.
 - The `rsync` command, when its last operand is there.
 - The destination operand of a `git clone`, the `git -C` folder of a clone, and a `--separate-git-dir` folder.
+- The folder of a `git worktree add`, and the new path of a `git worktree move`.
+- The file operands of `sed -i` or `sed --in-place`, with or without a suffix.
+- The command of a `find -exec`, `-execdir`, `-ok`, or `-okdir` action, up to three levels deep,
+  and the file of `-fprint`, `-fprint0`, `-fls`, or `-fprintf`.
 - The `curl` `-o`, `-D`, `-c`, `--output`, `--output-dir`, `--dump-header`, and `--cookie-jar` values.
 - The `wget` `-O`, `-P`, `-o`, and `-a` values.
   The long forms are `--output-document`, `--directory-prefix`, `--output-file`, and `--append-output`.
@@ -1292,17 +1339,27 @@ The guard denies:
   A `tar` that creates an archive reads from its `-C` folder, so that folder is allowed.
 - A `Write`, `Edit`, `MultiEdit`, or `NotebookEdit` call with a path there.
 - An opencode `patch` call whose patch text adds, updates, deletes, or moves a file there.
+- A Crush `download`, `lsp_replace_symbol`, or `lsp_rename` call whose path is there.
 
 The guard reads a path as text, with `.` and `..` resolved.
-It does not expand a variable, and it does not follow a symlink.
-A command that changes into `/tmp` and then writes a relative path is not seen.
+It decodes an ANSI-C quoted word, such as `$'/tmp/x'`.
+It resolves a `NAME=value` assignment in the command, then a variable from the hook process environment;
+a path that still holds a variable that neither holds is denied, and the message names it.
+It does not follow a symlink.
+It follows the directory from its own folder and each `cd` in the same command, so a `cd` into a
+temp root makes a later relative write a write there, and the guard denies it.
+A `popd` or a `cd -` leaves the directory unknown, and a later relative write is denied.
 A read of `/tmp` is allowed, and so is a copy from `/tmp` to another place.
 A redirect sign inside quotes is text, not a redirect, and `echo hi>/tmp/x` is a redirect.
 A long option can be a unique prefix, as in `wget --output-doc=/tmp/x`.
 The guard reads a prefix of a listed option as that option.
 The known limits are an `rsync` destination that is followed by an option.
 Another is a global `git` option that takes a value and is not in the guard's list.
-A write through `find -exec`, `sed -i`, a `git` worktree command, or a `$'...'` path is not seen.
+A command substitution that holds a writer's operand is denied in the forms that the guard reads:
+a redirect with no target word, `touch` or `mkdir` with no operand, `cp`, `mv`, or `ln` with fewer
+than two operands, `sed -i` with no file, and `git worktree add` with no folder.
+One form stays unreadable: a substitution that holds the value of a `-t` or `--target-directory`
+option, because the splitter moves it out and leaves a plain operand in its place.
 A call that cannot be checked is denied, with the cause in the message.
 These are a missing tool name, shell command, or file path.
 They are also a command nested too deeply, and a payload that is not JSON.
@@ -1366,6 +1423,8 @@ pidfile names and starts it again; see [Troubleshooting](troubleshooting.md#memo
 It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the proxy does
 not stop within 5 seconds, when the pid belongs to another program, or when the new proxy does not start.
 On a host that does not serve memory it prints an info line and does nothing.
+It cannot be combined with `--gc`, `--all`, or `--probe-mcp`: `llmenv doctor` refuses the call and names the conflict
+(changed in v3.14.2).
 
 Validate adapter wiring and configuration. By default runs checks only for the
 active context (active bundles, active MCP servers, etc.). Checks:

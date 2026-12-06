@@ -21,24 +21,9 @@ enum Routed {
     /// The group ran the command.
     Done,
     /// The group does not know the command.
-    Pass(Command),
+    Pass,
 }
 use Routed::{Done, Pass};
-
-/// How a group function runs: it takes the command and the output settings.
-type Group = fn(Command, bool, ColorMode) -> anyhow::Result<Routed>;
-
-/// The groups, in the order that the dispatch tries them.
-const GROUPS: [Group; 8] = [
-    environment_commands,
-    status_commands,
-    shell_commands,
-    deprecated_listing_commands,
-    sync_commands,
-    guard_commands,
-    job_commands,
-    data_commands,
-];
 
 /// Run `command`, or print the usage when there is none.
 ///
@@ -49,19 +34,62 @@ pub(super) fn dispatch(
     use_color: bool,
     color: ColorMode,
 ) -> anyhow::Result<()> {
-    let Some(mut command) = command else {
+    let Some(command) = command else {
         eprintln!("Usage: llmenv [COMMAND]");
         eprintln!("Run 'llmenv --help' for more information.");
         return Ok(());
     };
-    for group in GROUPS {
-        match group(command, use_color, color)? {
-            Done => return Ok(()),
-            Pass(next) => command = next,
+    // Every command is routed to the group that runs it. The compiler refuses a new variant
+    // until it is named here, so a developer must choose a group, and a group that does not
+    // handle its command reaches the error below (#4059).
+    let routed = match command {
+        command @ Command::Doctor { .. } => environment_commands(command, use_color, color)?,
+        command @ Command::Export { .. } => environment_commands(command, use_color, color)?,
+        command @ Command::Regenerate => environment_commands(command, use_color, color)?,
+        command @ Command::Statusline => status_commands(command, use_color, color)?,
+        command @ Command::Hook { .. } => shell_commands(command, use_color, color)?,
+        command @ Command::Init { .. } => environment_commands(command, use_color, color)?,
+        command @ Command::Setup(..) => environment_commands(command, use_color, color)?,
+        command @ Command::Status { .. } => status_commands(command, use_color, color)?,
+        command @ Command::Context { .. } => status_commands(command, use_color, color)?,
+        command @ Command::ScopeLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::TagLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::BundleLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::McpLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::MarketplaceLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::PluginLs => deprecated_listing_commands(command, use_color, color)?,
+        command @ Command::PluginSync => sync_commands(command, use_color, color)?,
+        command @ Command::Sync { .. } => sync_commands(command, use_color, color)?,
+        command @ Command::CheckStale { .. } => guard_commands(command, use_color, color)?,
+        command @ Command::Validate => status_commands(command, use_color, color)?,
+        command @ Command::Edit { .. } => status_commands(command, use_color, color)?,
+        command @ Command::Completions { .. } => shell_commands(command, use_color, color)?,
+        command @ Command::ConfigContext { .. } => guard_commands(command, use_color, color)?,
+        command @ Command::ConfigGuard { .. } => guard_commands(command, use_color, color)?,
+        command @ Command::TmpGuard { .. } => guard_commands(command, use_color, color)?,
+        command @ Command::Throttle { .. } => guard_commands(command, use_color, color)?,
+        command @ Command::HookRun { .. } => job_commands(command, use_color, color)?,
+        command @ Command::SessionLogRecord { .. } => job_commands(command, use_color, color)?,
+        command @ Command::SessionLogDrain => job_commands(command, use_color, color)?,
+        command @ Command::IcmStore { .. } => job_commands(command, use_color, color)?,
+        command @ Command::StatuslinePrRefresh => job_commands(command, use_color, color)?,
+        command @ Command::ConsolidationRun { .. } => job_commands(command, use_color, color)?,
+        command @ Command::CbmIndexRun { .. } => job_commands(command, use_color, color)?,
+        command @ Command::Login { .. } => shell_commands(command, use_color, color)?,
+        command @ Command::Clean(..) => sync_commands(command, use_color, color)?,
+        command @ Command::Prefill(..) => sync_commands(command, use_color, color)?,
+        command @ Command::Prune(..) => sync_commands(command, use_color, color)?,
+        command @ Command::ReadOnce { .. } => data_commands(command, use_color, color)?,
+        command @ Command::Memory { .. } => data_commands(command, use_color, color)?,
+        command @ Command::Upgrade { .. } => sync_commands(command, use_color, color)?,
+        command @ Command::Task { .. } => data_commands(command, use_color, color)?,
+    };
+    match routed {
+        Done => Ok(()),
+        Pass => {
+            anyhow::bail!("llmenv: the command has no handler. This is a bug. Run `llmenv --help`")
         }
     }
-    // Every command belongs to a group, and a test counts them.
-    anyhow::bail!("llmenv: the command has no handler. This is a bug. Run `llmenv --help`")
 }
 
 fn environment_commands(
@@ -70,6 +98,8 @@ fn environment_commands(
     _color: ColorMode,
 ) -> anyhow::Result<Routed> {
     let result = match command {
+        // `clap` refuses `--restart-memory-proxy` together with `--gc`, `--all`, or `--probe-mcp`,
+        // so the three are false here and no requested check is dropped (#4212).
         Command::Doctor {
             restart_memory_proxy: true,
             ..
@@ -86,7 +116,7 @@ fn environment_commands(
         Command::Regenerate => run_regenerate(),
         Command::Init { path, repo } => run_init(path, repo),
         Command::Setup(args) => setup::run_setup_command(args),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -98,7 +128,7 @@ fn status_commands(command: Command, use_color: bool, _color: ColorMode) -> anyh
         Command::Context { bundle, why } => run_context(bundle.as_deref(), why, use_color),
         Command::Validate => run_validate(use_color),
         Command::Edit { bundle } => run_edit(bundle),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -113,7 +143,7 @@ fn shell_commands(command: Command, _use_color: bool, _color: ColorMode) -> anyh
             dir,
             force,
         } => run_completions_command(shell, install, dir, force),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -128,6 +158,13 @@ fn run_completions_command(
     if install || dir.is_some() {
         return run_completions_install(shell, dir, force);
     }
+    // A printed script overwrites nothing, so the flag would be dropped without a message
+    // (#4212).
+    anyhow::ensure!(
+        !force,
+        "--force has no effect without --install or --dir. Fix: add --install or --dir, or remove \
+         --force."
+    );
     let shell =
         shell.ok_or_else(|| anyhow::anyhow!("SHELL is required unless --install is passed"))?;
     run_completions(shell)
@@ -150,7 +187,7 @@ fn deprecated_listing_commands(
             status::StatusSection::Marketplaces,
         ),
         Command::PluginLs => ("plugin-ls", "plugins", status::StatusSection::Plugins),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     eprintln!("warning: '{old}' is deprecated; use 'status {new}' instead");
     status::run_status(Some(section), use_color).map(|()| Done)
@@ -164,7 +201,7 @@ fn sync_commands(command: Command, use_color: bool, _color: ColorMode) -> anyhow
         Command::Clean(args) => clean::run_clean(&args, use_color),
         Command::Prune(args) => clean::run_prune_alias(&args, use_color),
         Command::Prefill(args) => prefill::run_prefill(&args),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -179,7 +216,7 @@ fn guard_commands(command: Command, use_color: bool, _color: ColorMode) -> anyho
         Command::ConfigGuard { engine } => guard::dispatch_config_guard(&engine),
         Command::TmpGuard { engine } => guard::dispatch_tmp_guard(&engine),
         Command::Throttle { event } => guard::dispatch_throttle(&event),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -189,11 +226,12 @@ fn job_commands(command: Command, _use_color: bool, _color: ColorMode) -> anyhow
     let result = match command {
         Command::HookRun { event, engine } => run_hook_run(&event, &engine),
         Command::SessionLogRecord { checkpoint } => run_session_log_record(checkpoint),
+        Command::SessionLogDrain => run_session_log_drain(),
         Command::IcmStore { checkpoint } => run_icm_store(checkpoint),
         Command::StatuslinePrRefresh => crate::cli::statusline::widget::pr_refresh::run(),
         Command::ConsolidationRun { checkpoint } => run_consolidation(checkpoint),
         Command::CbmIndexRun { checkpoint } => run_cbm_index(checkpoint),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -217,6 +255,19 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
     let checkpoint = checked_checkpoint(checkpoint)?;
     let payload_json = read_job_payload()?;
     crate::session_log::detached::run_record(&payload_json, checkpoint.as_deref())
+}
+
+/// The detached job that records the queued session-log events (#4035).
+fn run_session_log_drain() -> anyhow::Result<()> {
+    let state_dir = checked_state_dir()?;
+    crate::session_log::queue::run_drain(&state_dir)
+}
+
+/// The state folder of a job that has no checkpoint file. The check starts the notice spool, so a
+/// notice from the job reaches the agent (#3398).
+fn checked_state_dir() -> anyhow::Result<PathBuf> {
+    checked_checkpoint(None)?;
+    paths::state_dir()
 }
 
 /// The detached job that stores a memory.
@@ -246,7 +297,7 @@ fn data_commands(command: Command, _use_color: bool, color: ColorMode) -> anyhow
         Command::ReadOnce { command } => run_read_once(command),
         Command::Memory { command } => run_memory(command),
         Command::Task { command } => run_task_command(*command, color),
-        other => return Ok(Pass(other)),
+        _ => return Ok(Pass),
     };
     result.map(|()| Done)
 }
@@ -269,20 +320,33 @@ fn run_memory(command: MemoryCommand) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test code")]
 mod tests {
     use clap::CommandFactory as _;
 
-    /// The number of subcommands that the groups above run. A new subcommand must join a group,
-    /// and this number then changes. Without a group, the dispatch ends in an error at run time.
-    const GROUPED_COMMANDS: usize = 39;
-
+    /// A proxy restart reports on the proxy only, and its arm ignores the diagnostic flags. Each
+    /// flag is refused with its name, so no check is dropped without a message (#4212).
     #[test]
-    fn every_subcommand_has_a_group() {
-        let defined = crate::cli::Cli::command().get_subcommands().count();
-        assert_eq!(
-            defined, GROUPED_COMMANDS,
-            "a subcommand was added or removed: put it in a group of dispatch.rs, then update \
-             GROUPED_COMMANDS"
-        );
+    fn a_proxy_restart_refuses_the_diagnostic_flags() {
+        for flag in ["--gc", "--all", "--probe-mcp"] {
+            let err = crate::cli::Cli::command()
+                .try_get_matches_from(["llmenv", "doctor", "--restart-memory-proxy", flag])
+                .expect_err("the combination must be refused");
+            let text = err.to_string();
+            assert!(text.contains(flag), "{flag} is not named in {text}");
+            assert!(text.contains("--restart-memory-proxy"), "{text}");
+        }
+    }
+
+    /// A printed script overwrites nothing, so `--force` on its own is refused with the fix
+    /// rather than dropped (#4212).
+    #[test]
+    fn completions_refuses_force_without_an_install_mode() {
+        let err =
+            super::run_completions_command(Some(clap_complete::Shell::Zsh), false, None, true)
+                .expect_err("--force must be refused");
+        let text = err.to_string();
+        assert!(text.contains("--force"), "{text}");
+        assert!(text.contains("--install"), "{text}");
     }
 }

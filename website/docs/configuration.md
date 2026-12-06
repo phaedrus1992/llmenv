@@ -329,6 +329,13 @@ capabilities:
 - A **hook** has an `event`, optional `matcher`, and a `handler` of type
   `command` (with `command:`) or `mcp_tool` (with `tool:`). Hook command paths
   declared in a bundle are bundle-relative and resolved at materialize time.
+- `handler.timeout` (added in v3.14.2) is how long the engine lets the hook run, in seconds.
+  Claude Code, opencode, and Crush read it.
+  An unset value leaves the engine default: 30 seconds on opencode and Crush.
+  A value from 1 to 86400 is valid, and `llmenv validate` refuses any other.
+  When two bundles add the same hook with different timeouts, the first one that sets a timeout wins.
+  A key that llmenv does not know, on a hook or on its handler, is an error that names the key, so a misspelled `timeout` is not lost without a word.
+  A config that has such a key no longer loads until the key is fixed or removed.
 - `handler.on_failure: block` (added in v3.14.0) makes a guard hook fail closed.
   Claude Code then blocks the action when the hook cannot start, times out, or exits with an unexpected code, instead of letting it through.
   Only a `command` hook can set it, and only `block` is a valid value.
@@ -339,7 +346,10 @@ capabilities:
   When two bundles add the same hook and one of them sets `on_failure: block`, the one merged hook blocks.
   llmenv checks the hooks of a bundle when it loads the bundle, so a bundle hook that sets `on_failure` on an `mcp_tool` handler is an error that names the bundle.
   Crush and opencode do not read it: the hook still runs there, and llmenv warns that it fails open.
-  llmenv sets it on none of its own hooks: a broken llmenv binary would then block every matched tool call.
+  llmenv sets it on one of its own hooks, the /tmp guard (#4062), and on none of the others.
+  On Claude Code 2.1.295 and later, a run of the /tmp guard that cannot start blocks every call that its matcher names: `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit`.
+  A broken `llmenv` binary therefore blocks those calls until it is fixed, and `llmenv regenerate` writes the setting again after the fix.
+  The other hooks set it on none of theirs, because a broken `llmenv` binary would then block calls that no guard protects.
   Use it on a deny-only guard, such as a script that refuses a commit on the main branch, where a failure that lets the action through is worse than a blocked action.
 - `plugins` are `<marketplace>:<plugin>` strings.
 - `env` is a map of environment variables that llmenv exports for the session.
@@ -1376,6 +1386,17 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `enabled` | no | Enable/disable the ICM transcript sink; default `true` |
 | `level` | no | Minimum event level (`info`, `debug`, `trace`); default `info` |
 | `retention_days` | no | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
+| `queue` | no | (added in v3.14.2) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+
+(queue added in v3.14.2) The queue keeps the transcript calls off the turn.
+A hook writes the record to a durable local job file and returns, and one
+drainer records the queued events in order at a bounded rate, so a transcript
+call does not compete with a recall in the same turn. A record that fails stays
+in the queue, and the next event starts the drainer again; a record that fails
+three times is dropped with a notice, so one job cannot block the queue. An
+event larger than 64 KiB bypasses the queue and is recorded by one detached
+job for that event. Off by default until the recall-latency measurement on the
+issue (#4035) is recorded.
 
 `retention_days: 0` is a config error (`transcript.retention_days must be >= 1`).
 In this shape, `file` is also a mapping (`FileSinkConfig: enabled, level, path`) and the
@@ -1911,6 +1932,12 @@ by declaration order (first wins).
 (changed in v3.13.0) Each file in a skill folder must be at most 64 MiB.
 A larger file fails the skill copy with an error that names the file.
 A FIFO or another special file in a skill folder is not copied.
+
+(added in v3.14.2) The skill copy leaves out the output folders and files of tools, at every depth: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `.coverage`, and `.tmp`.
+These entries are not in the adapter caches and do not count as files that llmenv owns.
+The match is on the exact name, and the copy prints no notice, so a skill cannot ship a file or folder with one of these names.
+The same names are left out of the bundle file list, so a change to them does not change the cache key.
+The source `.gitignore` is not read.
 
 ## `output_styles:`
 

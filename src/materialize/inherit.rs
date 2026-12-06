@@ -26,7 +26,7 @@ mod copy;
 mod fold;
 mod link_site;
 mod stranded;
-use copy::{copy_file_no_follow, dest_already_present, is_real_file};
+use copy::{copy_file_no_follow, dest_already_present, is_real_file, linked_destinations};
 use fold::move_dir_newest_wins;
 use link_site::clear_link_site;
 pub(crate) use stranded::migrate_stranded_projects;
@@ -111,10 +111,11 @@ pub(crate) fn link_session_logs_dir(state_dir: &Path, config_dir: &Path) -> anyh
 /// # Errors
 /// Returns an error when a copy fails. A file absent from the store is a no-op.
 pub(crate) fn inherit_copied_files(state_dir: &Path, config_dir: &Path) -> anyhow::Result<()> {
+    let mut links = linked_destinations();
     for name in COPIED_FILES {
         let src = state_dir.join(name);
         let dst = config_dir.join(name);
-        if dest_already_present(&dst) || !is_real_file(&src) {
+        if dest_already_present(&dst, &mut links) || !is_real_file(&src) {
             continue;
         }
         copy_file_no_follow(&src, &dst)
@@ -133,10 +134,11 @@ pub(crate) fn inherit_copied_files(state_dir: &Path, config_dir: &Path) -> anyho
 /// # Errors
 /// Returns an error when a copy fails.
 pub(crate) fn capture_copied_files(state_dir: &Path, config_dir: &Path) -> anyhow::Result<()> {
+    let mut links = linked_destinations();
     for name in COPIED_FILES {
         let src = config_dir.join(name);
         let dst = state_dir.join(name);
-        if dest_already_present(&dst) || !is_real_file(&src) {
+        if dest_already_present(&dst, &mut links) || !is_real_file(&src) {
             continue;
         }
         copy_file_no_follow(&src, &dst)
@@ -596,7 +598,7 @@ mod tests {
         let under_a_file = file.join("child");
         let mut present = false;
         let logs = crate::test_log_capture::capture_logs(|| {
-            present = dest_already_present(&under_a_file);
+            present = dest_already_present(&under_a_file, &mut linked_destinations());
         });
         assert!(present, "an unreadable destination must not look absent");
         assert!(logs.contains("cannot read the destination"), "{logs}");
@@ -608,7 +610,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut present = true;
         let logs = crate::test_log_capture::capture_logs(|| {
-            present = dest_already_present(&dir.path().join("absent"));
+            present = dest_already_present(&dir.path().join("absent"), &mut linked_destinations());
         });
         assert!(!present);
         assert!(logs.is_empty(), "{logs}");

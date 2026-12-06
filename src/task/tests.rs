@@ -2246,18 +2246,29 @@ fn start_task_touches_its_sessions_last_activity() {
 mod load_task_timestamp_tests {
     use super::*;
 
-    /// A command that changes a task reads it through `load_task`. The listing skips a task with a
-    /// created_at that does not parse, so `load_task` must refuse it too, and not save over it.
+    /// A command that changes a task reads it through `load_task`. A created_at that does not
+    /// parse reads as the file time, and the save that follows writes it (#3910).
     #[test]
-    fn load_task_refuses_a_task_that_the_listing_skips() {
+    fn load_task_heals_a_bad_time_and_the_next_save_writes_it() {
         let dir = TempDir::new().expect("test");
         std::fs::create_dir_all(tasks_dir(dir.path())).expect("test");
         let json = r#"{"slug":"bad","title":"t","created_at":"yesterday","updated_at":"2026-01-01T00:00:00Z"}"#;
-        std::fs::write(task_path(dir.path(), "bad"), json).expect("test");
-        let err = load_task(dir.path(), "bad").expect_err("a bad created_at is refused");
-        let text = format!("{err:#}");
-        assert!(text.contains("created_at"), "{text}");
-        assert!(text.contains("Fix: rewrite it as RFC 3339"), "{text}");
+        let path = task_path(dir.path(), "bad");
+        std::fs::write(&path, json).expect("test");
+
+        let task = load_task(dir.path(), "bad").expect("a bad created_at is healed");
+        assert!(crate::util::time::validate_stored(&task.created_at).is_ok());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("test"),
+            json,
+            "a read does not write"
+        );
+
+        save_task(dir.path(), &task).expect("test");
+        let saved: Task =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("test")).expect("test");
+        assert_eq!(saved.created_at, task.created_at);
+        assert_ne!(saved.created_at, "yesterday");
     }
 }
 
@@ -2460,13 +2471,17 @@ mod proptests {
             let dir = tempfile::TempDir::new().unwrap();
             save_task(dir.path(), &task).unwrap();
             let loaded = load_task(dir.path(), &task.slug);
-            // A task that the listing skips for a bad timestamp is refused here too (#3882).
-            let times_read = crate::util::time::validate_stored(&task.created_at).is_ok()
-                && crate::util::time::validate_stored(&task.updated_at).is_ok();
-            if times_read {
-                prop_assert_eq!(loaded.unwrap(), task);
+            // A bad or future time heals to the file time, so the task still loads (#3910).
+            let loaded = loaded.unwrap();
+            let past = |text: &str| {
+                text.parse::<jiff::Timestamp>().is_ok_and(|ts| ts <= jiff::Timestamp::now())
+            };
+            if past(&task.created_at) && past(&task.updated_at) {
+                prop_assert_eq!(loaded, task);
             } else {
-                prop_assert!(loaded.is_err());
+                prop_assert_eq!(loaded.slug, task.slug);
+                prop_assert!(crate::util::time::validate_stored(&loaded.created_at).is_ok());
+                prop_assert!(crate::util::time::validate_stored(&loaded.updated_at).is_ok());
             }
         }
 

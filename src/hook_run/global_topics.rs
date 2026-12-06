@@ -87,17 +87,26 @@ pub(crate) async fn recall(
             causes.join("; ")
         )));
     }
-    for (topic, _) in &failed {
-        crate::agent_notice::record(partial_notice(topic));
+    // One notice for the turn, with every topic that failed (#4226).
+    if !failed.is_empty() {
+        let names: Vec<&str> = failed.iter().map(|(topic, _)| topic.as_str()).collect();
+        crate::agent_notice::record(partial_notice(&names));
     }
     Some(Ok(Reply::Records(records)))
 }
 
-/// The notice for one global topic whose recall failed while another topic answered.
-fn partial_notice(topic: &str) -> String {
+/// The one notice for the global topics whose recall failed while another topic answered.
+fn partial_notice(topics: &[&str]) -> String {
+    let quoted: Vec<String> = topics.iter().map(|topic| format!("`{topic}`")).collect();
+    let (noun, they) = if topics.len() == 1 {
+        ("topic", "its")
+    } else {
+        ("topics", "their")
+    };
     format!(
-        "llmenv: the memories of the global topic `{topic}` were skipped this turn: its icm recall \
-         failed. Fix: run `llmenv doctor` to check the memory server."
+        "llmenv: the memories of the global {noun} {} were skipped this turn: {they} icm recall \
+         failed. Fix: run `llmenv doctor` to check the memory server.",
+        quoted.join(", ")
     )
 }
 
@@ -205,5 +214,27 @@ mod mixed_breaker_tests {
         assert!(!err.is::<Skipped>(), "{err:#}");
         assert!(err.to_string().contains("global topics"), "{err:#}");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod partial_notice_tests {
+    use super::partial_notice;
+
+    /// #4226: the topics that failed in one turn are in one notice.
+    #[test]
+    fn one_topic_and_several_topics_each_give_one_notice() {
+        let one = partial_notice(&["preferences"]);
+        assert!(
+            one.contains("global topic `preferences` were skipped"),
+            "{one}"
+        );
+        let many = partial_notice(&["preferences", "style"]);
+        assert!(
+            many.contains("global topics `preferences`, `style` were skipped"),
+            "{many}"
+        );
+        assert!(many.contains("their icm recall failed"), "{many}");
+        assert!(many.contains("Fix:"), "{many}");
     }
 }

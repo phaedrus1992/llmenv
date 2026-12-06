@@ -170,9 +170,11 @@ mod tests {
         assert!(!gate(state.path(), false));
     }
 
+    /// #4225: an index folder that llmenv owns and cannot read is set to 0700 and listed, so the gate
+    /// sees what is in it. An empty one has nothing to remove.
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_codebase_memory_folder_needs_the_in_use_list() {
+    fn an_unreadable_codebase_memory_folder_is_healed_and_judged() {
         use std::os::unix::fs::PermissionsExt as _;
         let state = tempfile::tempdir().unwrap();
         let dir = state.path().join("codebase-memory");
@@ -181,9 +183,31 @@ mod tests {
 
         let needs_lsof = gate(state.path(), false);
 
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert!(!needs_lsof, "an empty folder has nothing to remove");
+    }
+
+    /// A folder that cannot be healed still counts as possibly stale, so lsof runs. A link is never
+    /// chmod'd, so a link to an unreadable folder is such a case.
+    #[cfg(unix)]
+    #[test]
+    fn an_unhealable_codebase_memory_folder_needs_the_in_use_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let state = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("locked");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::os::unix::fs::symlink(&target, state.path().join("codebase-memory")).unwrap();
+
+        let needs_lsof = gate(state.path(), false);
+
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         // Restore the mode first, so the temporary folder can be removed.
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(needs_lsof);
+        assert_eq!(mode, 0o000, "a link target is never chmod'd: {mode:o}");
     }
 
     #[test]

@@ -89,7 +89,10 @@ fn session_context_hook(_: &MergedManifest, hooks: &mut HooksByEvent) -> anyhow:
 
 /// The config guard (#289), the /tmp guard (#4045), and the read-once hook (#318).
 fn register_guards(_: &MergedManifest, hooks: &mut HooksByEvent) -> anyhow::Result<()> {
-    guard_hooks::register(hooks)
+    // The /tmp guard fails closed on an engine that reads `onFailure` (#4062). No config hook asks
+    // for the key on its behalf, so only a known supporting version gets it.
+    let write_on_failure = hook_json::builtin_on_failure_allowed(version::detected().as_deref());
+    guard_hooks::register(hooks, write_on_failure)
 }
 
 /// The hooks that the config declares. A bundle-relative command path resolves against the cache
@@ -389,6 +392,8 @@ fn finish(manifest: &MergedManifest, hooks: HooksByEvent) -> anyhow::Result<serd
         &mut value,
         manifest.capabilities.native_hooks.get("claude_code"),
     )?;
+    // An overlay entry that repeats a rendered hook with another timeout replaces it (#4218).
+    crate::adapter::hook_identity::dedup_tuned_twins(&mut value);
     dedup_hooks_doc(&mut value);
     Ok(value)
 }

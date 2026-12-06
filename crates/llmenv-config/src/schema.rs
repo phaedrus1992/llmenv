@@ -7,7 +7,9 @@ mod task_tracker;
 mod throttle;
 
 pub use cache::{Cache, HashingMode};
-pub use hooks::{Hook, HookHandler, HookHandlerKind, HookOnFailure, dedup_hooks};
+pub use hooks::{
+    Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
+};
 use memory_defaults::{default_adaptive_recall, default_failure_recall, default_global_topics};
 pub use task_tracker::TaskTracker;
 pub use throttle::Throttle;
@@ -262,6 +264,11 @@ pub struct TranscriptSinkConfig {
     /// (default) means no reaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
+    /// Queue transcript records in the local state folder and drain them with one
+    /// detached job, instead of one detached job for each event (#4035). Off by
+    /// default until the recall-latency measurement on the issue is recorded.
+    #[serde(default)]
+    pub queue: bool,
 }
 
 impl Default for TranscriptSinkConfig {
@@ -270,6 +277,7 @@ impl Default for TranscriptSinkConfig {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }
     }
 }
@@ -327,6 +335,12 @@ impl SessionLog {
         self.transcript
             .as_ref()
             .is_some_and(|t| t.enabled && level <= t.level)
+    }
+
+    /// Whether transcript records go through the local queue (#4035).
+    #[must_use]
+    pub fn transcript_queue(&self) -> bool {
+        self.transcript.as_ref().is_some_and(|t| t.queue)
     }
 
     #[must_use]
@@ -392,12 +406,14 @@ impl<'de> serde::Deserialize<'de> for SessionLog {
                         enabled: true,
                         level,
                         retention_days: None,
+                        queue: false,
                     })
                 } else {
                     Some(TranscriptSinkConfig {
                         enabled: false,
                         level,
                         retention_days: None,
+                        queue: false,
                     })
                 },
                 max_content_bytes: old.max_content_bytes,
@@ -1896,6 +1912,7 @@ force_for_plugin: true
                 enabled: false,
                 level: LogLevel::Trace,
                 retention_days: None,
+                queue: false,
             }),
             max_content_bytes: Some(1024),
         };
@@ -1913,7 +1930,7 @@ force_for_plugin: true
         ) {
             let original = SessionLog {
                 file: file.map(|(enabled, level, path)| FileSinkConfig { enabled, level, path }),
-                transcript: Some(TranscriptSinkConfig { enabled: transcript_enabled, level: transcript_level, retention_days: None }),
+                transcript: Some(TranscriptSinkConfig { enabled: transcript_enabled, level: transcript_level, retention_days: None, queue: false }),
                 max_content_bytes,
             };
             let yaml = serde_yaml::to_string(&original).expect("serialize");

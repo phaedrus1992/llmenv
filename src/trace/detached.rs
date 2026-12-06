@@ -62,10 +62,10 @@ pub(crate) fn emit_detached_trace(job: &DetachedJob<'_>) {
     if crate::trace::file_sink_path().is_none() {
         match llmenv_paths::state_dir() {
             Ok(dir) => append_to_state_log(&dir.join(STATE_LOG), &line),
-            Err(e) => crate::agent_notice::record_logged(format!(
-                "llmenv: a detached job trace line was dropped, because the state folder cannot \
-                 be found: {e:#}. Fix: run `llmenv doctor` to check the state folder."
-            )),
+            // A detached child spools its notices, so the state folder error stays in the log.
+            Err(e) => {
+                crate::agent_notice::no_state_folder("a detached job trace line is dropped", &e)
+            }
         }
     }
 }

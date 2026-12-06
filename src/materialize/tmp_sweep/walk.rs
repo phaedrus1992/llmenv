@@ -9,7 +9,7 @@ use anyhow::Context;
 
 use super::claude_root::{is_split_root, scan_split_root};
 use crate::materialize::cache::{
-    AgeSource, file_stamp, is_expired, is_vanished, newest_file_mtime,
+    AgeSource, file_stamp_trusted, is_expired, is_vanished, newest_file_mtime,
 };
 use crate::materialize::expiry::AgeRule;
 
@@ -39,7 +39,7 @@ pub(super) fn scan(
     now: SystemTime,
 ) -> anyhow::Result<Scan> {
     let mut scan = Scan::default();
-    let Some(entries) = crate::paths::read_dir_optional(tmp_root)? else {
+    let Some(entries) = crate::materialize::cache::read_dir_healing(tmp_root)? else {
         return Ok(scan);
     };
     let root = std::fs::canonicalize(tmp_root)
@@ -82,7 +82,7 @@ pub(super) fn judge_entry(
     now: SystemTime,
     scan: &mut Scan,
 ) {
-    let modified = match entry_mtime(path, is_dir, rule.source) {
+    let modified = match entry_mtime(path, is_dir, rule.source, now) {
         Ok(modified) => modified,
         // Another process removed the entry after the walk listed it. That is not a failure,
         // the same as a child that vanishes inside a folder walk (#2835, #3276).
@@ -103,19 +103,27 @@ pub(super) fn judge_entry(
         scan.stale.push(Stale {
             path: path.to_path_buf(),
             is_dir,
-            // `is_expired` keeps a time in the future, so a stale entry is never newer than `now`.
+            // `is_expired` keeps a time in the future, and `entry_mtime` replaces a far-future one,
+            // so a stale entry is never newer than `now`.
             age: now.duration_since(modified).unwrap_or_default(),
         });
     }
 }
 
 /// The newest file mtime of an entry. A symlink is judged by its own mtime and never followed.
-fn entry_mtime(path: &Path, is_dir: bool, source: AgeSource) -> anyhow::Result<SystemTime> {
+fn entry_mtime(
+    path: &Path,
+    is_dir: bool,
+    source: AgeSource,
+    now: SystemTime,
+) -> anyhow::Result<SystemTime> {
     if is_dir {
         return newest_file_mtime(path, source);
     }
+    // A file alone has no other file to outvote a far-future stamp, so the change time stands in
+    // for it (#4227).
     std::fs::symlink_metadata(path)
-        .and_then(|meta| file_stamp(&meta, source))
+        .and_then(|meta| file_stamp_trusted(&meta, source, now))
         .with_context(|| format!("stat {}", path.display()))
 }
 

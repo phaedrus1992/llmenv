@@ -72,6 +72,8 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
             );
         }
     };
+    // One notice for the read, not one for each file that is skipped (#4226).
+    let mut failures = crate::agent_notice::Batch::new(skipped_notice);
     // A fixed order, so the first problem is the same on every run.
     let mut entries: Vec<_> = entries.collect();
     entries.sort_by_key(|e| e.as_ref().ok().map(std::fs::DirEntry::path));
@@ -83,7 +85,7 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
                     .context(format!("reading an entry of tasks dir {}", dir.display())));
             }
             Err(e) => {
-                read.skip(skip_entry(&dir, &e));
+                read.skip(skip_entry(&dir, &e, &mut failures));
                 continue;
             }
         };
@@ -102,108 +104,104 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
                 if policy == UnreadablePolicy::Fail {
                     return Err(e.context(format!("reading task file {}", path.display())));
                 }
-                read.skip(skip_unreadable_file(&path, &e));
+                read.skip(skip_unreadable_file(&path, &e, &mut failures));
             }
             // The message names the file, so no more context is added.
             Err(e) if policy == UnreadablePolicy::Fail => return Err(e),
-            Err(e) => read.skip(skip_task_file(&path, &e)),
+            Err(e) => read.skip(skip_task_file(&path, &e, &mut failures)),
         }
     }
     Ok(read)
 }
 
-/// Log and notice a directory entry that cannot be read. Returns the problem for the count.
-fn skip_entry(dir: &Path, e: &std::io::Error) -> String {
-    tracing::warn!(
-        error = %e,
-        dir = %dir.display(),
-        "skipping unreadable directory entry"
+/// The one notice for the entries of the tasks folder that a read skipped (#4226). The example is
+/// a path, never an error chain: the log lists each entry with its cause (#3507).
+fn skipped_notice(count: usize, example: &str) -> String {
+    let (entries, are) = if count == 1 {
+        ("entry", "is")
+    } else {
+        ("entries", "are")
+    };
+    format!(
+        "llmenv skipped {count} {entries} of the tasks folder that cannot be read, so those tasks \
+         {are} missing from task lists and resume. The first is {example}, and the llmenv log \
+         lists each one. Fix: check the permissions of the folder and the files, or remove a file \
+         that llmenv did not write."
+    )
+}
+
+/// Count a directory entry that cannot be read. Returns the problem for the count.
+fn skip_entry(dir: &Path, e: &std::io::Error, failures: &mut crate::agent_notice::Batch) -> String {
+    failures.add(
+        format!("skipping an unreadable entry in {}: {e}", dir.display()),
+        format!("an entry in {}", dir.display()),
     );
-    crate::agent_notice::record(crate::util::strip_unsafe_chars(&format!(
-        "llmenv skipped an unreadable entry in {}: {e}. Fix: check the directory's permissions.",
-        dir.display()
-    )));
     format!("an unreadable entry in {}: {e}", dir.display())
 }
 
-/// Log and notice a task file that cannot be read from disk. Returns the problem for the count.
-fn skip_unreadable_file(path: &Path, e: &anyhow::Error) -> String {
-    tracing::error!(
-        error = %e,
-        path = %path.display(),
-        "skipping unreadable task file"
-    );
-    // A refused read (a FIFO, a file past the cap, or not UTF-8) is not a permission
-    // problem, so its fix differs.
-    let refused = matches!(
+/// Count a task file that cannot be read from disk. Returns the problem for the count.
+fn skip_unreadable_file(
+    path: &Path,
+    e: &anyhow::Error,
+    failures: &mut crate::agent_notice::Batch,
+) -> String {
+    // A refused read (a FIFO, a file past the cap, or not UTF-8) is not a permission problem, so
+    // the class in the example differs (#1112).
+    let class = if matches!(
         e.downcast_ref::<std::io::Error>(),
         Some(io) if io.kind() == std::io::ErrorKind::InvalidData
-    );
-    let fix = if refused {
-        "remove the file, or replace it with a task file that llmenv wrote"
+    ) {
+        "a file that is not a task file"
     } else {
-        "check the file's permissions"
+        "a file that cannot be opened"
     };
-    crate::agent_notice::record(crate::util::strip_unsafe_chars(&format!(
-        "llmenv skipped the unreadable task file {}: {e}. The task is missing from \
-         task lists and resume. Fix: {fix}.",
-        path.display()
-    )));
+    failures.add(
+        format!(
+            "skipping the unreadable task file {}: {}",
+            path.display(),
+            crate::util::strip_unsafe_chars(&format!("{e:#}"))
+        ),
+        format!("{} ({class})", path.display()),
+    );
     format!("{}: {e}", path.display())
 }
 
-/// Log and notice a task file that read but did not parse or validate. Returns the problem for
-/// the count.
-fn skip_task_file(path: &Path, e: &anyhow::Error) -> String {
+/// Count a task file that read but did not parse or validate. Returns the problem for the count.
+fn skip_task_file(
+    path: &Path,
+    e: &anyhow::Error,
+    failures: &mut crate::agent_notice::Batch,
+) -> String {
     // The full chain names the cause, such as an unreadable created_at and its fix.
     let cause = crate::util::strip_unsafe_chars(&format!("{e:#}"));
-    tracing::error!(error = %cause, path = %path.display(), "skipping task file");
-    crate::agent_notice::record(format!(
-        "llmenv skipped the task file {}: {cause}. The task is missing from task \
-         lists and resume.",
-        path.display()
-    ));
+    failures.add(
+        format!("skipping the task file {}: {cause}", path.display()),
+        format!("{} (a file that is not valid task JSON)", path.display()),
+    );
     format!("{}: {cause}", path.display())
 }
 
-/// Check the `created_at` and `updated_at` of a task that was read from `path`, and name every
-/// field that does not parse. Each reader of a task file calls this, so the lenient listing and
-/// the commands that change one task agree on which files are bad (#3882).
-///
-/// # Errors
-/// Errors if a field is not RFC 3339. The message names the task, the file, and the fix.
-pub(crate) fn check_task_times(task: &Task, path: &Path) -> anyhow::Result<()> {
-    let record = format!("task '{}' at {}", task.slug, path.display());
-    let problems: Vec<String> = [
-        ("created_at", &task.created_at),
-        ("updated_at", &task.updated_at),
-    ]
-    .into_iter()
-    .filter_map(|(field, value)| {
-        crate::util::time::validate_stored_field(field, value, &record)
-            .err()
-            .map(|e| format!("{e:#}"))
-    })
-    .collect();
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        anyhow::bail!("{}", problems.join("; also "))
-    }
+/// Heal the `created_at` and `updated_at` of a task that was read from `path`. A value that is not
+/// RFC 3339 reads as the time of the file, with one notice, and the next write of the task saves
+/// it. Each reader of a task file calls this, so every reader agrees on the value (#3882, #3910).
+pub(crate) fn heal_task_times(task: &mut Task, path: &Path) {
+    let record = format!("task '{}'", task.slug);
+    crate::util::time::heal_stored_field(&mut task.created_at, "created_at", &record, path);
+    crate::util::time::heal_stored_field(&mut task.updated_at, "updated_at", &record, path);
 }
 
-/// Read one task file, then check its `created_at` and `updated_at`. The queue sorts on the first,
-/// and the current-task pick uses the second, so a value that does not parse would win or lose
-/// with no cue (#3856, #3882).
+/// Read one task file, then heal its `created_at` and `updated_at`. The queue sorts on the first,
+/// and the current-task pick uses the second, so a value that does not parse must not win or lose
+/// with no cue (#3856, #3882, #3910).
 fn read_task_file(path: &Path) -> anyhow::Result<Task> {
     let content = crate::paths::bounded::state_text_io(path).map_err(anyhow::Error::from)?;
-    let task: Task = serde_json::from_str(&content).with_context(|| {
+    let mut task: Task = serde_json::from_str(&content).with_context(|| {
         format!(
             "task file {} is not valid task JSON. Fix: repair or delete the file.",
             path.display()
         )
     })?;
-    check_task_times(&task, path)?;
+    heal_task_times(&mut task, path);
     Ok(task)
 }
 
@@ -244,25 +242,33 @@ mod tests {
         path
     }
 
+    /// A reader takes the file time for a bad value, so the strict and the lenient read both keep
+    /// the task (#3910).
     #[test]
-    fn a_strict_read_fails_on_an_unreadable_created_at_and_names_the_fix() {
+    fn every_read_keeps_a_task_with_an_unreadable_created_at_and_heals_it() {
         let dir = TempDir::new().expect("test");
-        let bad = write_task(dir.path(), "bad", "yesterday");
-        let err = read_tasks(dir.path(), UnreadablePolicy::Fail)
-            .expect_err("an unreadable created_at must fail the strict read");
-        let text = format!("{err:#}");
-        assert!(text.contains(&bad.display().to_string()), "{text}");
-        assert!(text.contains("Fix: rewrite it as RFC 3339"), "{text}");
+        write_task(dir.path(), "heal-created", "yesterday");
+        write_task(dir.path(), "good", VALID_AT);
+        for policy in [UnreadablePolicy::Fail, UnreadablePolicy::Skip] {
+            let tasks = read_tasks(dir.path(), policy).expect("the read keeps the task");
+            assert_eq!(tasks.len(), 2);
+            let healed = tasks
+                .iter()
+                .find(|t| t.slug == "heal-created")
+                .expect("kept");
+            assert!(crate::util::time::validate_stored(&healed.created_at).is_ok());
+            assert_ne!(healed.created_at, "yesterday");
+        }
     }
 
+    /// A read does not write: the bad value stays in the file until the next save (#3910).
     #[test]
-    fn a_lenient_read_leaves_out_the_unreadable_created_at_and_keeps_the_rest() {
+    fn a_read_heals_in_memory_and_leaves_the_file_as_it_is() {
         let dir = TempDir::new().expect("test");
-        write_task(dir.path(), "bad", "yesterday");
-        write_task(dir.path(), "good", "2026-01-01T00:00:00Z");
-        let tasks = read_tasks(dir.path(), UnreadablePolicy::Skip).expect("lenient read");
-        let slugs: Vec<&str> = tasks.iter().map(|t| t.slug.as_str()).collect();
-        assert_eq!(slugs, ["good"]);
+        let path = write_task(dir.path(), "heal-no-write", "yesterday");
+        let before = std::fs::read_to_string(&path).expect("test");
+        read_tasks(dir.path(), UnreadablePolicy::Fail).expect("read");
+        assert_eq!(std::fs::read_to_string(&path).expect("test"), before);
     }
 
     #[test]
@@ -274,34 +280,25 @@ mod tests {
     }
 
     #[test]
-    fn a_lenient_read_notices_the_skipped_created_at_with_its_cause_and_fix() {
+    fn a_read_notices_the_healed_created_at_with_the_file_the_value_and_the_new_value() {
         let dir = TempDir::new().expect("test");
-        write_task(dir.path(), "store-read-3856", "yesterday");
-        read_tasks(dir.path(), UnreadablePolicy::Skip).expect("lenient read");
+        let path = write_task(dir.path(), "store-read-3856", "yesterday");
+        let tasks = read_tasks(dir.path(), UnreadablePolicy::Skip).expect("lenient read");
         crate::agent_notice::assert_noticed(&[
             "store-read-3856",
-            "unreadable created_at",
-            "Fix: rewrite it as RFC 3339",
+            "created_at",
+            "\"yesterday\"",
+            &path.display().to_string(),
+            &tasks[0].created_at,
         ]);
-    }
-
-    #[test]
-    fn a_strict_read_fails_on_an_unreadable_updated_at_and_names_the_field_and_the_fix() {
-        let dir = TempDir::new().expect("test");
-        let bad = write_task_at(dir.path(), "bad", VALID_AT, "");
-        let err = read_tasks(dir.path(), UnreadablePolicy::Fail)
-            .expect_err("an unreadable updated_at must fail the strict read");
-        let text = format!("{err:#}");
-        assert!(text.contains(&bad.display().to_string()), "{text}");
-        assert!(text.contains("unreadable updated_at"), "{text}");
-        assert!(text.contains("Fix: rewrite it as RFC 3339"), "{text}");
     }
 
     #[test]
     fn the_counted_read_counts_each_skipped_file_and_keeps_the_first_cause() {
         let dir = TempDir::new().expect("test");
         write_task(dir.path(), "good", VALID_AT);
-        let first = write_task(dir.path(), "first-bad", "yesterday");
+        let first = tasks_dir(dir.path()).join("first-bad.json");
+        std::fs::write(&first, "{ not json").expect("test");
         std::fs::write(tasks_dir(dir.path()).join("junk.json"), "{ not json").expect("test");
 
         let read = try_list_tasks_counted(dir.path()).expect("lenient read");
@@ -309,6 +306,33 @@ mod tests {
         assert_eq!(read.skipped, 2);
         let problem = read.first_problem.expect("a first problem");
         assert!(problem.contains(&first.display().to_string()), "{problem}");
+    }
+
+    /// #4226: several task files that cannot be read give one notice with the count. The log
+    /// keeps each file, and the notice holds no error text.
+    #[test]
+    fn several_skipped_task_files_give_one_notice_with_the_count() {
+        let dir = TempDir::new().expect("test");
+        std::fs::create_dir_all(tasks_dir(dir.path())).expect("test");
+        for n in 0..4 {
+            let file = tasks_dir(dir.path()).join(format!("job-4226-{n}.json"));
+            std::fs::write(file, "{ not json cause-4226").expect("test");
+        }
+        let read = try_list_tasks_counted(dir.path()).expect("lenient read");
+        assert_eq!(read.skipped, 4);
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("job-4226-"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(ours[0].contains("skipped 4 entries"), "{}", ours[0]);
+        assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+        assert!(
+            !ours[0].contains("cause-4226"),
+            "no error text: {}",
+            ours[0]
+        );
     }
 
     #[test]
@@ -321,18 +345,13 @@ mod tests {
     }
 
     #[test]
-    fn a_lenient_read_skips_an_unreadable_updated_at_and_notices_it() {
+    fn a_read_heals_an_unreadable_updated_at_and_notices_it() {
         let dir = TempDir::new().expect("test");
         write_task_at(dir.path(), "store-read-3882", VALID_AT, "later");
-        write_task(dir.path(), "good", VALID_AT);
-        let tasks = read_tasks(dir.path(), UnreadablePolicy::Skip).expect("lenient read");
-        let slugs: Vec<&str> = tasks.iter().map(|t| t.slug.as_str()).collect();
-        assert_eq!(slugs, ["good"]);
-        crate::agent_notice::assert_noticed(&[
-            "store-read-3882",
-            "unreadable updated_at",
-            "Fix: rewrite it as RFC 3339",
-        ]);
+        let tasks = read_tasks(dir.path(), UnreadablePolicy::Fail).expect("read");
+        assert_eq!(tasks[0].created_at, VALID_AT);
+        assert!(crate::util::time::validate_stored(&tasks[0].updated_at).is_ok());
+        crate::agent_notice::assert_noticed(&["store-read-3882", "updated_at", "\"later\""]);
     }
 
     fn created_at_text() -> impl Strategy<Value = String> {
@@ -347,23 +366,26 @@ mod tests {
     }
 
     proptest! {
-        // The strict read fails exactly when the validator rejects `created_at` or `updated_at`,
-        // and the lenient read keeps the task exactly when the validator accepts both. A
-        // disagreement would let a bad value reach the queue sort or the current-task pick
-        // (#3856, #3882).
+        // A read always keeps the task, and the value it returns is RFC 3339 and not in the
+        // future. A value that was already good stays as it is (#3856, #3882, #3910).
         #[test]
-        fn the_reads_agree_with_the_timestamp_validator(
+        fn a_read_always_returns_a_readable_time_and_keeps_a_good_one(
             created_at in created_at_text(),
             updated_at in created_at_text(),
         ) {
             let dir = TempDir::new().expect("test");
             write_task_at(dir.path(), "p", &created_at, &updated_at);
-            let valid = crate::util::time::validate_stored(&created_at).is_ok()
-                && crate::util::time::validate_stored(&updated_at).is_ok();
-            let strict = read_tasks(dir.path(), UnreadablePolicy::Fail);
-            let lenient = read_tasks(dir.path(), UnreadablePolicy::Skip).expect("lenient read");
-            prop_assert_eq!(strict.is_ok(), valid);
-            prop_assert_eq!(lenient.len(), usize::from(valid));
+            let tasks = read_tasks(dir.path(), UnreadablePolicy::Fail).expect("read");
+            prop_assert_eq!(tasks.len(), 1);
+            for (read, stored) in [(&tasks[0].created_at, &created_at), (&tasks[0].updated_at, &updated_at)] {
+                prop_assert!(crate::util::time::validate_stored(read).is_ok());
+                let past = stored
+                    .parse::<jiff::Timestamp>()
+                    .is_ok_and(|ts| ts <= jiff::Timestamp::now());
+                if past {
+                    prop_assert_eq!(read, stored);
+                }
+            }
         }
 
         // Every `.json` file is kept or skipped, so the two counts add up, and the first problem
@@ -385,10 +407,11 @@ mod tests {
                 }
             }
             let read = try_list_tasks_counted(dir.path()).expect("lenient read");
-            let kept = kinds.iter().filter(|k| **k == 0).count();
+            let kept = kinds.iter().filter(|k| **k != 3).count();
             prop_assert_eq!(read.tasks.len(), kept);
             prop_assert_eq!(read.tasks.len() + read.skipped, kinds.len());
             prop_assert_eq!(read.first_problem.is_none(), read.skipped == 0);
+            prop_assert_eq!(read.skipped, kinds.iter().filter(|k| **k == 3).count());
             let strict = read_tasks(dir.path(), UnreadablePolicy::Fail);
             prop_assert_eq!(strict.is_ok(), read.skipped == 0);
         }

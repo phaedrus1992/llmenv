@@ -45,6 +45,25 @@ pub(crate) struct LockTiming {
     pub wait_us: u64,
 }
 
+/// Open `dir/<key>.lock` for locking, and create the owner-only folder and the file. `label` names
+/// the state in the error text.
+fn open_lock_file(dir: &Path, key: &str, label: &str) -> Result<(File, PathBuf), String> {
+    // The key can come from hook stdin; an unsafe value must never reach a path join.
+    if !crate::paths::is_valid_short_name(key) {
+        return Err(format!("the key for {label} is not a plain name"));
+    }
+    if let Err(e) = crate::paths::create_dir_owner_only(dir) {
+        return Err(format!("cannot create {}: {e}", dir.display()));
+    }
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true).mode(0o600);
+    let path = dir.join(format!("{key}.lock"));
+    let file = crate::paths::refuse_symlink(&mut opts)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    Ok((file, path))
+}
+
 /// [`lock_state_file_why`] with the poll count and wait time, whether or not the lock was taken.
 ///
 /// # Errors
@@ -55,19 +74,9 @@ pub(crate) fn lock_state_file_timed(
     label: &str,
 ) -> (Result<File, String>, LockTiming) {
     let mut timing = LockTiming::default();
-    // The key can come from hook stdin; an unsafe value must never reach a path join.
-    if !crate::paths::is_valid_short_name(key) {
-        return not_taken(format!("the key for {label} is not a plain name"), timing);
-    }
-    if let Err(e) = crate::paths::create_dir_owner_only(dir) {
-        return not_taken(format!("cannot create {}: {e}", dir.display()), timing);
-    }
-    let mut opts = OpenOptions::new();
-    opts.create(true).truncate(false).write(true).mode(0o600);
-    let path = dir.join(format!("{key}.lock"));
-    let file = match crate::paths::refuse_symlink(&mut opts).open(&path) {
-        Ok(file) => file,
-        Err(e) => return not_taken(format!("cannot open {}: {e}", path.display()), timing),
+    let (file, path) = match open_lock_file(dir, key, label) {
+        Ok(opened) => opened,
+        Err(why) => return not_taken(why, timing),
     };
     let start = std::time::Instant::now();
     for _ in 0..LOCK_ATTEMPTS {
@@ -99,6 +108,32 @@ pub(crate) fn lock_state_file_timed(
         path.display()
     );
     not_taken(why, timing)
+}
+
+/// Lock `dir/<key>.lock` only when it is free, without polling: a caller that starts one
+/// background job wants a quick answer, not a queued lock. `label` names the state in the error
+/// text. `Ok(None)` means another process holds it.
+///
+/// # Errors
+/// The `key` is not a plain name, or the folder or the lock file cannot be made or locked.
+pub(crate) fn try_lock_state_file(
+    dir: &Path,
+    key: &str,
+    label: &str,
+) -> Result<Option<File>, String> {
+    let (file, path) = open_lock_file(dir, key, label)?;
+    match file.try_lock() {
+        Ok(()) => {
+            // Without a fresh age, the orphan prune can remove this live lock.
+            refresh_lock_age(&file, &path)?;
+            Ok(Some(file))
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(e) => Err(format!(
+            "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
+            path.display()
+        )),
+    }
 }
 
 /// Set a held lock's modified time to now, so the orphan prune keeps it.
@@ -150,11 +185,18 @@ fn prune_stale_json_files_with(dir: &Path, max_age_days: u64, source: AgeSource)
     let Some(entries) = read_dir_logged(dir, "stale-session pruning") else {
         return;
     };
+    // One notice for the pass, not one for each entry of a folder that cannot be changed (#4226).
+    let mut failures = crate::agent_notice::Batch::new(prune_failed_notice);
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
-                note_prune_failure("cannot read an entry of the state folder", dir, &e);
+                note_prune_failure(
+                    &mut failures,
+                    "cannot read an entry of the state folder",
+                    dir,
+                    &e,
+                );
                 continue;
             }
         };
@@ -165,11 +207,23 @@ fn prune_stale_json_files_with(dir: &Path, max_age_days: u64, source: AgeSource)
         match file_age(&path, source) {
             Ok(Some(age)) if is_stale(age, max_age) => {
                 if let Some(e) = removal_error_to_log(std::fs::remove_file(&path)) {
-                    note_prune_failure("cannot prune the stale state file", &path, &e);
+                    note_prune_failure(
+                        &mut failures,
+                        "cannot prune the stale state file",
+                        &path,
+                        &e,
+                    );
                 }
             }
             Ok(_) => {}
-            Err(e) => note_prune_failure("cannot read the age of the state file", &path, &e),
+            Err(e) => {
+                note_prune_failure(
+                    &mut failures,
+                    "cannot read the age of the state file",
+                    &path,
+                    &e,
+                );
+            }
         }
     }
 }
@@ -200,14 +254,34 @@ fn file_age(path: &Path, source: AgeSource) -> std::io::Result<Option<Duration>>
     Ok(Some(age))
 }
 
-/// Logs a state-file pruning failure at error level, which the default filter shows, and
-/// tells the agent.
-fn note_prune_failure(what: &str, path: &Path, err: &std::io::Error) {
-    crate::agent_notice::record_logged(format!(
-        "llmenv: {what} {} ({err}), so it stays on disk. Fix: check the permissions of that \
-         file and its folder, or run `llmenv doctor` to check the state directory.",
-        path.display()
-    ));
+/// The one notice for the entries that a prune pass could not read or remove (#4226). The example
+/// is a path, never an error chain, because the notice spools to whichever project runs the next
+/// hook (#3507). The log lists each entry with its cause.
+fn prune_failed_notice(count: usize, example: &str) -> String {
+    let (entries, stay) = if count == 1 {
+        ("entry", "it stays")
+    } else {
+        ("entries", "they stay")
+    };
+    format!(
+        "llmenv: cannot clean up {count} state {entries}, so {stay} on disk. The first is \
+         {example}, and the llmenv log lists each one. Fix: check the permissions of those files \
+         and their folder, or run `llmenv doctor` to check the state directory."
+    )
+}
+
+/// Count a state-file pruning failure for the notice of the pass. The log shows each failure at
+/// error level, which the default filter shows.
+fn note_prune_failure(
+    failures: &mut crate::agent_notice::Batch,
+    what: &str,
+    path: &Path,
+    err: &std::io::Error,
+) {
+    failures.add(
+        format!("{what} {} ({err}), so it stays on disk", path.display()),
+        path.display().to_string(),
+    );
 }
 
 /// The state file name for the agent that fired the hook. Parallel subagents share the session
@@ -323,11 +397,22 @@ fn read_dir_logged(dir: &Path, purpose: &str) -> Option<std::fs::ReadDir> {
 /// the entry exists and belongs to its session. `exists()` follows the link and would say absent
 /// (#3116). An unreadable entry counts as present, so the lock is kept and the cause is logged.
 pub(super) fn json_entry_is_absent(json: &Path) -> bool {
+    let mut failures = crate::agent_notice::Batch::new(prune_failed_notice);
+    entry_is_absent(json, &mut failures)
+}
+
+/// [`json_entry_is_absent`] for a loop, which counts its failures in `failures` (#4226).
+fn entry_is_absent(json: &Path, failures: &mut crate::agent_notice::Batch) -> bool {
     match std::fs::symlink_metadata(json) {
         Ok(_) => false,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => {
-            note_prune_failure("cannot read the session file, so the lock stays", json, &e);
+            note_prune_failure(
+                failures,
+                "cannot read the session file, so the lock stays",
+                json,
+                &e,
+            );
             false
         }
     }
@@ -346,11 +431,18 @@ fn prune_orphan_locks_with(dir: &Path, max_age_days: u64, source: AgeSource) {
         return;
     };
     let max_age = Duration::from_secs(max_age_days.saturating_mul(86_400));
+    // One notice for the pass, not one for each lock (#4226).
+    let mut failures = crate::agent_notice::Batch::new(prune_failed_notice);
     for entry in entries {
         let path = match entry {
             Ok(entry) => entry.path(),
             Err(e) => {
-                note_prune_failure("cannot read an entry of the lock folder", dir, &e);
+                note_prune_failure(
+                    &mut failures,
+                    "cannot read an entry of the lock folder",
+                    dir,
+                    &e,
+                );
                 continue;
             }
         };
@@ -361,15 +453,15 @@ fn prune_orphan_locks_with(dir: &Path, max_age_days: u64, source: AgeSource) {
         let stale = match file_age(&path, source) {
             Ok(age) => age.is_some_and(|age| is_stale(age, max_age)),
             Err(e) => {
-                note_prune_failure("cannot read the age of the lock", &path, &e);
+                note_prune_failure(&mut failures, "cannot read the age of the lock", &path, &e);
                 false
             }
         };
         if stale
-            && json_entry_is_absent(&path.with_extension("json"))
+            && entry_is_absent(&path.with_extension("json"), &mut failures)
             && let Some(e) = removal_error_to_log(std::fs::remove_file(&path))
         {
-            note_prune_failure("cannot remove the stale lock", &path, &e);
+            note_prune_failure(&mut failures, "cannot remove the stale lock", &path, &e);
         }
     }
 }

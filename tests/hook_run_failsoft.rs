@@ -187,7 +187,7 @@ fn assert_unreachable_recall_notice(mut cmd: Command) {
         .assert()
         .success()
         .stdout(predicate::str::contains("MCP health check failed"))
-        .stdout(predicate::str::contains("could not run a memory action"));
+        .stdout(predicate::str::contains("could not run 1 memory action"));
 }
 
 #[test]
@@ -1399,7 +1399,7 @@ fn session_start_shows_the_memory_error_when_another_server_needs_a_notice() {
         .assert()
         .success()
         .stdout(predicate::str::contains("codebase-memory-mcp"))
-        .stdout(predicate::str::contains("could not run a memory action"))
+        .stdout(predicate::str::contains("could not run 1 memory action"))
         .stdout(predicate::str::contains("icm_wake_up returned HTTP 500"));
 }
 
@@ -1415,7 +1415,7 @@ fn session_start_reports_a_failing_memory_call_to_the_agent() {
         .timeout(Duration::from_secs(25))
         .assert()
         .success()
-        .stdout(predicate::str::contains("could not run a memory action"))
+        .stdout(predicate::str::contains("could not run 1 memory action"))
         .stdout(predicate::str::contains("icm_wake_up returned HTTP 500"));
 }
 

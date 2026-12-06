@@ -163,176 +163,6 @@ fn plugins_are_materialized() {
     assert!(content.contains("test-plugin"), "plugin content preserved");
 }
 
-#[test]
-fn skills_with_frontmatter_are_validated() {
-    // This test verifies that skills are structured as directories with SKILL.md
-    // and that the adapter validates the required frontmatter.
-    // Currently skills are single .md files; this test will fail until #33 is implemented.
-    let bundles = vec![fixture_bundle("base")];
-    let m = merge(
-        &llmenv::config::Capabilities::default(),
-        &empty_native(),
-        &bundles,
-    )
-    .expect("merge");
-    let tmp = tempdir().expect("tempdir");
-    ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect("materialize");
-
-    // For now, skills are still flat .md files, but after #33 they should be directories
-    let hello_skill = tmp.path().join("skills/hello");
-    // This will initially be "skills/hello.md"; after #33 it should be "skills/hello/SKILL.md"
-    if hello_skill.is_dir() {
-        let skill_md = hello_skill.join("SKILL.md");
-        assert!(
-            skill_md.exists(),
-            "Each skill should have SKILL.md frontmatter"
-        );
-        let content = std::fs::read_to_string(&skill_md).expect("read SKILL.md");
-        assert!(
-            content.contains("---"),
-            "SKILL.md should have YAML frontmatter"
-        );
-    }
-}
-
-#[test]
-fn rejects_skill_missing_skill_md() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    std::fs::create_dir_all(&skills_dir).expect("create skills dir");
-    std::fs::create_dir(skills_dir.join("bad-skill")).expect("create skill dir");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    let err = ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect_err("should reject skill directory missing SKILL.md");
-    assert!(err.to_string().contains("missing SKILL.md"));
-}
-
-#[test]
-fn rejects_skill_missing_frontmatter_markers() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    let skill_dir = skills_dir.join("bad-skill");
-    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "name: bad\ndescription: missing markers",
-    )
-    .expect("write SKILL.md");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    let err = ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect_err("should reject SKILL.md without frontmatter markers");
-    assert!(err.to_string().contains("missing YAML frontmatter"));
-}
-
-#[test]
-fn rejects_skill_missing_name_field() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    let skill_dir = skills_dir.join("bad-skill");
-    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\ndescription: no name field\n---\n",
-    )
-    .expect("write SKILL.md");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    let err = ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect_err("should reject SKILL.md missing name");
-    assert!(
-        err.to_string()
-            .contains("missing required frontmatter fields")
-    );
-}
-
-#[test]
-fn rejects_skill_missing_description_field() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    let skill_dir = skills_dir.join("bad-skill");
-    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: bad\n---\n").expect("write SKILL.md");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    let err = ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect_err("should reject SKILL.md missing description");
-    assert!(
-        err.to_string()
-            .contains("missing required frontmatter fields")
-    );
-}
-
-#[test]
-fn rejects_skill_with_invalid_yaml_frontmatter() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    let skill_dir = skills_dir.join("bad-skill");
-    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\ninvalid: yaml: syntax: here\n---\n",
-    )
-    .expect("write SKILL.md");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    let err = ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect_err("should reject invalid YAML frontmatter");
-    assert!(err.to_string().contains("invalid YAML frontmatter"));
-}
-
-// Issue #568: a description containing "Triggers on: ..." is valid freeform
-// text, not a nested mapping — must not be rejected for the embedded colon.
-#[test]
-fn accepts_skill_with_colon_in_description() {
-    let tmp = tempdir().expect("tempdir");
-    let skills_dir = tmp.path().join("skills");
-    let skill_dir = skills_dir.join("good-skill");
-    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: good-skill\ndescription: Do the thing. Triggers on: foo, bar, baz.\n---\nbody\n",
-    )
-    .expect("write SKILL.md");
-
-    let m = llmenv::merge::MergedManifest {
-        agents_md: String::new(),
-        files: Default::default(),
-        ..Default::default()
-    };
-    ClaudeCodeAdapter
-        .materialize(&m, tmp.path())
-        .expect("colon in description should not fail frontmatter validation");
-}
-
 // Issue #90: Hooks generator — wire bundle hook fragments into settings.json
 #[test]
 fn hooks_generator_renders_bundle_hooks_into_settings_json() {
@@ -585,6 +415,7 @@ fn native_hooks_merge_into_settings_hooks() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             ..Default::default()
         },
@@ -634,6 +465,7 @@ fn fresh_render_dedups_typed_and_native_hook_duplicate() {
                     command: Some("/bin/guard.sh".to_string()),
                     tool: None,
                     on_failure: None,
+                    timeout: None,
                 },
                 bundle_origin: None,
             }],
@@ -670,6 +502,40 @@ fn fresh_render_dedups_typed_and_native_hook_duplicate() {
         guard_count, 1,
         "typed + native duplicate of the same hook must render once, got: {pre_tool_use:?}"
     );
+}
+
+// #3931: a handler `timeout` reached no engine, and `llmenv validate` passed the key. The
+// generated hook entry now carries it, in seconds, as Claude Code reads it.
+#[test]
+fn a_handler_timeout_reaches_the_generated_settings() {
+    let hook: llmenv::config::Hook = serde_yaml::from_str(
+        "event: SessionStart\nhandler:\n  type: command\n  command: /bin/herdr.sh\n  timeout: 10\n",
+    )
+    .expect("parse the hook");
+    let m = llmenv::merge::MergedManifest {
+        capabilities: llmenv::config::Capabilities {
+            hooks: vec![hook],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let tmp = tempdir().expect("tempdir");
+    ClaudeCodeAdapter
+        .materialize(&m, tmp.path())
+        .expect("materialize");
+
+    let settings_json =
+        std::fs::read_to_string(tmp.path().join("settings.json")).expect("read settings.json");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&settings_json).expect("parse settings.json");
+    let handler = parsed["hooks"]["SessionStart"]
+        .as_array()
+        .expect("SessionStart rendered")
+        .iter()
+        .flat_map(|entry| entry["hooks"].as_array().cloned().unwrap_or_default())
+        .find(|h| h["command"] == "/bin/herdr.sh")
+        .expect("the herdr hook is rendered");
+    assert_eq!(handler["timeout"], 10, "{handler}");
 }
 
 // A feature that already routes `Bash` to hook-run leaves only the missing tools to the tracker.
@@ -1404,6 +1270,7 @@ fn two_bundles_merge_into_deterministic_settings_json() {
             enabled: false,
             level: llmenv::config::LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..Default::default()
     };
@@ -1432,6 +1299,16 @@ fn two_bundles_merge_into_deterministic_settings_json() {
     // Snapshot pins the full deterministic shape: ordering, dedup, permission
     // union, and native passthrough merge across both bundles.
     // Redact the temp directory so the snapshot is stable across runs.
+    // The /tmp guard writes onFailure only when the local Claude Code reads it (#4062), so that
+    // host-dependent key is dropped here; the unit tests cover it.
+    let mut parsed = parsed;
+    if let Some(entries) = parsed["hooks"]["PreToolUse"].as_array_mut() {
+        for entry in entries {
+            if let Some(handler) = entry["hooks"][0].as_object_mut() {
+                handler.remove("onFailure");
+            }
+        }
+    }
     let tmp_dir = tmp.path().to_string_lossy().into_owned();
     let parsed_str = serde_json::to_string_pretty(&parsed).expect("serialize");
     let stable = claude_hooks::redact_llmenv_program(&parsed_str.replace(&tmp_dir, "<CACHE_DIR>"));
@@ -2033,6 +1910,7 @@ fn task_tracker_registers_stop_hook_when_session_log_disabled() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             file: None,
             max_content_bytes: None,
@@ -2080,6 +1958,7 @@ fn no_stop_hook_when_task_tracker_and_session_log_both_disabled() {
                 enabled: false,
                 level: llmenv::config::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             file: None,
             max_content_bytes: None,

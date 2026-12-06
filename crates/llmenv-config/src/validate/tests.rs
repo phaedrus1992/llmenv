@@ -59,6 +59,7 @@ fn arb_session_log() -> impl Strategy<Value = crate::SessionLog> {
                     enabled,
                     level,
                     retention_days,
+                    queue: false,
                 }),
                 max_content_bytes,
             },
@@ -177,6 +178,7 @@ fn arb_hook() -> impl Strategy<Value = Hook> {
                     command,
                     tool: None,
                     on_failure: block.then_some(crate::HookOnFailure::Block),
+                    timeout: None,
                 }),
             prop::option::of(llmenv_util::testkit::arb_hook_tool_str()).prop_map(|tool| {
                 HookHandler {
@@ -184,6 +186,7 @@ fn arb_hook() -> impl Strategy<Value = Hook> {
                     command: None,
                     tool,
                     on_failure: None,
+                    timeout: None,
                 }
             }),
         ],
@@ -2065,6 +2068,7 @@ fn retention_days_zero_is_rejected() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: Some(0),
+                queue: false,
             }),
             ..Default::default()
         }),
@@ -2084,6 +2088,7 @@ fn retention_days_positive_is_accepted() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: Some(7),
+                queue: false,
             }),
             ..Default::default()
         }),
@@ -2100,6 +2105,7 @@ fn retention_days_none_is_accepted() {
                 enabled: true,
                 level: crate::LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             ..Default::default()
         }),
@@ -3570,6 +3576,7 @@ fn hook_command_missing_command_rejected() {
             command: None,
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3591,6 +3598,7 @@ fn hook_mcp_tool_missing_tool_rejected() {
             command: None,
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3612,6 +3620,7 @@ fn hook_command_empty_string_rejected() {
             command: Some(String::new()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3633,6 +3642,7 @@ fn hook_mcp_tool_empty_string_rejected() {
             command: None,
             tool: Some(String::new()),
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3654,6 +3664,7 @@ fn hook_command_with_command_is_accepted() {
             command: Some("echo hi".into()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3671,6 +3682,7 @@ fn hook_mcp_tool_with_tool_is_accepted() {
             command: None,
             tool: Some("some_tool".into()),
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3806,6 +3818,7 @@ fn an_mcp_tool_hook_with_on_failure_is_rejected() {
             command: None,
             tool: Some("guard".into()),
             on_failure: Some(crate::HookOnFailure::Block),
+            timeout: None,
         },
         bundle_origin: None,
     });
@@ -3815,6 +3828,55 @@ fn an_mcp_tool_hook_with_on_failure_is_rejected() {
         ValidateError::HookOnFailureNeedsCommand { ref event } if event == "PreToolUse"
     ));
     assert!(err.to_string().contains("Fix: remove on_failure"), "{err}");
+}
+
+// #3931: a hook timeout is a number of seconds from 1 to one day. A zero ends the hook at once
+// on opencode, and a value past the cap does too, because the plugin timer wraps.
+#[test]
+fn a_hook_timeout_outside_one_second_to_one_day_is_rejected_with_the_fix() {
+    let with_timeout = |value: u32| {
+        let mut cfg = Config::default();
+        cfg.capabilities.hooks.push(Hook {
+            event: "SessionStart".into(),
+            matcher: None,
+            handler: HookHandler {
+                kind: HookHandlerKind::Command,
+                command: Some("g.sh".into()),
+                tool: None,
+                on_failure: None,
+                timeout: Some(value),
+            },
+            bundle_origin: None,
+        });
+        cfg.validate()
+    };
+    for bad in [0, crate::MAX_HOOK_TIMEOUT_SECS + 1, u32::MAX] {
+        let err = with_timeout(bad).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ValidateError::HookTimeoutOutOfRange { ref event, value, .. }
+                    if event == "SessionStart" && value == bad
+            ),
+            "a timeout of this value is out of range"
+        );
+        assert!(err.to_string().contains("Fix: set timeout"));
+    }
+    for good in [1, 10, crate::MAX_HOOK_TIMEOUT_SECS] {
+        with_timeout(good).unwrap();
+    }
+}
+
+// #3931: a misspelled key beside `handler` is an error that names the key, not a hook that
+// runs with the engine default.
+#[test]
+fn an_unknown_key_on_the_hook_itself_is_an_error_that_names_it() {
+    let err = serde_yaml::from_str::<Hook>(
+        "event: SessionStart\ntimout: 10\nhandler:\n  type: command\n  command: g.sh\n",
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("timout"), "{err}");
 }
 
 // #3101: a command hook reads `on_failure: block` from YAML, and a missing key stays unset.
@@ -3856,6 +3918,7 @@ proptest! {
                 command: is_command.then(|| name.clone()),
                 tool: (!is_command).then(|| name.clone()),
                 on_failure: block.then_some(crate::HookOnFailure::Block),
+                timeout: None,
             },
             bundle_origin: None,
         });

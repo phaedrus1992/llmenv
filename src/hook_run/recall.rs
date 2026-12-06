@@ -217,6 +217,23 @@ impl RecallBudget {
     }
 }
 
+/// The one notice for the memory actions of a run that failed (#4226). The hook process runs these
+/// actions, and its notices are not spooled to another project, so the first cause is in the notice:
+/// it tells the agent whether the server answered with an error or did not answer. The log lists
+/// each action with its cause.
+fn actions_failed_notice(count: usize, first_cause: &str) -> String {
+    let (actions, text) = if count == 1 {
+        ("action", "its text is")
+    } else {
+        ("actions", "their text is")
+    };
+    format!(
+        "llmenv could not run {count} memory {actions}, so {text} missing. The first cause is \
+         {first_cause}. The llmenv log lists each one. Fix: run `llmenv doctor` to check the \
+         memory server."
+    )
+}
+
 /// Run `actions` in order through `run`, and join their text.
 ///
 /// Recall text is split into records, deduplicated by record, and kept in order until
@@ -248,6 +265,8 @@ where
     Fut: Future<Output = anyhow::Result<Reply>>,
 {
     let mut passthrough: Vec<String> = Vec::new();
+    // One notice for the run, not one for each action that a down memory server fails (#4226).
+    let mut failed = crate::agent_notice::Batch::new(actions_failed_notice);
     for action in actions {
         let recall = action.is_recall();
         if recall && budget.is_full() {
@@ -265,11 +284,10 @@ where
             if e.is::<super::recall_breaker::Skipped>() {
                 return;
             }
-            tracing::error!("memory action failed, its text is missing: {e:#}");
-            crate::agent_notice::record(format!(
-                "llmenv could not run a memory action, so its text is missing: {e:#}. \
-                 Fix: run `llmenv doctor` to check the memory server."
-            ));
+            failed.add(
+                format!("memory action failed, its text is missing: {e:#}"),
+                format!("{e:#}"),
+            );
         }) else {
             continue;
         };
@@ -674,6 +692,28 @@ mod tests {
             }
         }));
         text
+    }
+
+    /// #4226: several actions that fail give one notice with the count, and the notice holds no
+    /// part of the error.
+    #[test]
+    fn several_failed_actions_give_one_notice_with_the_count() {
+        crate::agent_notice::forget_containing("memory actions, so their text");
+        run_outcomes(vec![None, None, None, Some("kept".to_string()), None]);
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("could not run 4 memory actions"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+        assert!(ours[0].contains("The first cause is boom"), "{}", ours[0]);
+        assert_eq!(
+            ours[0].matches("boom").count(),
+            1,
+            "only the first cause: {}",
+            ours[0]
+        );
     }
 
     proptest! {

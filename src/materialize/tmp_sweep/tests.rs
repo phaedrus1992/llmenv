@@ -269,9 +269,11 @@ fn an_entry_with_a_future_mtime_is_kept() {
     assert!(future.exists());
 }
 
+/// #4200: an unreadable folder in the sweep is set to 0o700 and read, so it is no failure and the
+/// rest of the sweep still runs.
 #[cfg(unix)]
 #[test]
-fn an_unreadable_entry_is_recorded_and_the_rest_are_still_swept() {
+fn an_unreadable_entry_is_healed_and_the_rest_are_still_swept() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let locked = root.path().join("locked");
@@ -284,16 +286,9 @@ fn an_unreadable_entry_is_recorded_and_the_rest_are_still_swept() {
 
     let report = sweep_week(root.path(), false).unwrap();
 
-    // Restore the mode before any assertion, so the tempdir can be removed.
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    let locked_path = root.path().canonicalize().unwrap().join("locked");
-    assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&locked_path]);
-    // The doctor line names the cause, so the report must carry one for each failed path.
-    let cause = report
-        .failed
-        .get(&locked_path)
-        .expect("a cause for the failed entry");
-    assert!(!cause.is_empty(), "cause: {cause:?}");
+    let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
     assert_eq!(report.removed.len(), 1, "removed: {:?}", report.removed);
     assert!(!old_file.exists());
 }
@@ -564,23 +559,21 @@ proptest::proptest! {
     }
 }
 
-/// An unreadable entry in the bound scan also makes the shortcut read the in-use list (#3041).
+/// #4200: an unreadable entry in the bound scan is healed, so it is not counted as unreadable and
+/// the shortcut needs no in-use list for it (#3041).
 #[cfg(unix)]
 #[test]
-fn an_unreadable_entry_makes_the_shortcut_read_lsof() {
+fn an_unreadable_entry_is_healed_and_not_counted_as_unreadable() {
     use std::os::unix::fs::PermissionsExt as _;
     let state = tempfile::tempdir().unwrap();
     let locked = state.path().join("tmp").join("locked");
     fs::create_dir_all(locked.join("inner")).unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let calls = std::cell::Cell::new(0);
-    let summary = stale_summary_with(state.path(), mtime_rule(DAY), || {
-        calls.set(calls.get() + 1);
-        Ok(Vec::new())
-    });
+    let summary = stale_summary_with(state.path(), mtime_rule(DAY), || Ok(Vec::new()));
+    let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     let summary = summary.unwrap();
-    assert_eq!(calls.get(), 1);
-    assert_eq!(summary.unreadable, 1);
+    assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+    assert_eq!(summary.unreadable, 0);
     assert_eq!(summary.count, 0);
 }

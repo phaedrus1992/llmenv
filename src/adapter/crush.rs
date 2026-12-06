@@ -228,6 +228,7 @@ mod tests {
                 command: Some(command.into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }
@@ -366,7 +367,7 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             doc,
-            serde_json::json!({ "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }] } })
+            serde_json::json!({ "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
         );
     }
 
@@ -400,6 +401,7 @@ mod tests {
                 command: None,
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -432,6 +434,7 @@ mod tests {
                 command: Some("echo hi".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -469,6 +472,7 @@ mod tests {
                 command: Some("bash hooks/guard.sh".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/mybundle")),
         });
@@ -500,6 +504,7 @@ mod tests {
                 command: Some("echo start".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -511,7 +516,7 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             doc["hooks"]["PreToolUse"],
-            serde_json::json!([{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }]),
+            serde_json::json!([{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }]),
             "unsupported hook must not appear in output, so only llmenv's own hooks remain: {doc}"
         );
     }
@@ -532,6 +537,7 @@ mod tests {
                 command: Some("echo post".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -839,6 +845,7 @@ mod tests {
                 command: Some(hook_command("throttle pre-tool").unwrap()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -981,6 +988,7 @@ mod tests {
                 command: Some("bash hooks/guard.sh".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/foo")),
         });
@@ -1201,6 +1209,7 @@ mod tests {
                 command: None,
                 tool: Some("my_tool".into()),
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         });
@@ -1212,7 +1221,7 @@ mod tests {
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             doc["hooks"]["PreToolUse"],
-            serde_json::json!([{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }]),
+            serde_json::json!([{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }]),
             "mcp_tool hook must not appear in output, so only llmenv's own hook remains: {doc}"
         );
     }

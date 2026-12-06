@@ -61,6 +61,15 @@ pub enum ValidateError {
     McpStdioMissingCommand(String),
     #[error("mcp {0}: {1} transport requires a `url`")]
     McpRemoteMissingUrl(String, String),
+    #[error(
+        "mcp {mcp}: `{key}` has no effect on a {transport} server, so llmenv would drop it. \
+         Remove `{key}`, or change the transport."
+    )]
+    McpKeyIgnoredByTransport {
+        mcp: String,
+        key: &'static str,
+        transport: String,
+    },
     #[error("host '{0}': addr '{1}' is not a valid hostname or IP address literal")]
     InvalidHostAddr(String, String),
     #[error("memory: server_host '{0}' has no entry in the `host:` table")]
@@ -276,6 +285,11 @@ pub enum ValidateError {
          on failure. Fix: remove on_failure, or use type: command."
     )]
     HookOnFailureNeedsCommand { event: String },
+    #[error(
+        "hook '{event}' sets timeout: {value}, and a hook timeout is a number of seconds from 1 \
+         to {max}. Fix: set timeout in that range, or remove it for the engine default."
+    )]
+    HookTimeoutOutOfRange { event: String, value: u32, max: u32 },
     #[error(
         "widget {widget}: display \"{value}\" is not one of {allowed}. Fix: set display to one of \
          those values, or remove it."
@@ -695,3 +709,7 @@ mod tests;
 
 #[cfg(test)]
 mod hostname_properties;
+
+#[cfg(test)]
+#[allow(clippy::panic, clippy::unwrap_used)]
+mod transport_tests;

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 
-use crate::materialize::cache::{AgeSource, file_stamp, is_expired};
+use crate::materialize::cache::{AgeSource, file_stamp_trusted, is_expired};
 
 /// The file name endings of a codebase-memory-mcp index database and its SQLite side files.
 const DB_SUFFIXES: [&[u8]; 3] = [b".db", b".db-wal", b".db-shm"];
@@ -76,7 +76,11 @@ pub(crate) fn scan_units_with(
     source: AgeSource,
     now: SystemTime,
 ) -> anyhow::Result<Option<Vec<Unit>>> {
-    let Some(entries) = crate::paths::read_dir_optional(dir)? else {
+    // The folder is llmenv's own. One that cannot be read is set to 0700, so one such folder does
+    // not keep every index unit in it (#4200, #4225).
+    let Some(entries) = crate::materialize::cache::read_dir_healing(dir)
+        .with_context(|| format!("cannot list {}", dir.display()))?
+    else {
         return Ok(None);
     };
     let mut databases: BTreeMap<Vec<u8>, Vec<PathBuf>> = BTreeMap::new();
@@ -109,7 +113,7 @@ fn unit_of(
     dir: &Path,
     source: AgeSource,
 ) -> Option<Unit> {
-    let present = match present_mtimes(&files, source) {
+    let present = match present_mtimes(&files, source, now) {
         Ok(present) => present,
         Err((file, e)) => {
             return Some(Unit {
@@ -140,10 +144,15 @@ fn unit_of(
 fn present_mtimes(
     files: &[PathBuf],
     source: AgeSource,
+    now: SystemTime,
 ) -> Result<Vec<(PathBuf, SystemTime)>, (PathBuf, std::io::Error)> {
     let mut present = Vec::with_capacity(files.len());
     for file in files {
-        match std::fs::symlink_metadata(file).and_then(|meta| file_stamp(&meta, source)) {
+        // A far-future mtime gives way to the change time, so one file cannot keep its unit for
+        // ever, and a `-wal` that was written lately still counts (#4227).
+        match std::fs::symlink_metadata(file)
+            .and_then(|meta| file_stamp_trusted(&meta, source, now))
+        {
             Ok(modified) => present.push((file.clone(), modified)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err((file.clone(), e)),
@@ -164,6 +173,80 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
+
+    /// #4225: an index folder that cannot be read is set to 0700 and listed, so its units are
+    /// judged. Before, the listing failed and no unit in the folder was ever removed.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_index_folder_is_healed_and_its_units_are_judged() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("codebase-memory");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("repo-a.db"), b"x").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let units = scan_units_with(
+            &folder,
+            Duration::from_secs(7 * 86_400),
+            AgeSource::MtimeOnly,
+            SystemTime::now(),
+        )
+        .unwrap()
+        .unwrap();
+
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert_eq!(units.len(), 1);
+    }
+
+    /// #4227: a far-future file does not keep its unit, and a file five days ahead still does.
+    /// The stamps are judged by the change time, so a clock eight days on ages the far file.
+    #[cfg(unix)]
+    #[test]
+    fn a_far_future_file_ages_from_its_change_time_and_a_near_one_keeps_the_unit() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = |name: &str, ahead_days: u64| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, b"x").unwrap();
+            let when = SystemTime::now() + Duration::from_secs(ahead_days * 86_400);
+            std::fs::File::open(&file)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            file
+        };
+        let (db, wal_far) = (set("a.db", 0), set("a.db-wal", 90));
+        let later = SystemTime::now() + Duration::from_secs(8 * 86_400);
+        let week = Duration::from_secs(7 * 86_400);
+
+        let unit = unit_of(
+            vec![db.clone(), wal_far],
+            later,
+            week,
+            dir.path(),
+            AgeSource::MtimeOrCtime,
+        )
+        .unwrap();
+        assert!(
+            matches!(unit.age, Age::Expired),
+            "the far stamp does not pin the unit"
+        );
+
+        let wal_near = set("b.db-wal", 5);
+        let unit = unit_of(
+            vec![db, wal_near],
+            later,
+            week,
+            dir.path(),
+            AgeSource::MtimeOrCtime,
+        )
+        .unwrap();
+        assert!(
+            matches!(unit.age, Age::Fresh),
+            "a stamp five days ahead keeps the unit"
+        );
+    }
 
     proptest::proptest! {
         /// A unit expires exactly when its newest present file is older than the retention. A file
@@ -266,7 +349,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("a.db-wal");
 
-        let present = present_mtimes(std::slice::from_ref(&gone), AgeSource::MtimeOnly).unwrap();
+        let present = present_mtimes(
+            std::slice::from_ref(&gone),
+            AgeSource::MtimeOnly,
+            SystemTime::now(),
+        )
+        .unwrap();
 
         assert!(present.is_empty());
     }

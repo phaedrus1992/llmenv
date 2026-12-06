@@ -36,7 +36,18 @@ pub fn run_icm_store(payload_json: &str, checkpoint: Option<&Path>) -> anyhow::R
     let t0 = std::time::Instant::now();
     // The error is logged here and not in `run_icm_store_with`: a test of that function would
     // otherwise reach this callsite outside a subscriber and break the capture test below.
-    let result = run_icm_store_with(payload_json, checkpoint, run_icm_store_inner);
+    let result = match checkpoint {
+        // A second job on one checkpoint stops while the first runs, and the first settles it
+        // (#4040).
+        Some(path) => crate::hook_run::job_lock::run_locked(
+            &crate::hook_run::job_lock::beside(path),
+            checkpoint::JobKind::IcmStore,
+            Some(path),
+            || run_icm_store_with(payload_json, checkpoint, run_icm_store_inner),
+        )
+        .and_then(|ran| ran.unwrap_or(Ok(()))),
+        None => run_icm_store_with(payload_json, checkpoint, run_icm_store_inner),
+    };
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "icm-store",
         request_id: crate::trace::json_str(payload_json, REQUEST_ID_FIELD).as_deref(),
@@ -201,6 +212,24 @@ mod tests {
     fn a_payload_that_does_not_parse_and_has_no_checkpoint_is_an_error() {
         let err = run_icm_store_with("not json", None, |_| Ok(())).unwrap_err();
         assert!(err.to_string().contains("expected"), "{err}");
+    }
+
+    /// #4040: a respawn that finds the lock held stops, and the first job settles the checkpoint.
+    #[test]
+    fn a_second_store_job_on_one_checkpoint_stops_while_the_first_runs() {
+        use crate::hook_run::job_lock;
+        let dir = tempfile::tempdir().unwrap();
+        let cp =
+            checkpoint::Checkpoint::new(checkpoint::JobKind::IcmStore, serde_json::json!({}), None);
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        let _holder = job_lock::take(&job_lock::beside(&file), checkpoint::JobKind::IcmStore)
+            .unwrap()
+            .unwrap();
+
+        // The payload does not parse, so a job that did not stop would fail or delete the file.
+        run_icm_store("not json", Some(&file)).unwrap();
+
+        assert!(file.exists(), "a stopped job leaves the checkpoint");
     }
 
     #[test]

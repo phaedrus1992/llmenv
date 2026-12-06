@@ -15,6 +15,7 @@ mod bundle_names;
 mod bundle_notice;
 mod child_stderr;
 mod dedup_snapshot;
+pub(crate) mod job_lock;
 use child_stderr::redirect_stderr_to_bounded_log;
 pub(crate) use child_stderr::{detached_child_log_path, redirect_stderr_to_detached_log};
 use dedup_snapshot::{dedup_snapshot_path, dedup_write_target, read_dedup_snapshot};
@@ -622,6 +623,8 @@ pub(crate) enum HookExit {
 /// explicit deny asks the caller for a non-zero exit.
 pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
     use std::io::Read;
+
+    crate::agent_notice::mark_delivering();
 
     let mut stdin_buf = String::new();
     // Without the input the hook has no session id, so every per-session feature turns off.
@@ -2264,15 +2267,7 @@ fn trigger_index_with(
     // The wrapper is used only with both a checkpoint and an executable (`index_job_command`).
     let wrapped = uses_wrapper(checkpoint.as_deref(), exe.as_deref());
     if !wrapped {
-        let cause = if exe.is_none() {
-            "llmenv cannot find its own program"
-        } else {
-            "the job has no checkpoint"
-        };
-        crate::agent_notice::record_logged(format!(
-            "llmenv: the code index job runs without its wrapper, because {cause}, so a failure \
-             of the indexer is not reported. Fix: run `llmenv doctor` to check the state folder."
-        ));
+        crate::agent_notice::record_logged(no_wrapper_notice(exe.is_none()));
     }
     let mut cmd = index_job_command(checkpoint.as_deref(), exe, || {
         index_command(
@@ -2306,6 +2301,20 @@ fn trigger_index_with(
         )));
     }
     None
+}
+
+/// The notice for an index job that runs without its wrapper. The fix names the part that is
+/// missing: the program image, or the checkpoint in the state folder (#4217).
+fn no_wrapper_notice(no_program: bool) -> String {
+    let (cause, fix) = if no_program {
+        ("llmenv cannot find its own program", "reinstall llmenv")
+    } else {
+        ("the job has no checkpoint", "check the state folder")
+    };
+    format!(
+        "llmenv: the code index job runs without its wrapper, because {cause}, so a failure of \
+         the indexer is not reported. Fix: run `llmenv doctor` to {fix}."
+    )
 }
 
 /// Opens the index checkpoint only when the indexer can be wrapped to settle it. Without the
@@ -2421,3 +2430,23 @@ mod tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod adaptive_routing_tests;
+
+#[cfg(test)]
+mod no_wrapper_notice_tests {
+    use super::no_wrapper_notice;
+
+    /// #4217: the fix names the part that is missing, not the state folder for both causes.
+    #[test]
+    fn the_fix_names_the_missing_part() {
+        let no_program = no_wrapper_notice(true);
+        assert!(no_program.contains("its own program"), "{no_program}");
+        assert!(no_program.contains("reinstall llmenv"), "{no_program}");
+        assert!(!no_program.contains("state folder"), "{no_program}");
+        let no_checkpoint = no_wrapper_notice(false);
+        assert!(no_checkpoint.contains("no checkpoint"), "{no_checkpoint}");
+        assert!(
+            no_checkpoint.contains("check the state folder"),
+            "{no_checkpoint}"
+        );
+    }
+}

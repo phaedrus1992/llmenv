@@ -5,7 +5,9 @@
 
 use std::sync::{Mutex, PoisonError};
 
+mod batch;
 mod spool;
+pub(crate) use batch::Batch;
 pub(crate) use spool::start as start_spool;
 
 /// The most characters of one notice. A notice can carry an error chain, so the cap keeps one
@@ -42,6 +44,22 @@ fn clean(text: &str) -> String {
             format!("{kept}…")
         }
     }
+}
+
+/// Set once in a process whose notices reach the agent: a hook run. A detached child delivers
+/// through the spool instead.
+static DELIVERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say that this process shows its notices to the agent. A hook run calls it at its start (#4229).
+pub(crate) fn mark_delivering() {
+    DELIVERING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether a notice raised in this process reaches the agent: in a hook run, or in a detached child
+/// that spools. The status line and `llmenv task` commands do not, so a notice that they raise is
+/// gone at exit (#4229).
+pub(crate) fn delivers() -> bool {
+    DELIVERING.load(std::sync::atomic::Ordering::SeqCst) || spool::active()
 }
 
 /// The notices of one process, in the order they were first raised.
@@ -140,16 +158,28 @@ pub(crate) fn current_with_children() -> Option<String> {
 /// Tell the agent that `skipped` did not happen because the state folder is missing or not
 /// valid. The error says which.
 pub(crate) fn no_state_folder(skipped: &str, error: &anyhow::Error) {
-    record_logged(format!(
-        "llmenv: {skipped}, because the state folder is not usable: {error:#}. Fix: set HOME, or \
-         set LLMENV_STATE_DIR to a valid absolute path."
-    ));
+    let fix = "Fix: set HOME, or set LLMENV_STATE_DIR to a valid absolute path.";
+    if spool::active() {
+        // A spooled notice is read by another project, so the cause stays in the log (#3507).
+        record_fixed_with_cause(
+            &format!(
+                "llmenv: {skipped}, because the state folder is not usable. {fix} The cause is in \
+                 the llmenv log."
+            ),
+            error,
+        );
+    } else {
+        // A hook process shows its own notices to its own session, so the cause is safe here.
+        record_logged(format!(
+            "llmenv: {skipped}, because the state folder is not usable: {error:#}. {fix}"
+        ));
+    }
 }
 
 /// Record a fixed notice for an error whose chain can quote other text, such as a backend reply or
 /// a project's memory. The chain goes to the log, and the agent gets only `notice`, so the spool
 /// never carries that text to another project (#3507).
-pub(crate) fn record_fixed_with_cause(notice: &str, cause: &anyhow::Error) {
+pub(crate) fn record_fixed_with_cause(notice: &str, cause: &dyn std::fmt::Display) {
     tracing::error!(error = %format!("{cause:#}"), "{}", notice);
     record(notice);
 }
@@ -175,7 +205,7 @@ pub fn record_detached_job_failure(error: &anyhow::Error) {
 static JOB_NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Record a job's own fixed notice for its failure, so `record_detached_job_failure` adds none.
-pub(crate) fn record_job_notice_with_cause(notice: &str, cause: &anyhow::Error) {
+pub(crate) fn record_job_notice_with_cause(notice: &str, cause: &dyn std::fmt::Display) {
     JOB_NOTICED.store(true, std::sync::atomic::Ordering::SeqCst);
     record_fixed_with_cause(notice, cause);
 }

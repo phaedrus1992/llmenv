@@ -330,12 +330,18 @@ pub mod testkit {
 /// The format characters that `strip_unsafe_chars` removes besides control characters: zero-width
 /// and joiner marks (U+200B to U+200F), bidirectional overrides and isolates (U+202A to U+202E,
 /// U+2066 to U+2069), word joiner and invisible operators (U+2060 to U+2064), the Arabic letter
-/// mark (U+061C), and the byte order mark (U+FEFF). `char::is_control` misses all of them.
+/// mark (U+061C), the byte order mark (U+FEFF), the soft hyphen (U+00AD), the line and paragraph
+/// separators (U+2028, U+2029), the variation selectors (U+FE00 to U+FE0D, U+E0100 to U+E01EF),
+/// the invisible fillers (U+034F, U+115F, U+1160, U+180E, U+3164, U+FFA0), and
+/// the tag characters (U+E0000 to U+E007F), which hide ASCII text from a reader. `char::is_control`
+/// misses all of them.
 fn is_unsafe_format_char(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{180E}'
+            | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}' | '\u{3164}' | '\u{FE00}'..='\u{FE0D}' | '\u{FEFF}'
+            | '\u{FFA0}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}'
     )
 }
 
@@ -361,6 +367,23 @@ mod tests {
     fn strip_unsafe_chars_removes_control_bidi_and_zero_width_characters() {
         let spoof = "safe\u{202E}txt.exe\u{200B}\u{FEFF}\u{1b}[31m\n\tend\u{2066}";
         assert_eq!(strip_unsafe_chars(spoof), "safetxt.exe[31mend");
+    }
+
+    /// A tag character hides ASCII text from a reader while a model still reads it (#3910).
+    #[test]
+    fn strip_unsafe_chars_removes_tag_characters_separators_and_the_soft_hyphen() {
+        let hidden = "a\u{E0049}\u{E0067}\u{E006E}b\u{2028}c\u{2029}d\u{00AD}e\u{E0100}f";
+        assert_eq!(strip_unsafe_chars(hidden), "abcdef");
+    }
+
+    /// A byte can hide in a variation selector or an invisible filler (#4233 review). The emoji
+    /// selectors U+FE0E and U+FE0F stay, because an emoji needs them.
+    #[test]
+    fn strip_unsafe_chars_removes_the_bmp_selectors_and_fillers_but_keeps_emoji_selectors() {
+        let hidden = "a\u{FE00}b\u{FE0D}c\u{034F}d\u{115F}e\u{1160}f\u{180E}g\u{3164}h\u{FFA0}i";
+        assert_eq!(strip_unsafe_chars(hidden), "abcdefghi");
+        let emoji = "\u{2764}\u{FE0F} \u{2600}\u{FE0E}";
+        assert_eq!(strip_unsafe_chars(emoji), emoji);
     }
 
     #[test]
