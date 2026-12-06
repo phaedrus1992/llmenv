@@ -68,11 +68,22 @@ fn without_tuning(value: &serde_json::Value) -> serde_json::Value {
 /// copied to the winner, at the same place in its `hooks` list.
 fn keep_block(replaced: &serde_json::Value, winner: &mut serde_json::Value) {
     let block = serde_json::Value::String("block".into());
-    if replaced.get("onFailure") == Some(&block)
-        && winner.get("onFailure").is_none()
-        && let Some(map) = winner.as_object_mut()
-    {
-        map.insert("onFailure".into(), block);
+    if replaced.get("onFailure") == Some(&block) {
+        match winner.get("onFailure") {
+            None => {
+                if let Some(map) = winner.as_object_mut() {
+                    map.insert("onFailure".into(), block);
+                }
+            }
+            // The user wrote this value on purpose, so it wins. The log names the change, because
+            // a fail-closed guard now fails open.
+            Some(value) if *value != block => tracing::warn!(
+                command = %replaced["command"],
+                on_failure = %value,
+                "a native_hooks entry replaces a fail-closed hook and sets another onFailure"
+            ),
+            Some(_) => {}
+        }
     }
     let (Some(old_hooks), Some(new_hooks)) = (
         replaced.get("hooks").and_then(serde_json::Value::as_array),
