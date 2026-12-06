@@ -111,7 +111,7 @@ mod tests {
         for part in [
             "cannot update its checkpoint",
             "cannot read its saved summary",
-            "cannot remove",
+            "consolidation cannot remove its finished",
         ] {
             let found = notices.lines().find(|line| line.contains(part));
             assert!(found.is_some(), "no notice for {part}: {notices}");
