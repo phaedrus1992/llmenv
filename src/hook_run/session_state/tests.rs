@@ -143,6 +143,34 @@ fn a_failed_prune_is_an_agent_notice() {
     );
 }
 
+/// #4226: a folder that refuses every removal gives one notice with the count, and the log keeps
+/// each file.
+#[cfg(unix)]
+#[test]
+fn several_failed_prunes_give_one_notice_with_the_count() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new().expect("test");
+    let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
+    for n in 0..4 {
+        let stale = dir.path().join(format!("prune-4226-{n}.json"));
+        std::fs::write(&stale, "{}").expect("test");
+        filetime::set_file_mtime(&stale, filetime::FileTime::from_system_time(old)).expect("test");
+    }
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).expect("test");
+
+    prune_stale_json_files_with(dir.path(), 7, AgeSource::MtimeOnly);
+
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).expect("test");
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("prune-4226-"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{notices}");
+    assert!(ours[0].contains("4 state entries"), "{}", ours[0]);
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_fresh_link_to_an_old_file_is_kept() {
