@@ -4,7 +4,10 @@
 //! another program. A reader that refuses the file leaves the commands that would fix it unable
 //! to run. A reader instead takes the file time as the value, which is a close
 //! estimate of the last write, and says so in one notice. The next write of the file saves the
-//! value, so the repair needs no command. A read that is only a read does not write.
+//! value, so the repair needs no command. A read that is only a read does not write the record.
+//! A record that nothing saves again keeps its bad value, so a marker file in the state folder
+//! keeps the notice to once for each value. Only a process that delivers its notices makes the
+//! marker, so a status line render cannot use up the notice (#4229).
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -57,9 +60,129 @@ pub(crate) fn heal_stored_field(
             path.display()
         ),
     };
-    crate::agent_notice::record_logged(notice);
+    // A process that does not deliver notices records one for itself and makes no marker, so the
+    // next hook run still shows it.
+    if !crate::agent_notice::delivers() || first_notice(path, field, value) {
+        crate::agent_notice::record_logged(notice);
+    } else {
+        tracing::debug!(path = %path.display(), field, "a healed timestamp was noticed before");
+    }
     *value = healed;
     true
+}
+
+/// How long a marker stays. A record that is saved heals for good, so its marker is then dead.
+const MARKER_DAYS: u64 = 30;
+
+/// Whether this is the first time that `path` shows `value` in `field`. A marker file in the
+/// `heal-seen` folder of the state folder keeps the answer across processes, so a record that
+/// nothing saves again gives one notice, not one for each hook run. The marker also names the
+/// modification time of the record, so a program that writes the same bad value again gets a new
+/// notice. A marker that cannot be made gives a notice, because a repeated notice costs less than
+/// a hidden one.
+fn first_notice(path: &Path, field: &str, value: &str) -> bool {
+    let Some(state_dir) = state_dir_of(path) else {
+        return true;
+    };
+    let dir = state_dir.join("heal-seen");
+    let modified = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    match make_marker(&dir, &marker_name(path, field, value, modified)) {
+        Ok(first) => first,
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), "cannot keep the heal marker: {e}");
+            true
+        }
+    }
+}
+
+/// The state folder of a task or session file: `<state>/tasks/<file>` and
+/// `<state>/tasks/sessions/<file>`. `None` for a path that has neither layout, or that is not
+/// absolute, so no marker is made in the current folder.
+fn state_dir_of(path: &Path) -> Option<&Path> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let records = path.parent()?;
+    let name = |dir: &Path| dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+    let tasks = if name(records).as_deref() == Some("sessions") {
+        records.parent()?
+    } else {
+        records
+    };
+    if name(tasks).as_deref() != Some("tasks") {
+        return None;
+    }
+    tasks.parent()
+}
+
+/// The name of the marker for one bad value of one field of one record, at one modification time.
+fn marker_name(path: &Path, field: &str, value: &str, modified: Option<SystemTime>) -> String {
+    use sha2::{Digest, Sha256};
+    let nanos = modified
+        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let mut hasher = Sha256::new();
+    for part in [
+        path.as_os_str().as_encoded_bytes(),
+        field.as_bytes(),
+        value.as_bytes(),
+        &nanos.to_le_bytes(),
+    ] {
+        // The length keeps ("ab", "c") apart from ("a", "bc").
+        hasher.update(part.len().to_le_bytes());
+        hasher.update(part);
+    }
+    hex::encode(&hasher.finalize()[..16])
+}
+
+/// Make the marker `name` in `dir`. `true` when it is new. Markers older than [`MARKER_DAYS`] are
+/// removed when a new one is made, so the folder stays small.
+fn make_marker(dir: &Path, name: &str) -> std::io::Result<bool> {
+    crate::paths::create_dir_owner_only(dir).map_err(std::io::Error::other)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    crate::paths::refuse_symlink(&mut options);
+    match options.open(dir.join(name)) {
+        Ok(_) => {
+            prune_markers(dir);
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Remove the markers in `dir` that are older than [`MARKER_DAYS`]. A marker that cannot be
+/// removed is logged.
+fn prune_markers(dir: &Path) {
+    let max_age = Duration::from_secs(MARKER_DAYS * 86_400);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > max_age);
+        if old
+            && let Err(e) = std::fs::remove_file(entry.path())
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                "cannot remove the old heal marker {}: {e}",
+                entry.path().display()
+            );
+        }
+    }
 }
 
 /// Where a healed time comes from.
@@ -98,8 +221,11 @@ fn file_time(path: &Path, now: SystemTime) -> (String, Source) {
 mod tests {
     use super::*;
 
+    /// A record file under `<dir>/tasks`, so the marker folder of the heal is under `dir` too.
     fn file_with_time(dir: &Path, name: &str, secs_ago: u64) -> std::path::PathBuf {
-        let path = dir.join(name);
+        let folder = dir.join("tasks");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
         std::fs::write(&path, b"{}").unwrap();
         let when = SystemTime::now() - Duration::from_secs(secs_ago);
         std::fs::File::open(&path)
@@ -223,10 +349,11 @@ mod tests {
     /// read in the same process adds no second notice.
     #[test]
     fn a_repeat_read_of_a_file_with_no_usable_time_gives_one_notice() {
-        let path = Path::new("/llmenv-test/heal-repeat.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tasks").join("heal-repeat.json");
         for _ in 0..3 {
             let mut value = "bad".to_string();
-            heal_stored_field(&mut value, "created_at", "task 'heal-repeat'", path);
+            heal_stored_field(&mut value, "created_at", "task 'heal-repeat'", &path);
         }
         let notices = crate::agent_notice::current().unwrap_or_default();
         let count = notices.matches("task 'heal-repeat'").count();
@@ -247,5 +374,143 @@ mod tests {
             &path
         ));
         crate::agent_notice::assert_noticed(&["task 'heal-e'", "ahead of the clock"]);
+    }
+
+    /// #4229: a record that nothing saves again gives one notice for each value, across processes.
+    #[test]
+    fn a_marker_keeps_the_notice_to_once_for_one_value_of_one_field() {
+        let state = tempfile::tempdir().unwrap();
+        let record = file_with_time(state.path(), "t.json", 100);
+        assert!(first_notice(&record, "created_at", "bad"));
+        assert!(
+            !first_notice(&record, "created_at", "bad"),
+            "same value, same field"
+        );
+        assert!(first_notice(&record, "updated_at", "bad"), "another field");
+        assert!(
+            first_notice(&record, "created_at", "worse"),
+            "another value"
+        );
+        let other = file_with_time(state.path(), "u.json", 100);
+        assert!(first_notice(&other, "created_at", "bad"), "another record");
+    }
+
+    /// A program that writes the same bad value again changes the modification time, so the
+    /// notice shows again.
+    #[test]
+    fn the_same_bad_value_written_again_gives_a_new_notice() {
+        let state = tempfile::tempdir().unwrap();
+        let record = file_with_time(state.path(), "t.json", 100);
+        assert!(first_notice(&record, "created_at", "bad"));
+        assert!(!first_notice(&record, "created_at", "bad"));
+        let later = SystemTime::now() - Duration::from_secs(10);
+        std::fs::File::open(&record)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(first_notice(&record, "created_at", "bad"));
+    }
+
+    /// The marker folder is in the state folder for a task file and for a session file.
+    #[test]
+    fn the_state_folder_comes_from_a_task_or_a_session_path() {
+        let state = tempfile::tempdir().unwrap();
+        let root = state.path();
+        assert_eq!(state_dir_of(&root.join("tasks").join("t.json")), Some(root));
+        assert_eq!(
+            state_dir_of(&root.join("tasks").join("sessions").join("s.json")),
+            Some(root)
+        );
+        assert_eq!(state_dir_of(&root.join("other").join("t.json")), None);
+        assert_eq!(
+            state_dir_of(Path::new("tasks/t.json")),
+            None,
+            "a relative path"
+        );
+        assert_eq!(state_dir_of(Path::new("t.json")), None);
+    }
+
+    #[test]
+    fn a_session_file_puts_its_marker_in_the_state_folder() {
+        let state = tempfile::tempdir().unwrap();
+        let sessions = state.path().join("tasks").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let record = sessions.join("s.json");
+        std::fs::write(&record, "{}").unwrap();
+        assert!(first_notice(&record, "started_at", "bad"));
+        assert!(state.path().join("heal-seen").is_dir());
+        assert!(!state.path().join("tasks").join("heal-seen").exists());
+    }
+
+    #[test]
+    fn a_record_with_no_state_folder_always_gives_a_notice() {
+        assert!(first_notice(Path::new("t.json"), "created_at", "bad"));
+        assert!(first_notice(Path::new("t.json"), "created_at", "bad"));
+    }
+
+    #[test]
+    fn the_marker_name_keeps_the_parts_apart() {
+        let record = Path::new("/s/tasks/t.json");
+        assert_ne!(
+            marker_name(record, "ab", "c", None),
+            marker_name(record, "a", "bc", None)
+        );
+    }
+
+    #[test]
+    fn a_new_marker_removes_the_markers_that_are_too_old() {
+        let state = tempfile::tempdir().unwrap();
+        let record = file_with_time(state.path(), "t.json", 100);
+        assert!(first_notice(&record, "created_at", "old"));
+        let dir = state.path().join("heal-seen");
+        let old = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let long_ago = SystemTime::now() - Duration::from_secs((MARKER_DAYS + 1) * 86_400);
+        std::fs::File::open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        assert!(first_notice(&record, "created_at", "new"));
+        assert!(!old.exists(), "the old marker goes");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    /// #4229: in a process that delivers notices, a second process heals the value and stays quiet.
+    #[test]
+    fn a_second_process_heals_the_value_and_stays_quiet() {
+        crate::agent_notice::mark_delivering();
+        let state = tempfile::tempdir().unwrap();
+        let record = file_with_time(state.path(), "t-4229.json", 3600);
+        let mut value = "yesterday".to_string();
+        assert!(heal_stored_field(
+            &mut value,
+            "created_at",
+            "task 't-4229'",
+            &record
+        ));
+        let first = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            first.contains("task 't-4229'"),
+            "the first process notices: {first}"
+        );
+        // A new process has an empty in-process list. The marker is what it sees.
+        crate::agent_notice::forget_containing("task 't-4229'");
+        let mut again = "yesterday".to_string();
+        assert!(heal_stored_field(
+            &mut again,
+            "created_at",
+            "task 't-4229'",
+            &record
+        ));
+        assert_ne!(again, "yesterday", "the value still heals");
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            !notices.contains("task 't-4229'"),
+            "no second notice: {notices}"
+        );
     }
 }

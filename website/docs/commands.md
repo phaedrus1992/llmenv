@@ -693,6 +693,9 @@ Only when the open session has no match does the search cover the whole project.
   one notice names the file, the field, the bad value, and the new value. The next write of the task, such as
   `task note` or `task done`, saves the new value, so no repair command is needed. A command that only reads,
   such as `task ls` or the status line, does not write the file.
+  The notice shows once for each bad value, across runs.
+  A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
+  Only a hook run makes a marker, so a status line render cannot use up the notice.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
   (alias `--active`) drops completed tasks; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current

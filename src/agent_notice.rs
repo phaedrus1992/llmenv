@@ -46,6 +46,22 @@ fn clean(text: &str) -> String {
     }
 }
 
+/// Set once in a process whose notices reach the agent: a hook run. A detached child delivers
+/// through the spool instead.
+static DELIVERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say that this process shows its notices to the agent. A hook run calls it at its start (#4229).
+pub(crate) fn mark_delivering() {
+    DELIVERING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether a notice raised in this process reaches the agent: in a hook run, or in a detached child
+/// that spools. The status line and `llmenv task` commands do not, so a notice that they raise is
+/// gone at exit (#4229).
+pub(crate) fn delivers() -> bool {
+    DELIVERING.load(std::sync::atomic::Ordering::SeqCst) || spool::active()
+}
+
 /// The notices of one process, in the order they were first raised.
 #[derive(Debug)]
 pub(crate) struct NoticeList {
