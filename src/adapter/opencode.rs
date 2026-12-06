@@ -17,6 +17,7 @@ use crate::merge::MergedManifest;
 pub struct OpencodeAdapter;
 
 mod hook_bridge;
+mod hook_entries;
 mod models;
 mod permissions;
 mod plugin_parse;

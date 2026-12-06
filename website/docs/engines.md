@@ -38,6 +38,15 @@ Two entries are the same hook when they are equal except for `timeout`, `onFailu
 A key such as `if`, `async`, or `type` makes a second hook.
 The hook is written once, with the keys of the `native_hooks` entry, on Claude Code and on Crush.
 When the rendered hook has `onFailure: block` and the entry has no `onFailure`, the hook keeps `block`.
+(added in v3.14.2) The opencode hook table keeps one entry for the same event, matcher, and command.
+A matcher that is missing, empty, or `*` selects every call, so those three are one matcher.
+The first entry decides the timeout.
+When a repeat is fail-closed, the kept entry fails closed and takes the longer timeout.
+This covers a hook from the config, a hook from a plugin `hooks.json`, and the built-in hooks.
+On Claude Code, a hook that you wrote by hand in `settings.json` is replaced on the next render when llmenv renders a hook with the same event, matcher, and commands in another shape.
+The matcher is compared as text, so `Bash|Write` and `Write|Bash` are two matchers.
+Your copy loses its own extra keys, such as `if` or `async`.
+To keep your own copy, give it another matcher or another command.
 
 A feature with only layer 1 is considered incomplete — there is always some
 platform-specific need (a Claude-only permission grammar, a Codex-only hook

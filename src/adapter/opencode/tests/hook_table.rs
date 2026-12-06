@@ -197,3 +197,86 @@ fn materialize_shim_gates_the_shell_and_file_tools_with_the_tmp_guard() {
         assert!(matcher.split('|').any(|t| t == tool), "{tool} in {matcher}");
     }
 }
+
+fn command_hook(command: &str, matcher: Option<&str>, timeout: Option<u32>) -> crate::config::Hook {
+    crate::config::Hook {
+        event: "PreToolUse".into(),
+        matcher: matcher.map(str::to_string),
+        handler: crate::config::HookHandler {
+            kind: crate::config::HookHandlerKind::Command,
+            command: Some(command.into()),
+            tool: None,
+            on_failure: None,
+            timeout,
+        },
+        bundle_origin: None,
+    }
+}
+
+fn written_hooks(manifest: &MergedManifest) -> Vec<serde_json::Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    OpencodeAdapter.materialize(manifest, tmp.path()).unwrap();
+    let text = std::fs::read_to_string(tmp.path().join("plugin/llmenv-hooks.json")).unwrap();
+    let table: serde_json::Value = serde_json::from_str(&text).unwrap();
+    table["hooks"].as_array().unwrap().clone()
+}
+
+/// #4234: a plugin hook and a typed hook with the same event, matcher, and command reach the table
+/// as two hooks. The table keeps one, with the timeout of the first.
+#[test]
+fn a_hook_that_repeats_another_is_written_once() {
+    let mut manifest = MergedManifest::default();
+    manifest.capabilities.hooks = vec![
+        command_hook("/bin/repeat-4234.sh", Some("Bash"), Some(4)),
+        command_hook("/bin/repeat-4234.sh", Some("Bash"), Some(9)),
+    ];
+    let hooks = written_hooks(&manifest);
+    let ours: Vec<_> = hooks
+        .iter()
+        .filter(|h| h["command"] == "/bin/repeat-4234.sh")
+        .collect();
+    assert_eq!(ours.len(), 1, "{hooks:?}");
+    assert_eq!(
+        ours[0]["timeout"], 4_000,
+        "the first hook decides the timeout"
+    );
+}
+
+/// A hook that repeats a built-in guard does not run it twice, and the guard still fails closed.
+#[test]
+fn a_hook_that_repeats_a_built_in_guard_keeps_it_fail_closed() {
+    let guard = hook_command("tmp-guard --engine opencode").unwrap();
+    let matcher = crate::hook_run::tmp_guard::opencode_tools().join("|");
+    let mut manifest = MergedManifest::default();
+    manifest.capabilities.hooks = vec![command_hook(&guard, Some(&matcher), Some(2))];
+    let hooks = written_hooks(&manifest);
+    let ours: Vec<_> = hooks
+        .iter()
+        .filter(|h| h["command"] == guard.as_str())
+        .collect();
+    assert_eq!(ours.len(), 1, "{hooks:?}");
+    assert_eq!(
+        ours[0]["failClosed"], true,
+        "the repeat must not open the guard"
+    );
+    assert_eq!(
+        ours[0]["timeout"], 30_000,
+        "a short timeout on the repeat must not shorten the guard"
+    );
+}
+
+/// A hook with another matcher stays.
+#[test]
+fn a_hook_with_another_matcher_is_kept() {
+    let mut manifest = MergedManifest::default();
+    manifest.capabilities.hooks = vec![
+        command_hook("/bin/split-4234.sh", Some("Bash"), None),
+        command_hook("/bin/split-4234.sh", Some("Write"), None),
+    ];
+    let hooks = written_hooks(&manifest);
+    let count = hooks
+        .iter()
+        .filter(|h| h["command"] == "/bin/split-4234.sh")
+        .count();
+    assert_eq!(count, 2, "{hooks:?}");
+}
