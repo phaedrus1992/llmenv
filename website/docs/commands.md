@@ -1069,6 +1069,9 @@ The Stop reminder repeats that line for a session that has unfinished tasks.
 A branch alone does not count, because it does not say what the work is.
 
 llmenv removes control characters from this text before it prints the text.
+(changed in v3.14.2) It also removes invisible characters that hide text.
+These are zero-width and bidirectional marks, tag characters, variation selectors, and fillers.
+The emoji selectors stay.
 A state file from before v3.12.0 loads without these fields.
 
 ### Agent config
