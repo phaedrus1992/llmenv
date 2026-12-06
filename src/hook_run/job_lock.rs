@@ -17,14 +17,18 @@ pub(crate) fn beside(checkpoint_path: &Path) -> PathBuf {
     checkpoint_path.with_extension("lock")
 }
 
-/// The lock file of the consolidation job of the project of the current folder. The key is the
-/// project name, so two folders of one repository share it. Each run has its
-/// own checkpoint, so a lock beside the checkpoint would not stop two runs of one project. The
-/// file sits in the folder of `checkpoint_path`.
+/// The lock file of the consolidation job of the project of `cwd`. The key is the project name,
+/// so two folders of one repository share it. Each run has its own checkpoint, so a lock beside
+/// the checkpoint would not stop two runs of one project. The file sits in the folder of
+/// `checkpoint_path`.
 ///
 /// # Errors
-/// The current folder or the checkpoint folder is unknown.
-pub(crate) fn of_project(checkpoint_path: &Path, kind: JobKind) -> anyhow::Result<PathBuf> {
+/// The checkpoint folder is unknown.
+pub(crate) fn of_project(
+    checkpoint_path: &Path,
+    kind: JobKind,
+    cwd: &Path,
+) -> anyhow::Result<PathBuf> {
     use sha2::{Digest, Sha256};
     let folder = checkpoint_path.parent().ok_or_else(|| {
         anyhow::anyhow!(
@@ -34,20 +38,31 @@ pub(crate) fn of_project(checkpoint_path: &Path, kind: JobKind) -> anyhow::Resul
             kind.as_str()
         )
     })?;
-    let cwd = std::env::current_dir().map_err(|e| {
-        anyhow::anyhow!(
-            "the {} lock needs the current folder, which cannot be read: {e}. Fix: run the job \
-             from a folder that exists.",
-            kind.as_str()
-        )
-    })?;
     // The project name is the same from a subfolder and from a linked worktree. A name that cannot
     // be read falls back to the folder, and the job itself reports the cause.
     let key =
-        crate::memory::project::session_project(&cwd).unwrap_or_else(|_| cwd.display().to_string());
+        crate::memory::project::session_project(cwd).unwrap_or_else(|_| cwd.display().to_string());
     let digest = Sha256::digest(key.as_bytes());
     let short = hex::encode(digest);
     Ok(folder.join(format!("{}-{}.lock", kind.as_str(), &short[..16])))
+}
+
+/// The lock that a job of the checkpoint at `path` takes while it runs, so a resume takes the same
+/// one. A consolidation job locks its project, taken from the folder that the checkpoint
+/// recorded. Every other job locks a file beside its checkpoint.
+///
+/// # Errors
+/// The checkpoint folder is unknown.
+pub(crate) fn of_checkpoint(
+    path: &Path,
+    checkpoint: &crate::hook_run::checkpoint::Checkpoint,
+) -> anyhow::Result<PathBuf> {
+    match (checkpoint.kind, checkpoint.cwd.as_deref()) {
+        (JobKind::Consolidation, Some(cwd)) => {
+            of_project(path, JobKind::Consolidation, Path::new(cwd))
+        }
+        _ => Ok(beside(path)),
+    }
 }
 
 /// The lock at `lock` for a job of `kind`, or `None` when another job holds it.
@@ -447,10 +462,12 @@ mod tests {
         let a = of_project(
             &dir.path().join("consolidation-a.json"),
             JobKind::Consolidation,
+            dir.path(),
         );
         let b = of_project(
             &dir.path().join("consolidation-b.json"),
             JobKind::Consolidation,
+            dir.path(),
         );
         assert_eq!(a.unwrap(), b.unwrap());
     }
@@ -458,7 +475,12 @@ mod tests {
     #[test]
     fn the_project_lock_sits_in_the_checkpoint_folder_and_names_the_job() {
         let dir = tempfile::tempdir().unwrap();
-        let lock = of_project(&dir.path().join("c.json"), JobKind::Consolidation).unwrap();
+        let lock = of_project(
+            &dir.path().join("c.json"),
+            JobKind::Consolidation,
+            dir.path(),
+        )
+        .unwrap();
         assert_eq!(lock.parent().unwrap(), dir.path());
         let name = lock.file_name().unwrap().to_string_lossy().into_owned();
         assert!(
@@ -469,7 +491,7 @@ mod tests {
 
     #[test]
     fn a_checkpoint_with_no_folder_has_no_project_lock() {
-        let err = of_project(Path::new(""), JobKind::Consolidation)
+        let err = of_project(Path::new(""), JobKind::Consolidation, Path::new("/"))
             .unwrap_err()
             .to_string();
         assert!(err.contains("Fix:"), "{err}");

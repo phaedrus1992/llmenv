@@ -86,8 +86,11 @@ fn run_one_per_project(
 ) -> Result<(), Failure> {
     use crate::hook_run::checkpoint::JobKind;
     use crate::hook_run::job_lock;
+    let cwd = std::env::current_dir()
+        .map_err(|e| anyhow::anyhow!("cannot read the working directory to name the project: {e}"))
+        .map_err(at(CONFIG_NOTICE))?;
     let lock =
-        job_lock::of_project(checkpoint, JobKind::Consolidation).map_err(at(STATE_NOTICE))?;
+        job_lock::of_project(checkpoint, JobKind::Consolidation, &cwd).map_err(at(STATE_NOTICE))?;
     job_lock::run_locked(&lock, JobKind::Consolidation, Some(checkpoint), || {
         run_consolidation_at(config_path, Some(checkpoint))
     })
@@ -233,7 +236,12 @@ mod tests {
         let second = Checkpoint::new(JobKind::Consolidation, serde_json::json!({"n": 2}), None);
         let second = checkpoint::write(dir.path(), &second).unwrap().unwrap();
         assert_ne!(first, second);
-        let held = job_lock::of_project(&first, JobKind::Consolidation).unwrap();
+        let held = job_lock::of_project(
+            &first,
+            JobKind::Consolidation,
+            &std::env::current_dir().unwrap(),
+        )
+        .unwrap();
         let _holder = job_lock::take(&held, JobKind::Consolidation)
             .unwrap()
             .unwrap();

@@ -176,6 +176,9 @@ So a restarted job does not run beside a slow first job.
 The consolidation job locks one file for the project name, the same from a subfolder or a worktree.
 So two sessions that end in one project run one consolidation at a time.
 A job that stops leaves its checkpoint, and a later session starts it again.
+(added in v3.14.2) A resume takes the same lock before it counts an attempt.
+It leaves a job alone that holds the lock.
+It does not write back the checkpoint of a job that finished while the resume ran.
 When the job that holds the lock has run past its time limit, the stopped job gives one notice with the process id to stop.
 A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
 A store job or a record job removes its lock file when it finishes.
