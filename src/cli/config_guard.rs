@@ -158,43 +158,43 @@ pub(super) fn run(engine: &str) {
         .then(|| payload_cwd(&stdin_buf))
         .flatten();
 
-    for path_str in extract_hook_file_paths(&stdin_buf) {
-        // Crush joins a relative path to the working folder in the payload, and reads that file.
-        let path_str = if engine == "crush" {
-            crush_absolute(&path_str, cwd.as_deref())
-        } else {
-            path_str
-        };
-        warn_if_cached(engine, &cache_root, &path_str);
+    // One message for the call, because Crush reads the whole stdout as one JSON envelope, and a
+    // patch can name several files.
+    let warnings: Vec<String> = extract_hook_file_paths(&stdin_buf)
+        .into_iter()
+        .filter_map(|path_str| {
+            // Crush joins a relative path to the working folder in the payload, and reads that file.
+            let path_str = if engine == "crush" {
+                crush_absolute(&path_str, cwd.as_deref())
+            } else {
+                path_str
+            };
+            cached_warning(&cache_root, &path_str)
+        })
+        .collect();
+    if !warnings.is_empty() {
+        say(engine, &warnings.join("\n"));
     }
 }
 
-/// Warn the agent when `path_str` is inside the managed cache.
-fn warn_if_cached(engine: &str, cache_root: &std::path::Path, path_str: &str) {
+/// The warning for `path_str` when it is inside the managed cache, or when it cannot be read.
+fn cached_warning(cache_root: &std::path::Path, path_str: &str) -> Option<String> {
     let expanded = match paths::expand_tilde(path_str) {
         Ok(path) => path,
-        Err(e) => {
-            say(
-                engine,
-                &format!("\u{26a0} llmenv config-guard skipped: {e:#}"),
-            );
-            return;
-        }
+        Err(e) => return Some(format!("\u{26a0} llmenv config-guard skipped: {e:#}")),
     };
-    if crate::util::is_within(cache_root, &expanded) {
-        let config_path = paths::config_path()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "~/.config/llmenv/config.yaml".to_string());
-        say(
-            engine,
-            &format!(
-                "\u{26a0} llmenv: {path_str} is inside the managed cache and will be overwritten \
-                 on the next config regeneration.\n\
-                 Edit your source config instead: {config_path}\n\
-                 Then run: llmenv regenerate"
-            ),
-        );
+    if !crate::util::is_within(cache_root, &expanded) {
+        return None;
     }
+    let config_path = paths::config_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "~/.config/llmenv/config.yaml".to_string());
+    Some(format!(
+        "\u{26a0} llmenv: {path_str} is inside the managed cache and will be overwritten \
+         on the next config regeneration.\n\
+         Edit your source config instead: {config_path}\n\
+         Then run: llmenv regenerate"
+    ))
 }
 
 /// The files that a hook payload writes: `tool_input.file_path`, or each file of an opencode

@@ -239,3 +239,33 @@ fn a_crush_rename_path_is_read_as_its_file_path() {
     let raw = r#"{"tool_name":"lsp_rename","tool_input":{"path":"/tmp/x","symbol":"a"}}"#;
     assert_eq!(extract_hook_file_path(raw).as_deref(), Some("/tmp/x"));
 }
+
+/// A patch that names several cached files gives one message, so Crush reads one JSON envelope
+/// and shows every path.
+#[test]
+#[expect(clippy::unwrap_used, reason = "test code")]
+fn a_call_that_names_several_cached_files_gives_one_envelope() {
+    let root = std::path::Path::new("/cache/llmenv");
+    let warnings: Vec<String> = [
+        "/cache/llmenv/a.json",
+        "/elsewhere/b.json",
+        "/cache/llmenv/c.json",
+    ]
+    .into_iter()
+    .filter_map(|path| cached_warning(root, path))
+    .collect();
+    assert_eq!(
+        warnings.len(),
+        2,
+        "the file outside the cache has no warning"
+    );
+
+    let text = model_message("crush", &warnings.join("\n"));
+
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let context = value["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("/cache/llmenv/a.json"), "{context}");
+    assert!(context.contains("/cache/llmenv/c.json"), "{context}");
+}
