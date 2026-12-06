@@ -85,8 +85,14 @@ pub(crate) fn is_expired(
 /// newest stamp of a tree leaves such a stamp out, so one file from the year 2096 cannot keep the
 /// whole tree alive, and a fresh file beside it still counts (#4132).
 pub(crate) fn is_far_future(stamp: SystemTime) -> bool {
+    is_far_future_at(SystemTime::now(), stamp)
+}
+
+/// [`is_far_future`] against the clock `now` that the caller already holds, so a judgement that
+/// takes its own `now` uses one clock throughout (#4227).
+pub(crate) fn is_far_future_at(now: SystemTime, stamp: SystemTime) -> bool {
     stamp
-        .duration_since(SystemTime::now())
+        .duration_since(now)
         .is_ok_and(|ahead| ahead > FAR_FUTURE)
 }
 
