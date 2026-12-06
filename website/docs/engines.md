@@ -43,6 +43,9 @@ A matcher that is missing, empty, or `*` selects every call, so those three are 
 The first entry decides the timeout.
 When a repeat is fail-closed, the kept entry fails closed and takes the longer timeout.
 This covers a hook from the config, a hook from a plugin `hooks.json`, and the built-in hooks.
+(changed in v3.14.2) A `timeout` in seconds on a hook of a plugin `hooks.json` reaches the opencode hook table.
+Before, that hook ran with the default timeout.
+A `timeout` that is not a whole number of seconds is ignored with a warning.
 On Claude Code, a hook that you wrote by hand in `settings.json` is replaced on the next render when llmenv renders a hook with the same event, matcher, and commands in another shape.
 The matcher is compared as text, so `Bash|Write` and `Write|Bash` are two matchers.
 Your copy loses its own extra keys, such as `if` or `async`.

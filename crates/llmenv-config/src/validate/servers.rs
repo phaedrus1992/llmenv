@@ -26,19 +26,30 @@ pub(super) fn validate_mcp_servers(mcps: &[McpServer]) -> Result<(), ValidateErr
     Ok(())
 }
 
-/// The field that the transport needs. The match names every transport, so a new transport
-/// fails to compile here until it states what it needs.
+/// The field that the transport needs, and no field that the transport drops. The match names
+/// every transport, so a new transport fails to compile here until it states what it needs.
 fn validate_transport(m: &McpServer) -> Result<(), ValidateError> {
+    let ignored = |key: &'static str| {
+        Err(ValidateError::McpKeyIgnoredByTransport {
+            mcp: m.name.clone(),
+            key,
+            transport: format!("{:?}", m.transport).to_lowercase(),
+        })
+    };
     match m.transport {
         McpTransport::Stdio if m.command.is_none() => {
             Err(ValidateError::McpStdioMissingCommand(m.name.clone()))
         }
+        McpTransport::Stdio if m.url.is_some() => ignored("url"),
         McpTransport::Http | McpTransport::Sse if m.url.is_none() => {
             Err(ValidateError::McpRemoteMissingUrl(
                 m.name.clone(),
                 format!("{:?}", m.transport).to_lowercase(),
             ))
         }
+        McpTransport::Http | McpTransport::Sse if m.command.is_some() => ignored("command"),
+        McpTransport::Http | McpTransport::Sse if !m.args.is_empty() => ignored("args"),
+        McpTransport::Http | McpTransport::Sse if !m.env.is_empty() => ignored("env"),
         McpTransport::Stdio | McpTransport::Http | McpTransport::Sse => Ok(()),
     }
 }
@@ -205,7 +216,8 @@ mod tests {
     }
 
     proptest! {
-        /// A transport is accepted iff the field it needs is set.
+        /// A transport is accepted iff the field it needs is set and the field of the other
+        /// transport is not (#4228). The server has no args and no env, so those keys do not enter.
         #[test]
         fn a_transport_needs_exactly_its_own_field(
             transport in transport(),
@@ -214,8 +226,8 @@ mod tests {
         ) {
             let m = McpServer { transport, command: command.clone(), url: url.clone(), ..server("a") };
             let needed = match transport {
-                McpTransport::Stdio => command.is_some(),
-                McpTransport::Http | McpTransport::Sse => url.is_some(),
+                McpTransport::Stdio => command.is_some() && url.is_none(),
+                McpTransport::Http | McpTransport::Sse => url.is_some() && command.is_none(),
             };
             prop_assert_eq!(validate_transport(&m).is_ok(), needed);
         }
