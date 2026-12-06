@@ -72,6 +72,8 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
             );
         }
     };
+    // One notice for the read, not one for each file that is skipped (#4226).
+    let mut failures = crate::agent_notice::Batch::new(skipped_notice);
     // A fixed order, so the first problem is the same on every run.
     let mut entries: Vec<_> = entries.collect();
     entries.sort_by_key(|e| e.as_ref().ok().map(std::fs::DirEntry::path));
@@ -83,7 +85,7 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
                     .context(format!("reading an entry of tasks dir {}", dir.display())));
             }
             Err(e) => {
-                read.skip(skip_entry(&dir, &e));
+                read.skip(skip_entry(&dir, &e, &mut failures));
                 continue;
             }
         };
@@ -102,67 +104,80 @@ fn read_tasks_counted(state_dir: &Path, policy: UnreadablePolicy) -> anyhow::Res
                 if policy == UnreadablePolicy::Fail {
                     return Err(e.context(format!("reading task file {}", path.display())));
                 }
-                read.skip(skip_unreadable_file(&path, &e));
+                read.skip(skip_unreadable_file(&path, &e, &mut failures));
             }
             // The message names the file, so no more context is added.
             Err(e) if policy == UnreadablePolicy::Fail => return Err(e),
-            Err(e) => read.skip(skip_task_file(&path, &e)),
+            Err(e) => read.skip(skip_task_file(&path, &e, &mut failures)),
         }
     }
     Ok(read)
 }
 
-/// Log and notice a directory entry that cannot be read. Returns the problem for the count.
-fn skip_entry(dir: &Path, e: &std::io::Error) -> String {
-    tracing::warn!(
-        error = %e,
-        dir = %dir.display(),
-        "skipping unreadable directory entry"
+/// The one notice for the entries of the tasks folder that a read skipped (#4226). The example is
+/// a path, never an error chain: the log lists each entry with its cause (#3507).
+fn skipped_notice(count: usize, example: &str) -> String {
+    let (entries, are) = if count == 1 {
+        ("entry", "is")
+    } else {
+        ("entries", "are")
+    };
+    format!(
+        "llmenv skipped {count} {entries} of the tasks folder that cannot be read, so those tasks \
+         {are} missing from task lists and resume. The first is {example}, and the llmenv log \
+         lists each one. Fix: check the permissions of the folder and the files, or remove a file \
+         that llmenv did not write."
+    )
+}
+
+/// Count a directory entry that cannot be read. Returns the problem for the count.
+fn skip_entry(dir: &Path, e: &std::io::Error, failures: &mut crate::agent_notice::Batch) -> String {
+    failures.add(
+        format!("skipping an unreadable entry in {}: {e}", dir.display()),
+        format!("an entry in {}", dir.display()),
     );
-    crate::agent_notice::record(crate::util::strip_unsafe_chars(&format!(
-        "llmenv skipped an unreadable entry in {}: {e}. Fix: check the directory's permissions.",
-        dir.display()
-    )));
     format!("an unreadable entry in {}: {e}", dir.display())
 }
 
-/// Log and notice a task file that cannot be read from disk. Returns the problem for the count.
-fn skip_unreadable_file(path: &Path, e: &anyhow::Error) -> String {
-    tracing::error!(
-        error = %e,
-        path = %path.display(),
-        "skipping unreadable task file"
-    );
-    // A refused read (a FIFO, a file past the cap, or not UTF-8) is not a permission
-    // problem, so its fix differs.
-    let refused = matches!(
+/// Count a task file that cannot be read from disk. Returns the problem for the count.
+fn skip_unreadable_file(
+    path: &Path,
+    e: &anyhow::Error,
+    failures: &mut crate::agent_notice::Batch,
+) -> String {
+    // A refused read (a FIFO, a file past the cap, or not UTF-8) is not a permission problem, so
+    // the class in the example differs (#1112).
+    let class = if matches!(
         e.downcast_ref::<std::io::Error>(),
         Some(io) if io.kind() == std::io::ErrorKind::InvalidData
-    );
-    let fix = if refused {
-        "remove the file, or replace it with a task file that llmenv wrote"
+    ) {
+        "a file that is not a task file"
     } else {
-        "check the file's permissions"
+        "a file that cannot be opened"
     };
-    crate::agent_notice::record(crate::util::strip_unsafe_chars(&format!(
-        "llmenv skipped the unreadable task file {}: {e}. The task is missing from \
-         task lists and resume. Fix: {fix}.",
-        path.display()
-    )));
+    failures.add(
+        format!(
+            "skipping the unreadable task file {}: {}",
+            path.display(),
+            crate::util::strip_unsafe_chars(&format!("{e:#}"))
+        ),
+        format!("{} ({class})", path.display()),
+    );
     format!("{}: {e}", path.display())
 }
 
-/// Log and notice a task file that read but did not parse or validate. Returns the problem for
-/// the count.
-fn skip_task_file(path: &Path, e: &anyhow::Error) -> String {
+/// Count a task file that read but did not parse or validate. Returns the problem for the count.
+fn skip_task_file(
+    path: &Path,
+    e: &anyhow::Error,
+    failures: &mut crate::agent_notice::Batch,
+) -> String {
     // The full chain names the cause, such as an unreadable created_at and its fix.
     let cause = crate::util::strip_unsafe_chars(&format!("{e:#}"));
-    tracing::error!(error = %cause, path = %path.display(), "skipping task file");
-    crate::agent_notice::record(format!(
-        "llmenv skipped the task file {}: {cause}. The task is missing from task \
-         lists and resume.",
-        path.display()
-    ));
+    failures.add(
+        format!("skipping the task file {}: {cause}", path.display()),
+        format!("{} (a file that is not valid task JSON)", path.display()),
+    );
     format!("{}: {cause}", path.display())
 }
 
@@ -291,6 +306,33 @@ mod tests {
         assert_eq!(read.skipped, 2);
         let problem = read.first_problem.expect("a first problem");
         assert!(problem.contains(&first.display().to_string()), "{problem}");
+    }
+
+    /// #4226: several task files that cannot be read give one notice with the count. The log
+    /// keeps each file, and the notice holds no error text.
+    #[test]
+    fn several_skipped_task_files_give_one_notice_with_the_count() {
+        let dir = TempDir::new().expect("test");
+        std::fs::create_dir_all(tasks_dir(dir.path())).expect("test");
+        for n in 0..4 {
+            let file = tasks_dir(dir.path()).join(format!("job-4226-{n}.json"));
+            std::fs::write(file, "{ not json cause-4226").expect("test");
+        }
+        let read = try_list_tasks_counted(dir.path()).expect("lenient read");
+        assert_eq!(read.skipped, 4);
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("job-4226-"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(ours[0].contains("skipped 4 entries"), "{}", ours[0]);
+        assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+        assert!(
+            !ours[0].contains("cause-4226"),
+            "no error text: {}",
+            ours[0]
+        );
     }
 
     #[test]

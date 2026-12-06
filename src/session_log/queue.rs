@@ -254,6 +254,8 @@ fn drain_with(
 fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
     let dir = checkpoint::dir_path(state_dir);
     let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
+    // One notice for each outcome of the pass, not one for each corrupt file (#4226).
+    let mut corrupt = CorruptJobs::new();
     for entry in checkpoint::list(state_dir) {
         match entry {
             Entry::Ready(path, checkpoint) => {
@@ -267,7 +269,7 @@ fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)
                     dir.display()
                 ));
             }
-            Entry::Unreadable(path, reason) => drop_corrupt(&path, &reason),
+            Entry::Unreadable(path, reason) => corrupt.drop_file(&path, &reason),
         }
     }
     // A record whose time cannot be read sorts last. It is still recorded, and the file order
@@ -283,19 +285,59 @@ fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)
         .collect())
 }
 
-/// Remove a job file that cannot be read, and tell the agent that its record is lost.
-fn drop_corrupt(path: &Path, reason: &str) {
-    match checkpoint::complete(path) {
-        Ok(()) => crate::agent_notice::record_logged(format!(
-            "llmenv: removed the queued session log record {} because it cannot be read: {reason}. \
-             That record is lost. Fix: none is needed.",
-            path.display()
-        )),
-        Err(e) => crate::agent_notice::record_logged(format!(
-            "llmenv: the queued session log record {} cannot be read ({reason}) and its job file \
-             cannot be removed ({e:#}). Fix: run `llmenv doctor` to check the state folder.",
-            path.display()
-        )),
+/// The one notice for the queued job files that were removed because they cannot be read (#4226).
+/// The example is a path, because the notice spools to another project (#3507).
+fn corrupt_removed_notice(count: usize, example: &str) -> String {
+    let (records, are) = if count == 1 {
+        ("record", "is")
+    } else {
+        ("records", "are")
+    };
+    format!(
+        "llmenv: removed {count} queued session log {records} that cannot be read, so the \
+         {records} {are} lost. The first is {example}, and the llmenv log lists each one. Fix: run \
+         `llmenv doctor` to check the state folder."
+    )
+}
+
+/// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
+fn corrupt_stuck_notice(count: usize, example: &str) -> String {
+    let files = if count == 1 { "file" } else { "files" };
+    format!(
+        "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
+         The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
+         check the state folder."
+    )
+}
+
+/// The job files of one pass that cannot be read. Each outcome gives one notice when the value is
+/// dropped, with the count and the first path. The log keeps each file with its cause.
+struct CorruptJobs {
+    removed: crate::agent_notice::Batch,
+    stuck: crate::agent_notice::Batch,
+}
+
+impl CorruptJobs {
+    fn new() -> Self {
+        Self {
+            removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
+            stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
+        }
+    }
+
+    /// Remove a job file that cannot be read, and count it. Its record is lost.
+    fn drop_file(&mut self, path: &Path, reason: &str) {
+        let example = path.display().to_string();
+        match checkpoint::complete(path) {
+            Ok(()) => self.removed.add(
+                format!("removed the queued session log record {example}: {reason}"),
+                example,
+            ),
+            Err(e) => self.stuck.add(
+                format!("the queued session log record {example} cannot be read ({reason}) and its job file cannot be removed: {e:#}"),
+                example,
+            ),
+        }
     }
 }
 

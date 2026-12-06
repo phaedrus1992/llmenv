@@ -26,6 +26,21 @@ pub(crate) const MAX_TAG_LEN: usize = 64;
 /// `Action::RecallTag` per turn (#1035).
 pub(crate) const MAX_TAGS_PER_SOURCE: usize = 64;
 
+/// The one notice for the tags that a source drops (#4226). The example is the first dropped tag,
+/// which is the user's own text from a config file or a variable.
+fn dropped_tags_notice(count: usize, example: &str) -> String {
+    let (tags, is) = if count == 1 {
+        ("tag", "is")
+    } else {
+        ("tags", "are")
+    };
+    format!(
+        "llmenv: {count} {tags} {is} dropped, because a tag uses only letters, digits, - and _, \
+         up to {MAX_TAG_LEN} bytes. The first is {example}, and the llmenv log lists each one. \
+         Fix: rename or shorten the {tags}."
+    )
+}
+
 /// Drop tags that fail [`is_valid_tag_charset`] or exceed [`MAX_TAG_LEN`],
 /// then cap the remainder to [`MAX_TAGS_PER_SOURCE`] — logging a warning
 /// naming each rejected tag and any overflow. `source` labels the origin in
@@ -38,21 +53,24 @@ pub(crate) fn sanitize_tags(raw: Vec<String>, source: &str) -> Vec<String> {
     // only when it is recorded, and the file layer logs only at error level, so a warning would
     // reach no one (#1345, #3217).
     let mut valid = Vec::with_capacity(raw.len());
+    // One notice for the source, not one for each tag that it drops (#4226).
+    let mut dropped = crate::agent_notice::Batch::new(dropped_tags_notice);
     for tag in raw {
         if !is_valid_tag_charset(&tag) {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: {source} tag {tag:?} is dropped, because only letters, digits, - and _ \
-                 are allowed. Fix: rename the tag to use only those characters."
-            ));
+            dropped.add(
+                format!("{source} tag {tag:?} is dropped, because only letters, digits, - and _ are allowed"),
+                format!("{tag:?} of {source}"),
+            );
         } else if tag.len() > MAX_TAG_LEN {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: {source} tag {tag:?} is dropped, because it is over {MAX_TAG_LEN} bytes. \
-                 Fix: shorten the tag."
-            ));
+            dropped.add(
+                format!("{source} tag {tag:?} is dropped, because it is over {MAX_TAG_LEN} bytes"),
+                format!("{tag:?} of {source}"),
+            );
         } else {
             valid.push(tag);
         }
     }
+    drop(dropped);
     if valid.len() > MAX_TAGS_PER_SOURCE {
         crate::agent_notice::record_logged(format!(
             "llmenv: {source} has {} tags, over the cap of {MAX_TAGS_PER_SOURCE}. Only the first \
@@ -104,6 +122,32 @@ mod notice_tests {
         let kept = sanitize_tags(vec!["bad tag-3217-charset".into()], "src-3217-charset");
         assert!(kept.is_empty());
         assert_noticed(&["bad tag-3217-charset", "src-3217-charset"]);
+    }
+
+    /// #4226: several tags that a source drops give one notice with the count and the first tag.
+    #[test]
+    fn several_dropped_tags_give_one_notice_with_the_count() {
+        let raw = vec![
+            "bad one-4226".to_string(),
+            "bad two-4226".to_string(),
+            "x".repeat(MAX_TAG_LEN + 1),
+            "good".to_string(),
+        ];
+        let kept = sanitize_tags(raw, "src-4226");
+        assert_eq!(kept, vec!["good".to_string()]);
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("src-4226"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(ours[0].contains("3 tags are dropped"), "{}", ours[0]);
+        assert!(
+            ours[0].contains("bad one-4226"),
+            "the first tag: {}",
+            ours[0]
+        );
+        assert!(ours[0].contains("Fix:"), "{}", ours[0]);
     }
 
     /// A tag over the length limit is named, with a fix.

@@ -525,3 +525,36 @@ fn a_job_dropped_after_three_failures_leaves_no_lock_file() {
     assert!(!job.exists());
     assert!(!crate::hook_run::job_lock::beside(&job).exists());
 }
+
+/// #4226: several job files that cannot be read give one notice with the count.
+#[test]
+fn several_corrupt_job_files_give_one_notice_with_the_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = checkpoint::dir_path(dir.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    for n in 0..3 {
+        std::fs::write(
+            folder.join(format!("corrupt-4226-{n}.json")),
+            "{ not json cause-4226",
+        )
+        .unwrap();
+    }
+    pending_records(dir.path()).unwrap();
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("corrupt-4226-"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{notices}");
+    assert!(
+        ours[0].contains("removed 3 queued session log records"),
+        "{}",
+        ours[0]
+    );
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+    assert!(
+        !ours[0].contains("cause-4226"),
+        "no error text: {}",
+        ours[0]
+    );
+}

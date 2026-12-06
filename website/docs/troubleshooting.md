@@ -413,6 +413,17 @@ A hook's stderr never reaches the agent, so llmenv puts a short notice in the ho
 it drops something the agent depends on.
 Each notice starts with `llmenv:` and appears once per hook run.
 
+(added in v3.14.2) A pass that works many items gives one notice with the count and the first item.
+It does not give one notice for each item.
+This covers the clean-up of the state folder and the read of the tasks folder.
+It covers the queued transcript files that cannot be read.
+It covers the memory actions of one hook, the global topics of one turn, and the tags that a source drops too.
+The first item is a path, and holds no error text.
+The notice for the memory actions of a hook names the first cause, because that hook is not spooled to another project.
+For the tasks folder it names the kind of file too.
+The notice for the global topics names every topic that failed.
+The llmenv log lists each item with its cause.
+
 - `memory <event> skipped: <reason>` — the memory step of the hook failed, for example a bad tag
   or an MCP error. Read the reason, then run `llmenv doctor` for MCP health.
 - `a memory recall call failed, so its records were not sent.` — one recall call to the memory
