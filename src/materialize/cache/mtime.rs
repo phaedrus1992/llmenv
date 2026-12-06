@@ -437,6 +437,9 @@ mod tests {
 mod heal_tests;
 
 #[cfg(test)]
+mod trusted_stamp_props;
+
+#[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod trusted_stamp_tests {
     use super::*;
