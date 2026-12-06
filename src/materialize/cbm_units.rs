@@ -76,7 +76,11 @@ pub(crate) fn scan_units_with(
     source: AgeSource,
     now: SystemTime,
 ) -> anyhow::Result<Option<Vec<Unit>>> {
-    let Some(entries) = crate::paths::read_dir_optional(dir)? else {
+    // The folder is llmenv's own. One that cannot be read is set to 0700, so one such folder does
+    // not keep every index unit in it (#4200, #4225).
+    let Some(entries) = crate::materialize::cache::read_dir_healing(dir)
+        .with_context(|| format!("cannot list {}", dir.display()))?
+    else {
         return Ok(None);
     };
     let mut databases: BTreeMap<Vec<u8>, Vec<PathBuf>> = BTreeMap::new();
@@ -169,6 +173,32 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::*;
+
+    /// #4225: an index folder that cannot be read is set to 0700 and listed, so its units are
+    /// judged. Before, the listing failed and no unit in the folder was ever removed.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_index_folder_is_healed_and_its_units_are_judged() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("codebase-memory");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("repo-a.db"), b"x").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let units = scan_units_with(
+            &folder,
+            Duration::from_secs(7 * 86_400),
+            AgeSource::MtimeOnly,
+            SystemTime::now(),
+        )
+        .unwrap()
+        .unwrap();
+
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert_eq!(units.len(), 1);
+    }
 
     /// #4227: a far-future file does not keep its unit, and a file five days ahead still does.
     /// The stamps are judged by the change time, so a clock eight days on ages the far file.

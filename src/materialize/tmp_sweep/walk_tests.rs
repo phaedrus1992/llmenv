@@ -70,3 +70,31 @@ fn a_far_future_file_is_judged_by_its_change_time() {
     assert_eq!(days, 8, "the far file ages from its change time");
     assert_eq!(scan.kept, 1);
 }
+
+/// #4225: a split root that cannot be read is set to 0700 and listed, so the entries in it are
+/// judged and no failure is recorded.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_split_root_is_healed_and_its_entries_are_judged() {
+    use super::claude_root::scan_split_root;
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let split = root.path().join("claude-4225");
+    std::fs::create_dir(&split).unwrap();
+    let child = split.join("old.txt");
+    std::fs::write(&child, b"x").unwrap();
+    let old = SystemTime::now() - Duration::from_secs(3 * 86_400);
+    std::fs::File::open(&child)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    std::fs::set_permissions(&split, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut scan = Scan::default();
+    scan_split_root(&split, rule(), &[], SystemTime::now(), &mut scan);
+
+    let mode = std::fs::metadata(&split).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "the root is healed: {mode:o}");
+    assert!(scan.failed.is_empty(), "{:?}", scan.failed);
+    assert_eq!(scan.stale.len(), 1, "the old entry is judged stale");
+}
