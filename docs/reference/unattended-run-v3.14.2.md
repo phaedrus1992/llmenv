@@ -58,6 +58,8 @@ Tasks and config:
 | --- | --- | --- |
 | #4228 | partial | `deny_unknown_fields` on the user structs and the engine-specific keys need an owner policy. |
 | #4227 | partial | The 30 day limit for a session log and a state file needs an owner decision. |
+| #4238 | blocked | A read-only command changes the mode of an unreadable folder: add a heal mode, or document it. |
+| #4239 | blocked | An unreadable bundle subfolder stops the merge: skip it or fail with its name. |
 | #4230 | blocked | Owner decision: heal `last_activity` or keep the cannot-tell refusal. |
 | #4132 | blocked | An unhealable unreadable folder needs a design, because skipping it fails open. |
 | #4073 | blocked | A CI rerun on `release/4.x`, which the run cannot trigger. |
@@ -112,6 +114,6 @@ Not fully covered:
 ## What the user must do
 
 1. Unlock the signer, so the commits can be re-signed.
-2. Reply on #4228, #4227, #4230, and #4132 with the policy the issue asks for.
+2. Reply on #4228, #4227, #4230, #4132, #4238, and #4239 with the policy the issue asks for.
 3. Run `scripts/resign.sh` when the signer is unlocked.
 4. Say whether to push and open one pull request.
