@@ -217,6 +217,9 @@ struct PluginHookEntry {
     #[serde(rename = "type")]
     kind: Option<String>,
     command: Option<String>,
+    /// Seconds, as in a Claude Code `hooks.json`. Read as a raw value, so a bad one drops the
+    /// timeout of one hook and not the whole manifest.
+    timeout: Option<serde_json::Value>,
 }
 
 impl AgentAdapter for OpencodeAdapter {

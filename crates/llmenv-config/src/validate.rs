@@ -61,6 +61,15 @@ pub enum ValidateError {
     McpStdioMissingCommand(String),
     #[error("mcp {0}: {1} transport requires a `url`")]
     McpRemoteMissingUrl(String, String),
+    #[error(
+        "mcp {mcp}: `{key}` has no effect on a {transport} server, so llmenv would drop it. \
+         Remove `{key}`, or change the transport."
+    )]
+    McpKeyIgnoredByTransport {
+        mcp: String,
+        key: &'static str,
+        transport: String,
+    },
     #[error("host '{0}': addr '{1}' is not a valid hostname or IP address literal")]
     InvalidHostAddr(String, String),
     #[error("memory: server_host '{0}' has no entry in the `host:` table")]
@@ -700,3 +709,7 @@ mod tests;
 
 #[cfg(test)]
 mod hostname_properties;
+
+#[cfg(test)]
+#[allow(clippy::panic, clippy::unwrap_used)]
+mod transport_tests;
