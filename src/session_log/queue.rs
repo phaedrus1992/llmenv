@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 
 use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
+use crate::hook_run::job_lock;
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
@@ -183,6 +184,13 @@ fn drain_with(
             dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
+        // A record child of this checkpoint can run now. It holds the same lock, so this drain
+        // leaves the job to it (#4231).
+        let Some(held) =
+            job_lock::take_unfinished(&path, JobKind::SessionLogRecord).map_err(state_failure)?
+        else {
+            continue;
+        };
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
             Ok(payload) => payload,
             Err(e) => {
@@ -192,6 +200,8 @@ fn drain_with(
                 // goes to the log (#3507).
                 tracing::error!(error = %e, "a queued record has a payload that cannot be read");
                 dropped.drop_failed_job(&path, &checkpoint, "its payload cannot be read");
+                drop(held);
+                job_lock::remove_if_finished(&path);
                 continue;
             }
         };
@@ -207,6 +217,8 @@ fn drain_with(
                 // fixed reason and the chain stays in the log (#3507).
                 tracing::error!(error = %cause, "the queued record failed three times");
                 dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
+                drop(held);
+                job_lock::remove_if_finished(&path);
                 continue;
             }
             return Err(Failure {
@@ -226,6 +238,8 @@ fn drain_with(
             ));
             continue;
         }
+        drop(held);
+        job_lock::remove_if_finished(&path);
         recorded += 1;
         if recorded < max {
             pause();
