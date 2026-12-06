@@ -39,14 +39,11 @@ pub(crate) fn list_sessions_strict(state_dir: &Path) -> anyhow::Result<Vec<Sessi
     #[cfg(test)]
     SESSION_READS.with(|reads| reads.set(reads.get() + 1));
     let dir = sessions_dir(state_dir);
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => {
-            return Err(
-                anyhow::Error::new(e).context(format!("reading sessions dir {}", dir.display()))
-            );
-        }
+    // The folder is llmenv's own, so one that cannot be read is set to 0700 and listed again.
+    let Some(entries) = crate::materialize::cache::read_dir_healing(&dir)
+        .with_context(|| format!("reading sessions dir {}", dir.display()))?
+    else {
+        return Ok(Vec::new());
     };
     // A fixed order, so the file named in an error is the same on every run.
     let mut entries: Vec<_> = entries.collect();
@@ -134,6 +131,31 @@ mod tests {
         }
         let err = list_sessions_strict(dir.path()).expect_err("corrupt files must fail");
         assert!(format!("{err:#}").contains("a.json"), "{err:#}");
+    }
+
+    /// An unreadable sessions folder is set to 0700 and listed, not an error that blocks the
+    /// Stop reminder.
+    #[cfg(unix)]
+    #[test]
+    fn the_strict_read_heals_an_unreadable_sessions_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new().expect("test");
+        let folder = sessions_dir(dir.path());
+        std::fs::create_dir_all(&folder).expect("test");
+        let good = serde_json::to_string(&session("heal-final", "p", "2026-01-01T00:00:00Z"))
+            .expect("serialize");
+        std::fs::write(folder.join("heal-final.json"), good).expect("test");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).expect("test");
+
+        let sessions = list_sessions_strict(dir.path()).expect("an owned folder is healed");
+
+        let mode = std::fs::metadata(&folder)
+            .expect("test")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+        assert_eq!(sessions.len(), 1);
     }
 
     #[test]

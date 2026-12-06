@@ -41,10 +41,9 @@ pub(crate) fn heal_stored_field(
         return false;
     };
     let (healed, source) = file_time(path, now);
-    let shown: String = crate::util::strip_unsafe_chars(value)
-        .chars()
-        .take(SHOWN_VALUE_CHARS)
-        .collect();
+    let shown = shown(value);
+    // The record name comes from the file too, so it is cut and cleaned like the value.
+    let record = shown_record(record);
     let notice = match source {
         // The new value is in the text only when the file time gives it, so the text is the same
         // on every read and the in-process dedupe holds.
@@ -69,6 +68,22 @@ pub(crate) fn heal_stored_field(
     }
     *value = healed;
     true
+}
+
+/// `text` without unsafe characters, cut to [`SHOWN_VALUE_CHARS`].
+fn shown(text: &str) -> String {
+    crate::util::strip_unsafe_chars(text)
+        .chars()
+        .take(SHOWN_VALUE_CHARS)
+        .collect()
+}
+
+/// The record name for a notice: the same clean and cut as a value, with room for a label.
+fn shown_record(record: &str) -> String {
+    crate::util::strip_unsafe_chars(record)
+        .chars()
+        .take(SHOWN_VALUE_CHARS + 20)
+        .collect()
 }
 
 /// How long a marker stays. A record that is saved heals for good, so its marker is then dead.
@@ -215,6 +230,10 @@ fn file_time(path: &Path, now: SystemTime) -> (String, Source) {
     let whole = Timestamp::from_second(ts.as_second()).unwrap_or(ts);
     (whole.to_string(), source)
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod props;
 
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
