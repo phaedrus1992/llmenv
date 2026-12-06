@@ -176,7 +176,7 @@ pub(super) fn hook_table(
         }
     }
     Ok(serde_json::json!({
-        "hooks": entries,
+        "hooks": super::hook_entries::dedup_entries(entries),
         "tools": crate::adapter::tools::opencode_hooks::tools_json(),
         "mcpServers": namespaces,
     }))
