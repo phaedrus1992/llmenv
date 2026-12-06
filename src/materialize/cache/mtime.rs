@@ -170,6 +170,37 @@ pub(crate) fn file_stamp(meta: &std::fs::Metadata, age: AgeSource) -> std::io::R
     })
 }
 
+/// [`file_stamp`] for a file that is judged without a tree around it, where no other file can
+/// outvote a stamp that was set far into the future. A modification time more than the far-future
+/// limit ahead of `now` is replaced by the change time, which the kernel sets from its own clock
+/// when the stamp is set, so the file ages from the day it was stamped and does not stay for ever
+/// (#4227). The mtime stays when there is no usable change time: the `MtimeOnly` rule, a platform
+/// with no change time, or a change time that is far in the future too, as after a clock that was
+/// set ahead and then corrected. A removal on a bad clock cannot be undone, so such a file is kept.
+pub(crate) fn file_stamp_trusted(
+    meta: &std::fs::Metadata,
+    age: AgeSource,
+    now: SystemTime,
+) -> std::io::Result<SystemTime> {
+    let modified = meta.modified()?;
+    if matches!(age, AgeSource::MtimeOrCtime) && cfg!(unix) {
+        return Ok(trusted_stamp(modified, change_time(meta), now));
+    }
+    file_stamp(meta, age)
+}
+
+/// The stamp that judges a file with the modification time `modified` and the change time
+/// `changed` under `MtimeOrCtime`. A far-future `modified` gives way to a `changed` that is not
+/// far in the future too.
+fn trusted_stamp(modified: SystemTime, changed: SystemTime, now: SystemTime) -> SystemTime {
+    use crate::materialize::expiry::is_far_future_at;
+    if is_far_future_at(now, modified) && !is_far_future_at(now, changed) {
+        changed
+    } else {
+        modified.max(changed)
+    }
+}
+
 #[cfg(unix)]
 fn change_time(meta: &std::fs::Metadata) -> SystemTime {
     use std::os::unix::fs::MetadataExt as _;
@@ -404,3 +435,79 @@ mod tests {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod heal_tests;
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod trusted_stamp_tests {
+    use super::*;
+    use std::time::Duration;
+
+    const DAY: Duration = Duration::from_secs(86_400);
+
+    fn at(now: SystemTime, ahead_days: u64) -> SystemTime {
+        now + DAY * u32::try_from(ahead_days).unwrap_or(0)
+    }
+
+    /// #4227: a stamp years ahead gives way to the change time, which is the day it was set.
+    #[test]
+    fn a_far_future_mtime_gives_way_to_the_change_time() {
+        let now = SystemTime::now();
+        let changed = now - 3 * DAY;
+        assert_eq!(trusted_stamp(at(now, 90), changed, now), changed);
+    }
+
+    /// After a clock that was set ahead and corrected, both stamps are far ahead. The file is
+    /// kept, so a removal on a bad clock never happens.
+    #[test]
+    fn a_far_future_change_time_keeps_the_far_mtime() {
+        let now = SystemTime::now();
+        let (modified, changed) = (at(now, 90), at(now, 60));
+        assert_eq!(trusted_stamp(modified, changed, now), modified);
+    }
+
+    /// A stamp a few days ahead is a small skew, and it is kept as the newest.
+    #[test]
+    fn a_near_future_mtime_is_kept() {
+        let now = SystemTime::now();
+        let modified = at(now, 5);
+        assert_eq!(trusted_stamp(modified, now - DAY, now), modified);
+    }
+
+    #[test]
+    fn a_past_mtime_with_a_newer_change_time_gives_the_change_time() {
+        let now = SystemTime::now();
+        assert_eq!(trusted_stamp(now - 9 * DAY, now - DAY, now), now - DAY);
+    }
+
+    #[test]
+    fn the_mtime_only_rule_keeps_the_far_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let far = SystemTime::now() + 60 * DAY;
+        std::fs::File::open(&file)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOnly, SystemTime::now()).unwrap();
+        assert!(stamp > SystemTime::now() + 50 * DAY);
+    }
+
+    /// On a real file: the far mtime gives way to the change time, which is now.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_file_with_a_far_mtime_ages_from_its_change_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let now = SystemTime::now();
+        std::fs::File::open(&file)
+            .unwrap()
+            .set_modified(now + 60 * DAY)
+            .unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOrCtime, now).unwrap();
+        assert!(stamp <= now + Duration::from_secs(5), "{stamp:?}");
+    }
+}

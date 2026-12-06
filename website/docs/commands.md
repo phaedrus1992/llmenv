@@ -465,6 +465,10 @@ The age-based sweeps remove:
   (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
   It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.
   A time less than 30 days ahead is still kept, so a clock that stepped back deletes nothing.
+  (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
+  This holds when its modification time is that far ahead.
+  The same holds for each file of a code index unit.
+  When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
 - Old session-log rotations, of the default path and of a configured `session_log.file.path` (changed in v3.14.0).

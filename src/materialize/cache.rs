@@ -26,7 +26,9 @@ pub use crate::materialize::expiry::AgeRule;
 pub use gc_report::GcReport;
 pub(crate) use gc_report::{gc_remove_dir, gc_remove_link};
 pub use mtime::AgeSource;
-pub(crate) use mtime::{file_stamp, newest_file_mtime, newest_file_mtime_or_record};
+pub(crate) use mtime::{
+    file_stamp, file_stamp_trusted, newest_file_mtime, newest_file_mtime_or_record,
+};
 
 /// Stable SHA-256 of the merged manifest. Each field is length-prefixed
 /// (little-endian u64) before its bytes so concatenation cannot ambiguate
