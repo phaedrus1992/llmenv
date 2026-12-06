@@ -511,6 +511,6 @@ mod trusted_stamp_tests {
             .unwrap();
         let meta = std::fs::metadata(&file).unwrap();
         let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOrCtime, now).unwrap();
-        assert!(stamp <= now + Duration::from_secs(5), "{stamp:?}");
+        assert!(stamp <= now + Duration::from_secs(5));
     }
 }

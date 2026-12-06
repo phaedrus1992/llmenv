@@ -3858,9 +3858,9 @@ fn a_hook_timeout_outside_one_second_to_one_day_is_rejected_with_the_fix() {
                 ValidateError::HookTimeoutOutOfRange { ref event, value, .. }
                     if event == "SessionStart" && value == bad
             ),
-            "{bad}: {err}"
+            "a timeout of this value is out of range"
         );
-        assert!(err.to_string().contains("Fix: set timeout"), "{err}");
+        assert!(err.to_string().contains("Fix: set timeout"));
     }
     for good in [1, 10, crate::MAX_HOOK_TIMEOUT_SECS] {
         with_timeout(good).unwrap();

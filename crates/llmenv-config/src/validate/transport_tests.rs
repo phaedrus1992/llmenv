@@ -76,9 +76,9 @@ fn the_error_names_the_server_the_key_and_the_fix() {
         ..remote(McpTransport::Http)
     };
     let text = config(mcp).validate().unwrap_err().to_string();
-    assert!(text.contains("mcp a"), "{text}");
-    assert!(text.contains("`command`"), "{text}");
-    assert!(text.contains("Remove `command`"), "{text}");
+    assert!(text.contains("mcp a"));
+    assert!(text.contains("`command`"));
+    assert!(text.contains("Remove `command`"));
 }
 
 #[test]

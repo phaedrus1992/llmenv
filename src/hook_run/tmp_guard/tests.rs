@@ -8,6 +8,15 @@ pub(super) fn bash(command: &str) -> Option<String> {
     deny_reason(&json!({"tool_name": "Bash", "tool_input": {"command": command}}))
 }
 
+/// [`bash`] in a session where `TMPDIR` is set, as llmenv sets it. A test that uses `$TMPDIR` must
+/// not depend on the environment of the machine that runs it, because the guard denies a variable
+/// that it cannot resolve.
+fn bash_in_session(command: &str) -> Option<String> {
+    bash(&format!(
+        "TMPDIR=/home/u/.cache/llmenv/state/tmp; {command}"
+    ))
+}
+
 fn file_tool(tool: &str, key: &str, path: &str) -> Option<String> {
     deny_reason(&json!({"tool_name": tool, "tool_input": {key: path}}))
 }
@@ -152,7 +161,7 @@ fn a_variable_that_names_another_folder_is_allowed() {
         "cd /tmp && cd .. && touch x",
     ];
     for command in allowed {
-        assert_eq!(bash(command), None, "denied: {command}");
+        assert_eq!(bash_in_session(command), None, "denied: {command}");
     }
 }
 
@@ -213,7 +222,7 @@ fn a_bash_command_that_uses_tmpdir_or_reads_tmp_is_allowed() {
         "cat <<EOF\nuse /tmp\nEOF",
     ];
     for command in allowed {
-        assert_eq!(bash(command), None, "denied: {command}");
+        assert_eq!(bash_in_session(command), None, "denied: {command}");
     }
 }
 
@@ -322,7 +331,7 @@ fn a_quoted_or_relative_redirect_sign_is_not_a_redirect_to_tmp() {
         "[ 3 -gt 2 ] && echo ok",
     ];
     for command in allowed {
-        assert_eq!(bash(command), None, "denied: {command}");
+        assert_eq!(bash_in_session(command), None, "denied: {command}");
     }
 }
 
