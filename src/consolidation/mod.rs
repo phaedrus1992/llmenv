@@ -1211,6 +1211,78 @@ mod tests {
         );
     }
 
+    /// #4237: a recall that fails gives a fixed notice, and the error text stays in the log line.
+    #[tokio::test]
+    async fn a_failed_recall_gives_a_notice_with_no_error_text() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, ResponseTemplate};
+        let server = wiremock::MockServer::start().await;
+        let error = serde_json::json!({"jsonrpc":"2.0","id":1,
+            "error":{"code":-32000,"message":"cause-4237-recall"}});
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(error))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");
+        let Distilled::Stop { msg, settled } = distill(&cc(), &client, "proj", None).await else {
+            unreachable!("a failed recall must stop the run");
+        };
+        assert!(!settled);
+        assert!(
+            msg.contains("cause-4237-recall"),
+            "the log line keeps it: {msg}"
+        );
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("could not recall the memories from the memory server"),
+            "the agent is told: {notices}"
+        );
+        assert!(
+            !notices.contains("cause-4237-recall"),
+            "no error text: {notices}"
+        );
+    }
+
+    /// #4237: a model call that fails gives a fixed notice, and the error text stays in the log.
+    /// The call fails at the missing key, so the test skips when the key is set.
+    #[tokio::test]
+    async fn a_failed_model_call_gives_a_notice_with_no_error_text() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, ResponseTemplate};
+        if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
+            return;
+        }
+        let records: Vec<serde_json::Value> = (0..MIN_RECORDS + 1)
+            .map(|n| {
+                serde_json::json!({"id": format!("r{n}"), "topic": "t",
+                    "summary": format!("rule {n}"), "importance": "high"})
+            })
+            .collect();
+        let reply = serde_json::to_string(&records).expect("json");
+        let server = wiremock::MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body(&reply)))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");
+        let mut config = cc();
+        config.backend = crate::config::ConsolidationBackend::AnthropicApi;
+        let Distilled::Stop { msg, settled } = distill(&config, &client, "proj", None).await else {
+            unreachable!("a failed model call must stop the run");
+        };
+        assert!(!settled);
+        assert!(msg.contains("ANTHROPIC_API_KEY is not set"), "{msg}");
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("could not get a reply from the model"),
+            "the agent is told: {notices}"
+        );
+        assert!(
+            !notices.contains("ANTHROPIC_API_KEY is not set"),
+            "no error text: {notices}"
+        );
+    }
+
     async fn recalls_of_fifty(server: &wiremock::MockServer) -> usize {
         server
             .received_requests()
