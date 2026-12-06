@@ -35,11 +35,14 @@ fn a_job_whose_checkpoint_cannot_be_saved_names_the_fix() {
 #[test]
 fn a_job_whose_spawn_fails_names_the_job_and_the_fix() {
     let dir = tempfile::tempdir().unwrap();
+    // The checkpoint exists, as it does for a job that a pass lists.
     let path = dir.path().join("job.json");
+    let checkpoint = cp(JobKind::Consolidation, 0);
+    save(&path, &checkpoint).unwrap();
     let spawn = &mut |_: &Checkpoint, _: &Path| Err(anyhow::anyhow!("no spawner"));
     {
         let mut failed = RestartFailures::new();
-        let started = restart(&path, &cp(JobKind::Consolidation, 0), 1, spawn, &mut failed);
+        let started = restart(&path, &checkpoint, 1, spawn, &mut failed);
         assert!(!started);
     }
     assert!(
@@ -62,14 +65,10 @@ fn several_jobs_that_cannot_start_give_one_notice() {
         let mut failed = RestartFailures::new();
         for n in 0..5 {
             let path = dir.path().join(format!("job-4197-{n}.json"));
+            let checkpoint = cp(JobKind::IcmStore, n);
+            save(&path, &checkpoint).unwrap();
             let spawn = &mut |_: &Checkpoint, _: &Path| Err(anyhow::anyhow!("no spawner {n}"));
-            assert!(!restart(
-                &path,
-                &cp(JobKind::IcmStore, n),
-                1,
-                spawn,
-                &mut failed
-            ));
+            assert!(!restart(&path, &checkpoint, 1, spawn, &mut failed));
         }
     }
     let notices = notices();
