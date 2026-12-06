@@ -121,8 +121,13 @@ fn staging_is_orphan(p: &Path, now: SystemTime) -> bool {
     let owner_gone = writer.is_some_and(|(_, any_user, own_user)| {
         writer_gone(any_user, own_user, owned_by_another_user(p))
     });
-    // A folder with a time in the future is kept, and the skew is reported with its path.
-    let old = match std::fs::symlink_metadata(p).and_then(|m| m.modified()) {
+    // A staging folder is rebuilt on demand, so a modification time far in the future gives way
+    // to the change time and the folder ages from the day it was stamped (#4227). A time a
+    // little ahead is kept, and the skew is reported with its path.
+    let stamp = std::fs::symlink_metadata(p).and_then(|m| {
+        super::mtime::file_stamp_trusted(&m, super::mtime::AgeSource::MtimeOrCtime, now)
+    });
+    let old = match stamp {
         Ok(mtime) => crate::materialize::expiry::is_expired(now, mtime, STAGING_GRACE, p),
         Err(e) => {
             // A folder that cannot be examined is kept, so the reason must show (#3509).
@@ -364,6 +369,29 @@ mod tests {
             .unwrap();
         assert!(!staging_is_orphan(&staging, SystemTime::now()));
         assert!(crate::materialize::expiry::skew_was_reported(&staging));
+    }
+
+    /// #4227: a staging folder stamped far in the future ages from its change time, so it is an
+    /// orphan once the grace passes, and the skew is not reported.
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_folder_stamped_far_ahead_ages_from_its_change_time() {
+        let root = tempfile::TempDir::new().unwrap();
+        let staging = root
+            .path()
+            .join(format!("far.{}.1.tmp", std::process::id()));
+        std::fs::create_dir(&staging).unwrap();
+        let far = SystemTime::now() + std::time::Duration::from_secs(90 * 86_400);
+        std::fs::File::open(&staging)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+
+        let now = SystemTime::now();
+        assert!(!staging_is_orphan(&staging, now), "inside the grace");
+        let later = now + STAGING_GRACE + std::time::Duration::from_secs(60);
+        assert!(staging_is_orphan(&staging, later), "past the grace");
+        assert!(!crate::materialize::expiry::skew_was_reported(&staging));
     }
 
     /// A staging folder that cannot be examined is kept, and the cause is logged (#3509).

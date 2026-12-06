@@ -223,3 +223,7 @@ fn command_points_under(command: &str, root: &Path) -> bool {
                 .is_ok_and(|p| p.starts_with(root))
     })
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod props;

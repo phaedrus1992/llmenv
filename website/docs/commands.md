@@ -471,7 +471,7 @@ The age-based sweeps remove:
   A time less than 30 days ahead is still kept, so a clock that stepped back deletes nothing.
   (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
   This holds when its modification time is that far ahead.
-  The same holds for each file of a code index unit.
+  The same holds for each file of a code index unit and for a staging folder of the cache.
   When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
@@ -1069,6 +1069,9 @@ The Stop reminder repeats that line for a session that has unfinished tasks.
 A branch alone does not count, because it does not say what the work is.
 
 llmenv removes control characters from this text before it prints the text.
+(changed in v3.14.2) It also removes invisible characters that hide text.
+These are zero-width and bidirectional marks, tag characters, variation selectors, and fillers.
+The emoji selectors stay.
 A state file from before v3.12.0 loads without these fields.
 
 ### Agent config
