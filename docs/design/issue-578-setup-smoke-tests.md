@@ -3,7 +3,7 @@
 - **Issue:** https://github.com/phaedrus1992/llmenv/issues/578
 - **Milestone:** Small Projects
 - **Type:** Test-only — no production code changes expected
-- **Difficulty:** Easy. Pattern to copy already exists in `tests/smoke_suite.rs`.
+- **Difficulty:** Easy. Pattern to copy already exists in `tests/it/smoke_suite.rs`.
 
 ## Problem
 
@@ -15,17 +15,17 @@ codes, filesystem side effects) would not be caught.
 
 ## What to build
 
-A new integration test file `tests/setup_smoke.rs` that invokes the `llmenv`
-binary as a subprocess. **Do not** extend `tests/smoke_suite.rs`; a separate
+A new integration test file `tests/it/setup_smoke.rs` that invokes the `llmenv`
+binary as a subprocess. **Do not** extend `tests/it/smoke_suite.rs`; a separate
 file keeps `cargo test setup_smoke` targetable.
 
 ### Prerequisites already in place — reuse, don't re-add
 
 - `assert_cmd` is already a dev-dependency (see `Cargo.toml`) and is used in
-  `tests/smoke_suite.rs`.
-- `tests/smoke_suite.rs` has the canonical pattern: a tempdir per test that
+  `tests/it/smoke_suite.rs`.
+- `tests/it/smoke_suite.rs` has the canonical pattern: a tempdir per test that
   doubles as the config dir, passed via `.env("LLMENV_CONFIG_DIR", config_dir)`
-  (see around `tests/smoke_suite.rs:112`). Copy that helper style — read the
+  (see around `tests/it/smoke_suite.rs:112`). Copy that helper style — read the
   top ~120 lines of `smoke_suite.rs` before writing anything.
 
 ### Test cases (one `#[test]` fn each)
@@ -54,12 +54,12 @@ same set. Do not guess file names.
 
 ## Step-by-step
 
-1. Read `tests/smoke_suite.rs` (helper pattern) and the `#[cfg(test)]` module
+1. Read `tests/it/smoke_suite.rs` (helper pattern) and the `#[cfg(test)]` module
    in `src/cli/setup.rs` (expected files, error strings).
-2. Create `tests/setup_smoke.rs` with a small local helper
+2. Create `tests/it/setup_smoke.rs` with a small local helper
    (tempdir + `assert_cmd::Command::cargo_bin("llmenv")` + env) and the seven
    tests above.
-3. Run `cargo test --test setup_smoke`.
+3. Run `cargo nextest run -E 'test(/^setup_smoke::/)'`.
 4. Verify one test fails when it should: temporarily break an assertion
    (e.g. assert a bogus file exists), confirm failure, restore.
 5. Run `cargo clippy --all-targets --all-features -- -D warnings` and
@@ -67,7 +67,7 @@ same set. Do not guess file names.
 
 ## Acceptance criteria
 
-- [ ] `tests/setup_smoke.rs` exists with all 7 scenarios; all pass.
+- [ ] `tests/it/setup_smoke.rs` exists with all 7 scenarios; all pass.
 - [ ] No test touches the real user config (every test isolates via tempdir
       + `LLMENV_CONFIG_DIR` or `--path`).
 - [ ] No test requires network access.

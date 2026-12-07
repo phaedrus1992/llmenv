@@ -11,6 +11,11 @@ name: mutants
 #              shard count from the mutant count (#2189).
 #   sweep    — the full scoped set, sharded, weekly. Report-only: the backlog is
 #              not clean yet, so failing here would just be permanently red.
+#
+# What a mutant costs (#4073): one rebuild of the crate and its tests, then a test run. The
+# integration tests are one binary (tests/it), so a rebuild runs 5 compile-and-link units and not 62. A
+# forward-merge PR has no shards, because the pull requests behind it already ran this check. A
+# shard builds with incremental compilation on.
 on:
   pull_request:
     paths:
@@ -60,7 +65,18 @@ jobs:
         # straight into the shell.
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: scripts/mutants-plan.sh "$BASE_REF" >> "$GITHUB_OUTPUT"
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # A forward-merge carries code that the pull requests behind it already ran through this
+          # check, so it has no shards (#4073). The script decides, so a test covers the rule: the
+          # branch must be in this repository and have the shape that the cascade makes.
+          flags=(--head-ref "$HEAD_REF")
+          if [[ "$HEAD_REPO" == "$REPO" ]]; then
+            flags+=(--same-repo)
+          fi
+          scripts/mutants-plan.sh "$BASE_REF" "${flags[@]}" >> "$GITHUB_OUTPUT"
 
   in-diff:
     # Sharded because the budget is per-mutant, not per-PR: cargo-mutants runs a
@@ -76,14 +92,7 @@ jobs:
     # reports zero shards for it, and this job does not run.
     if: github.event_name == 'pull_request' && needs.plan.outputs.shards != '0'
     runs-on: ubuntu-latest
-    # A forward-merge ports a large diff into a slower baseline (the 4.x test takes about 360 s),
-    # and its shards ran out of budget on #4071 (#4073). The job limit and the shard budget grow
-    # for that head branch only; a normal PR keeps the smaller pair.
-    #
-    # The budget stays 5 minutes below the job limit, so the artifact upload and the
-    # incomplete-shard report still run (scripts/mutants-shard.sh). A same-repo clause keeps
-    # another branch named `forward-merge/…` from taking the larger pair.
-    timeout-minutes: ${{ github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'forward-merge/') && 95 || 45 }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +129,7 @@ jobs:
       - env:
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ needs.plan.outputs.shards }}
-          MUTANTS_BUDGET: ${{ github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'forward-merge/') && 5400 || 2400 }}
+          MUTANTS_BUDGET: 2400
         run: scripts/mutants-shard.sh "$SHARD" "$SHARDS" mutants-pr.diff
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
@@ -160,6 +169,9 @@ jobs:
       - run: cargo mutants --workspace --shard "$SHARD/8"
         env:
           SHARD: ${{ strategy.job-index }}
+          # rust-cache sets this to 0. Each mutant rebuilds the crate in one target folder, so an
+          # incremental build pays back (#4073).
+          CARGO_INCREMENTAL: "1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:

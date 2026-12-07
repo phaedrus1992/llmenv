@@ -1166,7 +1166,7 @@ mod tests {
         // `commit.gpgsign = true` / `tag.gpgsign = true` and every commit or
         // annotated tag below hangs/fails on a signer that can't prompt
         // (e.g. a locked/unreachable 1Password SSH-agent backend). Same
-        // guard `tests/sync.rs` already uses for commit.gpgsign; this test
+        // guard `tests/it/sync.rs` already uses for commit.gpgsign; this test
         // also creates an annotated tag, so it needs tag.gpgsign too.
         run(&["config", "commit.gpgsign", "false"]);
         run(&["config", "tag.gpgsign", "false"]);

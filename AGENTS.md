@@ -12,6 +12,18 @@ see ICM (`src/icm.rs`) and the adapter-injected hooks in
 only — never a target for new feature development.** It demonstrates how a user
 configures llmenv; it does not house product code. Do not add features there.
 
+## Building and testing
+
+The integration tests are one binary, `tests/it`, so a change to the library rebuilds 5 units and not 62 (#4073).
+A test file is a module of that binary.
+To add a file, put it in `tests/it/` and add a `mod name;` line to `tests/it/main.rs`.
+Run one file with `cargo nextest run -E 'test(/^name::/)'`.
+A new `tests/*.rs` file at the top level becomes another binary and costs about 20 s of link time, so do not add one.
+
+Do not set `CARGO_INCREMENTAL=0` unless a step needs it, and write the reason beside it.
+The `rust-cache` action sets it to 0 for a CI job, so a job that builds the same crate many times sets it to 1 again.
+The mutants shard script does this (`scripts/mutants-shard.sh`).
+
 ## ICM interaction: MCP only, never the CLI
 
 **All runtime ICM interaction must go through the ICM MCP, not the `icm` CLI.**

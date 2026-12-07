@@ -41,7 +41,7 @@ questions with evidence, plus follow-up issues for any implementation.
    - `src/adapter/claude_code.rs` — the SessionStart/SessionEnd hook
      dispatcher that injects the context chunk and auto-recall instruction.
    - `rg -n 'llmenv-tag|llmenv-bundle|icm_memory|icm_memoir' src/ docs/ tests/`
-     for every remaining touchpoint (including `tests/icm_tag_mapping.rs`).
+     for every remaining touchpoint (including `tests/it/icm_tag_mapping.rs`).
 2. Enumerate the full `icm_*` MCP surface from ICM's own docs/repo
    (`icm_memory_*`, `icm_memoir_create/add_concept/link/refine/search/
    search_all/show/list/inspect/export`). Document what memoirs offer that

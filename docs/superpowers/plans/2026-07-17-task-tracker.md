@@ -1071,7 +1071,7 @@ refs #231"
 **Files:**
 
 - Modify: `src/adapter/claude_code.rs` (fragment constant + injection in `materialize()`)
-- Modify: `tests/claude_code_adapter.rs` (present/absent test pair)
+- Modify: `tests/it/claude_code_adapter.rs` (present/absent test pair)
 
 **Interfaces:**
 
@@ -1080,7 +1080,7 @@ refs #231"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/claude_code_adapter.rs`, right after `compact_survival_fragment_absent_when_disabled` (around line 1833):
+Add to `tests/it/claude_code_adapter.rs`, right after `compact_survival_fragment_absent_when_disabled` (around line 1833):
 
 ```rust
 // #231: task-tracker fragment appended to CLAUDE.md when enabled.
@@ -1136,7 +1136,7 @@ fn task_tracker_fragment_absent_when_disabled() {
 
 - [ ] **Step 2: Run tests to verify they fail**
 
-Run: `cargo test --test claude_code_adapter task_tracker_fragment`
+Run: `cargo nextest run -E 'test(/^claude_code_adapter::/)' task_tracker_fragment`
 Expected: FAIL — `llmenv::config::TaskTracker` doesn't exist yet in scope, or fragment text absent.
 
 (If Task 1 already landed, `TaskTracker` exists — this will fail purely on the missing fragment/injection logic.)
@@ -1187,14 +1187,14 @@ Place it immediately after the existing `slippage`/`compact_survival` block and 
 
 - [ ] **Step 4: Run tests to verify they pass**
 
-Run: `cargo test --test claude_code_adapter task_tracker_fragment`
+Run: `cargo nextest run -E 'test(/^claude_code_adapter::/)' task_tracker_fragment`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
 cargo fmt
-git add src/adapter/claude_code.rs tests/claude_code_adapter.rs
+git add src/adapter/claude_code.rs tests/it/claude_code_adapter.rs
 git commit -m "feat(task-tracker): inject CLAUDE.md fragment when enabled
 
 refs #231"
@@ -1208,7 +1208,7 @@ refs #231"
 
 - Modify: `src/task/mod.rs` (add `session_start_reminder` and `stop_hook_reminder`)
 - Modify: `src/hook_run/mod.rs` (wire both into `run_inner`)
-- Modify: `tests/hook_run_failsoft.rs` (add `"stop"` to the fail-soft loop; add task-tracker-specific tests)
+- Modify: `tests/it/hook_run_failsoft.rs` (add `"stop"` to the fail-soft loop; add task-tracker-specific tests)
 
 **Interfaces:**
 
@@ -1262,13 +1262,13 @@ Append to `mod tests` in `src/task/mod.rs`:
     }
 ```
 
-Also add `"stop"` to the loop in `tests/hook_run_failsoft.rs::all_events_fail_soft_without_backend` (line 258):
+Also add `"stop"` to the loop in `tests/it/hook_run_failsoft.rs::all_events_fail_soft_without_backend` (line 258):
 
 ```rust
     for event in ["session_start", "turn_start", "session_end", "pre_tool_use", "stop"] {
 ```
 
-And add two new fail-soft integration tests to `tests/hook_run_failsoft.rs`, after `pre_tool_use_with_read_once_deny_config_passes_through` (mirrors `config_with_read_once`'s shape — add a sibling `config_with_task_tracker` helper near it):
+And add two new fail-soft integration tests to `tests/it/hook_run_failsoft.rs`, after `pre_tool_use_with_read_once_deny_config_passes_through` (mirrors `config_with_read_once`'s shape — add a sibling `config_with_task_tracker` helper near it):
 
 ```rust
 fn config_with_task_tracker() -> String {
@@ -1335,7 +1335,7 @@ fn stop_with_task_tracker_enabled_exits_zero() {
 Run: `cargo test -p llmenv task::tests::session_start_reminder task::tests::stop_hook_reminder`
 Expected: FAIL — functions don't exist yet.
 
-Run: `cargo test --test hook_run_failsoft stop`
+Run: `cargo nextest run -E 'test(/^hook_run_failsoft::/)' stop`
 Expected: `all_events_fail_soft_without_backend` still passes (Stop already fails-soft generically today via the early-exit at `src/hook_run/mod.rs:434-444`); the two new task-tracker tests fail to compile/run until Step 3 wires the config field through (should actually pass immediately once Task 1 lands, since Stop already fails-soft — re-run after Step 3 to confirm the *new* reminder logic doesn't regress that).
 
 - [ ] **Step 3: Implement the reminder functions and hook wiring**
@@ -1428,10 +1428,10 @@ source config: ..." at the top of every session). The reminder was wired
 into `run_config_context` instead: it loads `Config`, checks
 `features.task_tracker.enabled`, and appends
 `crate::task::session_start_reminder(&state_dir)` to the emitted text when
-non-empty. Tests live in `tests/config_context.rs`
+non-empty. Tests live in `tests/it/config_context.rs`
 (`config_context_includes_task_tracker_reminder_for_wip_tasks` /
 `config_context_no_task_tracker_reminder_when_disabled`), not
-`tests/hook_run_failsoft.rs`. The steps below are left as originally
+`tests/it/hook_run_failsoft.rs`. The steps below are left as originally
 written for the record; do not follow them for `SessionStart` — follow this
 note instead.
 
@@ -1463,8 +1463,8 @@ Run:
 
 ```bash
 cargo test -p llmenv task::tests
-cargo test --test hook_run_failsoft
-cargo test --test hook_run_failsoft -- --include-ignored stop
+cargo nextest run -E 'test(/^hook_run_failsoft::/)'
+cargo nextest run -E 'test(/^hook_run_failsoft::/)' -- --include-ignored stop
 ```
 
 Expected: PASS across the board, including the full `all_events_fail_soft_without_backend` loop with `"stop"` added.
@@ -1473,7 +1473,7 @@ Expected: PASS across the board, including the full `all_events_fail_soft_withou
 
 ```bash
 cargo fmt
-git add src/task/mod.rs src/hook_run/mod.rs tests/hook_run_failsoft.rs
+git add src/task/mod.rs src/hook_run/mod.rs tests/it/hook_run_failsoft.rs
 git commit -m "feat(task-tracker): SessionStart reminder and Stop skip-detection hooks
 
 refs #231"

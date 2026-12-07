@@ -25,7 +25,7 @@ against Codex's config format and lifecycle.
   that capability (the established pattern — see how `supports_lsp()`
   engines ignore `lsp:` entries). Do not emulate missing features.
 - **Coverage enforcement:** `docs/engine-capabilities.md` +
-  `tests/engine_capabilities_coverage.rs` track per-engine capability
+  `tests/it/engine_capabilities_coverage.rs` track per-engine capability
   claims — the new engine must be added there, and that test will tell
   you what's unaccounted for. Run it early and often.
 - Dependency notes: #163 (bash-pattern research) informs permission
@@ -78,10 +78,10 @@ In parity-table order, smallest first, one PR-sized commit each:
    patterns → materialize-time warning listing the dropped/adjusted rules.
 4. **Env/state** (`StateConfig` relocation, env var injection).
 5. **Native passthrough**: `native.codex` keys merged verbatim (the
-   `Config.native` escape hatch — mirror `tests/native_passthrough.rs`).
+   `Config.native` escape hatch — mirror `tests/it/native_passthrough.rs`).
 
 Each step: snapshot-style adapter tests mirroring the corresponding
-`tests/claude_code_adapter.rs` cases (that file is the parity checklist —
+`tests/it/claude_code_adapter.rs` cases (that file is the parity checklist —
 walk it test by test and port or explicitly skip each with a reason).
 
 ## Phase 3 — hooks + ICM recall (only if Phase 0 found a surface)
@@ -97,8 +97,8 @@ engine-agnostic already — this phase is mapping + registration only.
 
 - `llmenv doctor`: Codex checks mirroring the claude-code set
   (`src/cli/doctor.rs`): binary present, config parse, version skew,
-  stale materialization (see `tests/doctor_version_skew.rs`,
-  `tests/check_stale.rs` for what's enforced).
+  stale materialization (see `tests/it/doctor_version_skew.rs`,
+  `tests/it/check_stale.rs` for what's enforced).
 - `llmenv export`/`setup` recognize Codex as a target engine end-to-end.
 - Docs: engine page alongside the existing engines' docs;
   `docs/engine-capabilities.md` rows finalized; CHANGELOG `[Unreleased]`
@@ -114,7 +114,7 @@ Issue's four ACs, amended by Phase 0 reality:
       documented gap issue exists with the probe set false.
 - [ ] Doctor surfaces Codex-specific issues (missing binary, invalid
       config, stale materialization).
-- [ ] Every `tests/claude_code_adapter.rs` case has a Codex port or an
+- [ ] Every `tests/it/claude_code_adapter.rs` case has a Codex port or an
       explicit skip-with-reason; `engine_capabilities_coverage` green.
 - [ ] Phase 0 table committed; no Codex behavior claimed without a cited
       source.

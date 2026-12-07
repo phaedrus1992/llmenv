@@ -8,7 +8,7 @@ nextest-version = "0.9.95"
 # finishes inside a fixed timeout. The operation under test costs ~60ms; the
 # rest of the measured time is process spawn and paging of two large debug
 # binaries. That overhead scales with whatever else is running, not with the
-# work — under `cargo nextest run --workspace` (2500+ tests, 47 binaries) a
+# work — under `cargo nextest run --workspace` (2500+ tests) a
 # bundle export that takes 3.7s with only its own binary running reached ~12s
 # against its 30s budget on a 10-core machine, and CI runners are smaller.
 #
@@ -18,21 +18,22 @@ nextest-version = "0.9.95"
 # size of the rest of the suite. `shell_hook` and `hook_run_failsoft` use 10s
 # budgets, tighter than `smoke_suite`'s, so they need this at least as much.
 #
-# Membership rule: a test binary belongs here if it asserts a timeout on a
-# spawned llmenv process. Binaries that spawn llmenv without a timeout
+# Membership rule: a test module of tests/it belongs here if it asserts a timeout on a
+# spawned llmenv process. Modules that spawn llmenv without a timeout
 # (`config_context`, `task_cli`, …) are not affected by contention this way and
-# are deliberately left out.
+# are deliberately left out. The integration tests are one binary, so a filter names the
+# module of a test, such as `test(/^smoke_suite::/)`.
 [test-groups.cli-subprocess]
 max-threads = 4
 
 [[profile.default.overrides]]
 filter = '''
-    binary(smoke_suite)
-    + binary(setup_smoke)
-    + binary(shell_hook)
-    + binary(hook_run_failsoft)
-    + binary(statusline_smoke)
-    + binary(export_auto_prune)
+    test(/^smoke_suite::/)
+    + test(/^setup_smoke::/)
+    + test(/^shell_hook::/)
+    + test(/^hook_run_failsoft::/)
+    + test(/^statusline_smoke::/)
+    + test(/^export_auto_prune::/)
 '''
 test-group = 'cli-subprocess'
 
