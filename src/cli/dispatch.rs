@@ -311,13 +311,10 @@ fn run_read_once(command: ReadOnceCommand) -> anyhow::Result<()> {
 }
 
 fn run_memory(command: MemoryCommand) -> anyhow::Result<()> {
-    match command {
-        MemoryCommand::Stats => crate::memory::stats(),
-        MemoryCommand::List => crate::memory::list(),
-        MemoryCommand::Diff => crate::memory::diff(),
-        MemoryCommand::Prune { dry_run } => crate::memory::prune(dry_run),
-    }
+    memory_route::route(command, &memory_route::REAL)
 }
+
+mod memory_route;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test code")]
