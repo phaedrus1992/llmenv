@@ -6,6 +6,7 @@ pub(crate) use bundle_file::read_bundle_yaml;
 pub mod capabilities;
 mod precedence;
 pub mod rules;
+mod subdir;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -105,7 +106,7 @@ pub fn merge(
             // #918: walk() tolerates a missing dir (NotFound) but propagates
             // other read errors, so an unreadable subdir surfaces instead of
             // an exists() stat masking it as absent.
-            walk(&b.path, &dir, &mut files)?;
+            walk(&b.path, &dir, &mut files, false)?;
         }
         rule_files.extend(rules::collect_from_bundle(&b.path, &b.name)?);
 
@@ -248,9 +249,9 @@ fn walk(
     bundle_root: &Path,
     dir: &Path,
     out: &mut BTreeMap<PathBuf, PathBuf>,
+    nested: bool,
 ) -> anyhow::Result<()> {
-    // #918: NotFound (missing dir) → skip; other errors propagate.
-    let Some(entries) = crate::paths::read_dir_optional(dir)? else {
+    let Some(entries) = subdir::open_walk_dir(dir, nested)? else {
         return Ok(());
     };
     for entry in entries {
@@ -261,7 +262,7 @@ fn walk(
             continue;
         }
         if file_type.is_dir() {
-            walk(bundle_root, &p, out)?;
+            walk(bundle_root, &p, out, true)?;
         } else if file_type.is_file() {
             let rel = p
                 .strip_prefix(bundle_root)
