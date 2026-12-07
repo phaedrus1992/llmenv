@@ -470,6 +470,24 @@ A `native.claude_code.modelSettings` block goes on top of all of this.
 The list of models that ignore the top-level key is `PER_MODEL_EFFORT_MODELS` in `src/adapter/model_settings.rs`.
 Each new Claude model that ignores the top-level key must be added to that list when it ships.
 
+#### Effort of subagents
+
+Since Claude Code 2.1.317, a subagent or teammate that runs on a different model from the main conversation does not use the session effort.
+It uses the saved effort level of its own model, or the default of that model.
+So `effort_level` does not reach such a subagent.
+Set `model_effort` for the model of the subagent to control its effort.
+
+For a subagent that has no other source of effort, Claude Code reads the `CLAUDE_CODE_SUBAGENT_EFFORT` environment variable (Claude Code 2.1.315 and later).
+Its values are `low`, `medium`, `high`, `xhigh`, and `max`.
+It does not apply to forks, forked skills, or teammates.
+llmenv has no field for it, because `capabilities.env` already exports it:
+
+```yaml
+capabilities:
+  env:
+    CLAUDE_CODE_SUBAGENT_EFFORT: medium
+```
+
 ### `advisor_model` (Claude Code)
 
 (added in v3.12.0; replaces `advisor_size`)
