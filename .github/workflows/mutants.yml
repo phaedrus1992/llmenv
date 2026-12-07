@@ -11,6 +11,11 @@ name: mutants
 #              shard count from the mutant count (#2189).
 #   sweep    — the full scoped set, sharded, weekly. Report-only: the backlog is
 #              not clean yet, so failing here would just be permanently red.
+#
+# What a mutant costs (#4073): one rebuild of the crate and its tests, then a test run. The
+# integration tests are one binary (tests/it), so a rebuild runs 5 compile-and-link units and not 62. A
+# forward-merge PR has no shards, because the pull requests behind it already ran this check. A
+# shard builds with incremental compilation on.
 on:
   pull_request:
     paths:
@@ -164,6 +169,9 @@ jobs:
       - run: cargo mutants --workspace --shard "$SHARD/8"
         env:
           SHARD: ${{ strategy.job-index }}
+          # rust-cache sets this to 0. Each mutant rebuilds the crate in one target folder, so an
+          # incremental build pays back (#4073).
+          CARGO_INCREMENTAL: "1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:

@@ -123,6 +123,9 @@ runs the scoped set, not this diff, and it is report-only."
 fi
 
 status=0
+# The rust-cache action sets CARGO_INCREMENTAL=0 for the whole job. A shard builds the same crate
+# once for each mutant, in one target folder (--in-place), so an incremental build pays back (#4073).
+export CARGO_INCREMENTAL=1
 # --test-tool nextest stops a mutant at its first failing test. --in-place reuses the cached
 # target directory of the checkout, which is disposable in CI. -k sends KILL $kill_after seconds
 # after the TERM, so a child that ignores TERM cannot hold the shard until the job limit.
