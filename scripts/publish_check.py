@@ -24,20 +24,17 @@ NO_VERSION = "*"
 def self_dependencies(metadata: dict[str, Any]) -> list[str]:
     """Return one message for each dependency that names its own package and has a version."""
     packages = metadata.get("packages")
-    if not isinstance(packages, list):
-        raise ValueError('"packages" is missing or is not a list')
+    if not isinstance(packages, list) or not packages:
+        raise ValueError('"packages" is missing, empty, or not a list')
     found = []
     for package in packages:
         name = package.get("name")
-        for dep in package.get("dependencies", []):
+        for dep in package.get("dependencies") or []:
             if dep.get("name") != name or dep.get("req", NO_VERSION) == NO_VERSION:
                 continue
-            table = {
-                None: "dependencies",
-                "dev": "dev-dependencies",
-                "build": "build-dependencies",
-            }
-            kind = table.get(dep.get("kind"), str(dep.get("kind")))
+            kind = {"dev": "dev-dependencies", "build": "build-dependencies"}.get(
+                dep.get("kind"), "dependencies"
+            )
             found.append(
                 f'{name} lists itself in [{kind}] with version "{dep["req"]}". '
                 "cargo publish then looks for the crate on the registry. "
@@ -52,7 +49,7 @@ def main(argv: list[str]) -> int:
     try:
         metadata = json.load(sys.stdin)
         findings = self_dependencies(metadata)
-    except (ValueError, AttributeError) as err:
+    except (ValueError, AttributeError, TypeError) as err:
         print(
             f"publish_check.py: input is not cargo metadata JSON: {err}",
             file=sys.stderr,
