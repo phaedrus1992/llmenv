@@ -22,7 +22,6 @@ pub(super) struct Stale {
 }
 
 /// What a scan of `state/tmp` found. Nothing is removed by a scan.
-#[derive(Default)]
 pub(super) struct Scan {
     /// Whether the walk may set an unreadable folder to 0o700 (#4238).
     pub(super) heal: Heal,
@@ -30,6 +29,19 @@ pub(super) struct Scan {
     pub(super) kept: usize,
     /// Each entry that could not be read, with the reason, so `llmenv doctor` can name it.
     pub(super) failed: BTreeMap<PathBuf, String>,
+}
+
+impl Scan {
+    /// An empty scan. `heal` says whether the walk may set an unreadable folder to 0o700, and no
+    /// default stands in for it, so a read-only caller cannot forget it (#4238).
+    pub(super) fn new(heal: Heal) -> Self {
+        Self {
+            heal,
+            stale: Vec::new(),
+            kept: 0,
+            failed: BTreeMap::new(),
+        }
+    }
 }
 
 /// Walk `tmp_root` and sort every entry into stale, kept, or failed, judged against `now`. With
@@ -42,10 +54,7 @@ pub(super) fn scan(
     now: SystemTime,
     heal: Heal,
 ) -> anyhow::Result<Scan> {
-    let mut scan = Scan {
-        heal,
-        ..Scan::default()
-    };
+    let mut scan = Scan::new(heal);
     let Some(entries) = crate::materialize::cache::read_dir_healing(tmp_root, heal)? else {
         return Ok(scan);
     };
@@ -268,7 +277,7 @@ mod tests {
             .set_modified(SystemTime::now() + DAY)
             .unwrap();
 
-        let mut scan = Scan::default();
+        let mut scan = Scan::new(Heal::Fix);
         let logs = capture_logs(|| {
             judge_entry(
                 &file,
@@ -290,7 +299,7 @@ mod tests {
     #[test]
     fn an_unreadable_entry_is_logged_against_its_folder_and_skipped() {
         let root = Path::new("/state/tmp");
-        let mut scan = Scan::default();
+        let mut scan = Scan::new(Heal::Fix);
         let error = std::io::Error::other("bad directory block");
         let mut entry = None;
         let logs = capture_logs(|| {

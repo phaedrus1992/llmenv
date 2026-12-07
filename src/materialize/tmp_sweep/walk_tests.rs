@@ -1,5 +1,6 @@
 //! Tests of how the walk judges one entry that another process removed (#3276).
 
+use crate::materialize::cache::Heal;
 use std::time::{Duration, SystemTime};
 
 use super::walk::{Scan, judge_entry};
@@ -17,7 +18,7 @@ fn rule() -> AgeRule {
 fn an_entry_removed_during_the_walk_is_neither_stale_nor_failed() {
     let root = tempfile::tempdir().unwrap();
     let gone = root.path().join("removed-after-listing");
-    let mut scan = Scan::default();
+    let mut scan = Scan::new(Heal::Fix);
     judge_entry(&gone, true, rule(), SystemTime::now(), &mut scan);
     assert!(scan.stale.is_empty(), "a vanished entry was marked stale");
     assert!(
@@ -31,7 +32,7 @@ fn an_entry_removed_during_the_walk_is_neither_stale_nor_failed() {
 fn a_file_entry_removed_during_the_walk_is_neither_stale_nor_failed() {
     let root = tempfile::tempdir().unwrap();
     let gone = root.path().join("file-removed-after-listing");
-    let mut scan = Scan::default();
+    let mut scan = Scan::new(Heal::Fix);
     judge_entry(&gone, false, rule(), SystemTime::now(), &mut scan);
     assert!(scan.stale.is_empty());
     assert!(scan.failed.is_empty());
@@ -59,7 +60,7 @@ fn a_far_future_file_is_judged_by_its_change_time() {
         older_than: Duration::from_secs(7 * 86_400),
         source: AgeSource::MtimeOrCtime,
     };
-    let mut scan = Scan::default();
+    let mut scan = Scan::new(Heal::Fix);
     judge_entry(&far, false, by_change_time, later, &mut scan);
     judge_entry(&near, false, by_change_time, later, &mut scan);
 
@@ -90,7 +91,7 @@ fn an_unreadable_split_root_is_healed_and_its_entries_are_judged() {
         .unwrap();
     std::fs::set_permissions(&split, std::fs::Permissions::from_mode(0o000)).unwrap();
 
-    let mut scan = Scan::default();
+    let mut scan = Scan::new(Heal::Fix);
     scan_split_root(&split, rule(), &[], SystemTime::now(), &mut scan);
 
     let mode = std::fs::metadata(&split).unwrap().permissions().mode() & 0o777;

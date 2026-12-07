@@ -74,10 +74,9 @@ fn heal_unreadable_dir(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
 }
 
 /// Whether a listing may set an unreadable folder to 0o700 before it lists it again.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Heal {
     /// Set the folder to 0o700. A real clean needs this to reach the entries inside (#4200).
-    #[default]
     Fix,
     /// Change nothing. A dry run and a summary report the folder as unreadable (#4238).
     Report,

@@ -75,12 +75,12 @@ pub(crate) fn scan_units_with(
     older_than: Duration,
     source: AgeSource,
     now: SystemTime,
+    heal: crate::materialize::cache::Heal,
 ) -> anyhow::Result<Option<Vec<Unit>>> {
     // The folder is llmenv's own. One that cannot be read is set to 0700, so one such folder does
     // not keep every index unit in it (#4200, #4225).
-    let Some(entries) =
-        crate::materialize::cache::read_dir_healing(dir, crate::materialize::cache::Heal::Fix)
-            .with_context(|| format!("cannot list {}", dir.display()))?
+    let Some(entries) = crate::materialize::cache::read_dir_healing(dir, heal)
+        .with_context(|| format!("cannot list {}", dir.display()))?
     else {
         return Ok(None);
     };
@@ -192,6 +192,7 @@ mod tests {
             Duration::from_secs(7 * 86_400),
             AgeSource::MtimeOnly,
             SystemTime::now(),
+            crate::materialize::cache::Heal::Fix,
         )
         .unwrap()
         .unwrap();
@@ -309,6 +310,29 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_read_only_scan_leaves_an_unreadable_index_folder_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("codebase-memory");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = scan_units_with(
+            &folder,
+            Duration::from_secs(7 * 86_400),
+            AgeSource::MtimeOnly,
+            SystemTime::now(),
+            crate::materialize::cache::Heal::Report,
+        );
+
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err(), "a read-only scan cannot list the folder");
+        assert_eq!(mode, 0, "the mode must stay: {mode:o}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn units_hold_each_database_file_once_and_only_database_files() {
         use proptest::prelude::*;
         const NAMES: [&str; 8] = [
@@ -320,7 +344,7 @@ mod tests {
             for name in &written {
                 std::fs::write(dir.path().join(name), "x").unwrap();
             }
-            let units = scan_units_with(dir.path(), Duration::from_secs(3600), AgeSource::MtimeOnly, SystemTime::now()).unwrap().unwrap();
+            let units = scan_units_with(dir.path(), Duration::from_secs(3600), AgeSource::MtimeOnly, SystemTime::now(), crate::materialize::cache::Heal::Fix).unwrap().unwrap();
 
             let mut grouped: Vec<String> = units
                 .iter()

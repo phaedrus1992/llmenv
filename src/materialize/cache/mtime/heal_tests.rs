@@ -174,3 +174,26 @@ fn a_tree_of_only_far_future_stamps_reads_as_the_oldest() {
 
     assert_eq!(got, UNIX_EPOCH);
 }
+
+/// #4238: a folder that lists but cannot be searched is healed by a real walk. A read-only walk
+/// fails on it and keeps its mode.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_searched_is_healed_only_with_the_fix_mode() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (heal, expect_ok, expected_mode) in [(Heal::Report, false, 0o600), (Heal::Fix, true, 0o700)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("listable");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("f"), b"x").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let got = super::newest_file_mtime(&folder, AgeSource::MtimeOnly, heal);
+
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(got.is_ok(), expect_ok, "{heal:?}");
+        assert_eq!(mode, expected_mode, "{heal:?}: {mode:o}");
+    }
+}

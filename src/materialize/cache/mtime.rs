@@ -146,7 +146,11 @@ fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource, heal: Heal) -> an
         let stat = match skip_vanished(entry.metadata()) {
             // A folder with the read bit and no search bit lists, and then every stat in it is
             // refused. It is healed once and the stat is tried again.
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !healed_for_search => {
+            Err(e)
+                if heal == Heal::Fix
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && !healed_for_search =>
+            {
                 healed_for_search = true;
                 super::write_bits::heal_mode(dir)
                     .with_context(|| format!("stat {}: {e}; the heal failed", p.display()))?;
