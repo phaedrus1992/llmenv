@@ -37,14 +37,7 @@ pub struct Permissions {
 
 impl Permissions {
     pub(super) fn is_empty(&self) -> bool {
-        self.default_mode.is_none()
-            && self.deny_instead_of_prompting.is_none()
-            && self.block_writes_outside_working_directories.is_none()
-            && self.block_reads_outside_working_directories.is_none()
-            && self.preset.is_none()
-            && self.allow.is_empty()
-            && self.ask.is_empty()
-            && self.deny.is_empty()
+        *self == Self::default()
     }
 }
 
