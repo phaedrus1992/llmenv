@@ -13,10 +13,6 @@ use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 const LOCK_POLL: Duration = Duration::from_millis(10);
 const LOCK_WAIT: Duration = Duration::from_millis(200);
 
-/// The polls that `LOCK_WAIT` allows at `LOCK_POLL`. The timing tests bound the count by it.
-#[cfg(test)]
-pub(crate) const LOCK_ATTEMPTS: u32 = 20;
-
 /// Lock `dir/<key>.lock`, creating the owner-only directory and the file. `label` names the
 /// state in log lines. `None` for an unsafe `key`, an I/O error, or a lock that stays busy.
 pub(crate) fn lock_state_file(dir: &Path, key: &str, label: &str) -> Option<File> {
