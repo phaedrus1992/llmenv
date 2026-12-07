@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Name the fix in the session-start refusal for a session whose `last_activity` is unreadable: `--resume <id>` writes a new value. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4230]
 - Skip a bundle subfolder that cannot be read, with one notice that names the folder, and merge the other files. One locked subfolder no longer stops the whole merge. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#bundle). [fix:merge] [#4239]
 - Name the unreadable folders in the content scope warning, with the error of each, and show the warning once a day for each set of folders, not on every tool call. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4254]
 - Stop a dry run of `llmenv clean`, and the cache summary of `llmenv doctor`, from setting an unreadable cache or `state/tmp` folder to `0700`. They report the folder as unreadable and change nothing. A real clean still sets it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4238]
