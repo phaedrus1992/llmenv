@@ -602,7 +602,7 @@ Only when the open session has no match does the search cover the whole project.
   `task done --next` closes the task and then starts the next queued task of its session.
   With no id, `--next` closes the current task of the session of this conversation.
   When no task follows, it prints `No next task to start.` and exits with success.
-- `task add <title> [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]` — create
+- `task add <title>... [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]` — create
   a task (`open` state). (changed in v3.12.0) A new task joins the **queue** of its session (tasks run in creation
   order): it cannot start
   until the task ahead of it is `done` or `waiting`, and until no other queued task is in progress.
@@ -626,7 +626,7 @@ Only when the open session has no match does the search cover the whole project.
   `--detail-file <path>` (added in v3.12.0) stores what a cold reader needs to do
   the task: files, acceptance criteria, and gotchas. The two flags conflict.
   An unreadable `--detail-file` fails before llmenv adds the task.
-- `task start <id> [--force] [--reopen]` — claim a task, moving it to `wip`. Also the
+- `task start <id>... [--force] [--reopen]` — claim a task, moving it to `wip`. Also the
   resume action for a `waiting` task — it accepts any non-`done` state as its
   starting point. An undone **`blocked_on`** reference (`task block`,
   below) refuses to start, since that's an explicit dependency. A child whose
@@ -666,7 +666,8 @@ Only when the open session has no match does the search cover the whole project.
   The pick of a session with no id and this check use the same rule as the `session start` checkpoint.
   A caller with no conversation id is still refused, whatever its engine process id says.
   A bare `--force` does not override this check.
-- `task done <id> [--force]` — mark a task complete. (changed in v3.12.0) Refuses a parent whose sub-tasks are
+- `task done [<id>...] [--next] [--force]` — mark a task complete.
+  (changed in v3.12.0) Refuses a parent whose sub-tasks are
   not all `done`, and lists them; `--force` closes it anyway and prints a note.
   Refuses a task that was never started (`open` straight to `done`) and exits
   non-zero, because that jump means no work was tracked. Run `task start`
