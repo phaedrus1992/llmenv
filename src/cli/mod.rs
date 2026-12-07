@@ -2934,7 +2934,7 @@ fn show_one_session(
         }
         print_session_header(session);
     }
-    let session_tasks = tasks_of_session(all_tasks, session);
+    let session_tasks = tasks_of_session(all_tasks, &session.id);
     match resolve_shown_task(&session_tasks, all_tasks, target) {
         Some(task) => println!("{}", serde_json::to_string_pretty(&task)?),
         None => println!("No {} task.", target.label()),
@@ -2974,13 +2974,10 @@ fn print_session_header(session: &crate::task::session::Session) {
 }
 
 /// The tasks that belong to `session`.
-fn tasks_of_session(
-    all_tasks: &[crate::task::Task],
-    session: &crate::task::session::Session,
-) -> Vec<crate::task::Task> {
+fn tasks_of_session(all_tasks: &[crate::task::Task], session_id: &str) -> Vec<crate::task::Task> {
     all_tasks
         .iter()
-        .filter(|t| t.session.as_deref() == Some(session.id.as_str()))
+        .filter(|t| t.session.as_deref() == Some(session_id))
         .cloned()
         .collect()
 }

@@ -1,4 +1,4 @@
-#![expect(clippy::unwrap_used, clippy::expect_used, reason = "test scaffolding")]
+#![expect(clippy::unwrap_used, reason = "test scaffolding")]
 //! The batch forms of `llmenv task add`, `start`, and `done`, and `done --next` (#3901).
 //!
 //! Each test drives the compiled binary with a temporary `LLMENV_STATE_DIR`, as `task_cli` does.
@@ -166,6 +166,81 @@ fn start_takes_several_ids_and_stops_at_the_first_refusal() {
     let states = slugs_and_states(dir.path());
     assert!(
         states.contains(&("head".to_string(), "wip".to_string())),
+        "{states:?}"
+    );
+}
+
+/// Run `llmenv task ...` as the conversation `conv`.
+fn as_conv(dir: &std::path::Path, conv: &str, args: &[&str]) -> assert_cmd::assert::Assert {
+    llmenv(dir)
+        .env("CLAUDE_CODE_SESSION_ID", conv)
+        .args(args)
+        .assert()
+}
+
+#[test]
+fn done_next_with_other_session_starts_the_next_task_of_that_session() {
+    let dir = TempDir::new().unwrap();
+    as_conv(
+        dir.path(),
+        "conv-old",
+        &["task", "session", "start", "first"],
+    )
+    .success();
+    as_conv(dir.path(), "conv-old", &["task", "add", "alpha", "beta"]).success();
+    as_conv(dir.path(), "conv-old", &["task", "start", "alpha"]).success();
+
+    as_conv(
+        dir.path(),
+        "conv-new",
+        &[
+            "task",
+            "done",
+            "alpha",
+            "--other-session",
+            "first",
+            "--next",
+        ],
+    )
+    .success()
+    .stdout(predicates::str::contains("Started 'beta'"));
+}
+
+#[test]
+fn a_task_of_another_session_is_refused_without_the_override() {
+    let dir = TempDir::new().unwrap();
+    as_conv(
+        dir.path(),
+        "conv-old",
+        &["task", "session", "start", "first"],
+    )
+    .success();
+    as_conv(dir.path(), "conv-old", &["task", "add", "alpha", "beta"]).success();
+    as_conv(dir.path(), "conv-old", &["task", "start", "alpha"]).success();
+    as_conv(
+        dir.path(),
+        "conv-new",
+        &["task", "session", "start", "mine", "--new"],
+    )
+    .success();
+    as_conv(dir.path(), "conv-new", &["task", "add", "own"]).success();
+    as_conv(dir.path(), "conv-new", &["task", "start", "own"]).success();
+
+    // The first id is the caller's own task. The second belongs to another session, so the batch
+    // stops there, and the first stays done.
+    as_conv(dir.path(), "conv-new", &["task", "done", "own", "alpha"])
+        .failure()
+        .stderr(
+            predicates::str::contains("1 of 2 done, and it failed on 'alpha'")
+                .and(predicates::str::contains("--other-session")),
+        );
+    let states = slugs_and_states(dir.path());
+    assert!(
+        states.contains(&("own".to_string(), "done".to_string())),
+        "{states:?}"
+    );
+    assert!(
+        states.contains(&("alpha".to_string(), "wip".to_string())),
         "{states:?}"
     );
 }

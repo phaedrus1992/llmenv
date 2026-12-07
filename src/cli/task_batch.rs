@@ -7,8 +7,9 @@ use anyhow::Context;
 use super::caller_session_for_task;
 use super::task_done;
 use super::task_run::start_guarded;
+use super::tasks_of_session;
 use crate::task::ownership::Caller;
-use crate::task::{self, Task, with_store_lock};
+use crate::task::{self, with_store_lock};
 
 /// Run `step` for each of `items`, in order. The first failure stops the run. Its error names the
 /// number of items that finished, the item that failed, and the items that did not run, because
@@ -61,7 +62,7 @@ pub(super) fn done(
         Ok(())
     })?;
     if next {
-        start_next_after(state_dir, &last)?;
+        start_next_after(state_dir, &last, other_session)?;
     }
     Ok(())
 }
@@ -75,10 +76,7 @@ fn current_task_slug(state_dir: &Path) -> anyhow::Result<String> {
         ),
     };
     let all = task::list_tasks_strict(state_dir)?.into_vec();
-    let session_tasks: Vec<Task> = all
-        .into_iter()
-        .filter(|t| t.session.as_deref() == Some(session.as_str()))
-        .collect();
+    let session_tasks = tasks_of_session(&all, &session);
     task::resolve_current_task(&session_tasks)
         .map(|t| t.slug)
         .with_context(|| {
@@ -86,22 +84,30 @@ fn current_task_slug(state_dir: &Path) -> anyhow::Result<String> {
         })
 }
 
-/// Start the task that follows `closed` in its session, or say that none follows.
-fn start_next_after(state_dir: &Path, closed: &str) -> anyhow::Result<()> {
+/// Start the task that follows `closed` in its session, or say that none follows. The start
+/// uses the same `--other-session` as the close.
+fn start_next_after(
+    state_dir: &Path,
+    closed: &str,
+    other_session: Option<&str>,
+) -> anyhow::Result<()> {
     let all = task::list_tasks_strict(state_dir)?.into_vec();
     let Some(closed_task) = all.iter().find(|t| t.slug == closed) else {
         anyhow::bail!(
             "the closed task '{closed}' is not in the task store. Fix: run `llmenv task ls`"
         );
     };
-    let session_tasks: Vec<Task> = all
-        .iter()
-        .filter(|t| t.session == closed_task.session)
-        .cloned()
-        .collect();
+    let session_tasks = match closed_task.session.as_deref() {
+        Some(session) => tasks_of_session(&all, session),
+        None => all
+            .iter()
+            .filter(|t| t.session.is_none())
+            .cloned()
+            .collect(),
+    };
     match task::resolve_next_task(&all, &session_tasks, closed_task) {
         Some(next) => with_store_lock(state_dir, || {
-            start_guarded(state_dir, &next.slug, (false, false), None)
+            start_guarded(state_dir, &next.slug, (false, false), other_session)
         }),
         None => {
             println!("No next task to start.");
@@ -114,6 +120,7 @@ fn start_next_after(state_dir: &Path, closed: &str) -> anyhow::Result<()> {
 #[expect(clippy::expect_used, reason = "test code")]
 mod tests {
     use super::each;
+    use proptest::prelude::*;
 
     fn items(names: &[&str]) -> Vec<String> {
         names.iter().map(ToString::to_string).collect()
@@ -163,5 +170,43 @@ mod tests {
         let text = format!("{err:#}");
         assert!(text.contains("1 of 2 done, and it failed on 'b'"), "{text}");
         assert!(!text.contains("Not run"), "{text}");
+    }
+
+    proptest! {
+        // With `fail_at` set, the run stops there: `fail_at + 1` steps ran, and the error names the
+        // count, the failed item, and exactly the items that did not run. With none, all run.
+        #[test]
+        fn the_run_stops_at_the_first_failure(
+            names in proptest::collection::vec("[a-z]{1,6}", 1..8),
+            fail_at in proptest::option::of(0usize..8),
+        ) {
+            let fail_at = fail_at.filter(|k| *k < names.len());
+            let mut ran = Vec::new();
+            let result = each("done", &names, |item| {
+                ran.push(item.to_string());
+                // The step fails at the index `fail_at`, not at every equal name.
+                if Some(ran.len() - 1) == fail_at {
+                    anyhow::bail!("boom");
+                }
+                Ok(())
+            });
+            match fail_at {
+                None => {
+                    prop_assert!(result.is_ok());
+                    prop_assert_eq!(ran, names);
+                }
+                Some(k) => {
+                    prop_assert_eq!(ran.len(), k + 1);
+                    let text = format!("{:#}", result.expect_err("a failing step must fail the run"));
+                    let head = format!("{k} of {} done, and it failed on '{}'", names.len(), names[k]);
+                    prop_assert!(text.contains(&head), "{}", text);
+                    let not_run = names[k + 1..].join(", ");
+                    prop_assert_eq!(text.contains(". Not run: "), !not_run.is_empty());
+                    if !not_run.is_empty() {
+                        prop_assert!(text.contains(&format!(". Not run: {not_run}")), "{}", text);
+                    }
+                }
+            }
+        }
     }
 }
