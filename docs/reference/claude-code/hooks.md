@@ -133,3 +133,17 @@ To close this (issue #34), llmenv needs:
 Note the `disableAllHooks` and `allowedHttpHookUrls`/`httpHookAllowedEnvVars`
 settings — if llmenv ever generates HTTP hooks it must also manage their
 allowlists, or they will be silently blocked.
+
+## Additions in 2.1.328 to 2.1.335
+
+Checked on 2026-12-07 against the official hooks page.
+
+- `onFailure` (2.1.328) is a field of `mcp_tool` hooks, and of other handler types.
+  It is `"continue"` or `"block"`, and it decides whether the action goes ahead when the hook fails.
+- `PreSkillShellCommand` (2.1.332) runs before the injected shell command of a skill.
+  It can block the command, and the skill then loads without the output of the command.
+  The matcher is the name of the tool that runs the command: `Bash` or `PowerShell`.
+- `PermissionDenied` hooks can return `hookSpecificOutput.retry: true` so the model may retry.
+  Claude Code ignores `retry` when the classifier gave no verdict for the denial (2.1.331).
+- The `Interrupt` event (2.1.335) is in the hook event list of the 2.1.337 binary.
+  The official hooks page does not list it, so its payload and its decision control are not documented.

@@ -653,6 +653,14 @@ A bundle entry with only `name` and `when` (no content directory) is valid and
 participates in tag matching. To inject environment variables, declare them in the
 bundle's `bundle.yaml` under `capabilities.env`.
 
+llmenv exports each `capabilities.env` entry into the process environment of the agent.
+To turn Claude Code compaction off, set `DISABLE_COMPACT` to `1`.
+Do not set it to `0` to turn compaction back on.
+Since Claude Code 2.1.311, a settings file or a mod can only turn compaction off with this variable,
+and the Claude Code reference documents the value `1` only.
+Claude Code 2.1.316 deprecated fast mode for Opus 4.8 and set its removal for 2026-11-30.
+llmenv writes no fast-mode key, so no llmenv setting changes.
+
 ## `mcp:`
 
 MCP servers selected by tag, rendered into the agent's MCP config. Each is
