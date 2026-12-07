@@ -145,4 +145,5 @@ Checked on 2026-12-07 against the official hooks page.
   The matcher is the name of the tool that runs the command: `Bash` or `PowerShell`.
 - `PermissionDenied` hooks can return `hookSpecificOutput.retry: true` so the model may retry.
   Claude Code ignores `retry` when the classifier gave no verdict for the denial (2.1.331).
-- The `Interrupt` event of 2.1.335 is not on the official hooks page, so it is not documented here.
+- The `Interrupt` event (2.1.335) is in the hook event list of the 2.1.337 binary.
+  The official hooks page does not list it, so its payload and its decision control are not documented.
