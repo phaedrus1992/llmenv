@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Stop a dry run of `llmenv clean`, and the cache summary of `llmenv doctor`, from setting an unreadable cache or `state/tmp` folder to `0700`. They report the folder as unreadable and change nothing. A real clean still sets it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4238]
 - Reject an MCP server key that its transport drops: `url` on a `stdio` server, and `command`, `args`, or `env` on an `http` or `sse` server. A config with such a key stops loading until you remove it. Also carry the `timeout` of a plugin `hooks.json` hook to opencode, which used the default before. See [the MCP page](https://phaedrus1992.github.io/llmenv/docs/mcp#server-kinds). [fix:config] [#4228]
 - Keep error text out of the notices that a detached job spools, and name the part that failed in each: the consolidation recall and model call, the transcript drain, the checkpoint writes, the code index job and its result file, and the jobs that gave up. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#notices-from-detached-jobs). [fix:hook] [#4233]
 - Set an unreadable code index folder, and an unreadable `claude-<uid>` folder in `state/tmp`, to `0700` before the cleanup lists it, as the cache and `state/tmp` roots already were, so one such folder no longer keeps every index unit or temp entry in it. See [the commands page](https://phaedrus1992.github.io/llmenv/docs/commands). [fix:cache] [#4225]

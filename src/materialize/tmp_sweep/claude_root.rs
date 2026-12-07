@@ -29,7 +29,7 @@ pub(super) fn scan_split_root(
 ) {
     // A split root that cannot be read is set to 0700 and listed again, so one such folder does not
     // keep every entry in it (#4200, #4225).
-    let entries = match crate::materialize::cache::read_dir_healing(split_root) {
+    let entries = match crate::materialize::cache::read_dir_healing(split_root, scan.heal) {
         Ok(Some(entries)) => entries,
         Ok(None) => return,
         Err(e) => {

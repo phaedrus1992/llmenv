@@ -19,8 +19,8 @@ mod owner;
 mod write_bits;
 pub(crate) use entries::{counts_as_removed, is_gone, is_vanished};
 use entries::{entry_and_type, skip_vanished};
-pub(crate) use write_bits::read_dir_healing;
 use write_bits::remove_dir_all_forcing_writable;
+pub(crate) use write_bits::{Heal, read_dir_healing};
 
 pub use crate::materialize::expiry::AgeRule;
 pub use gc_report::GcReport;
@@ -311,7 +311,8 @@ pub(crate) fn prune(
     let mut report = PruneReport::default();
     // #918: a missing cache dir → nothing to prune; a permission error on it
     // propagates instead of an exists() stat masking it as absent.
-    let Some(entries) = write_bits::read_dir_healing(cache_root)? else {
+    let Some(entries) = write_bits::read_dir_healing(cache_root, Heal::for_dry_run(dry_run))?
+    else {
         return Ok(report);
     };
     let now = SystemTime::now();
@@ -368,11 +369,12 @@ pub(crate) fn prune(
                 // left to a StaleOnly/All pass so the two axes stay orthogonal.
                 if !is_current {
                     false
-                } else if let Some(m) =
-                    newest_file_mtime_or_record(&p, rule.source, |path, cause| {
-                        report.record_failure(path, cause)
-                    })
-                {
+                } else if let Some(m) = newest_file_mtime_or_record(
+                    &p,
+                    rule.source,
+                    Heal::for_dry_run(dry_run),
+                    |path, cause| report.record_failure(path, cause),
+                ) {
                     is_expired(now, m, rule.older_than, &p)
                 } else {
                     continue;
@@ -477,7 +479,7 @@ mod tests {
             .set_modified(old)
             .unwrap();
 
-        let newest = newest_file_mtime(root.path(), AgeSource::MtimeOnly).unwrap();
+        let newest = newest_file_mtime(root.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
         assert!(
             newest > old + Duration::from_secs(86_400),

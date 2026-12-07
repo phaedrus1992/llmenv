@@ -559,11 +559,10 @@ proptest::proptest! {
     }
 }
 
-/// #4200: an unreadable entry in the bound scan is healed, so it is not counted as unreadable and
-/// the shortcut needs no in-use list for it (#3041).
+/// #4238: a summary is read-only. An unreadable entry is counted as unreadable, and its mode stays.
 #[cfg(unix)]
 #[test]
-fn an_unreadable_entry_is_healed_and_not_counted_as_unreadable() {
+fn an_unreadable_entry_is_counted_and_not_healed_by_the_summary() {
     use std::os::unix::fs::PermissionsExt as _;
     let state = tempfile::tempdir().unwrap();
     let locked = state.path().join("tmp").join("locked");
@@ -573,7 +572,26 @@ fn an_unreadable_entry_is_healed_and_not_counted_as_unreadable() {
     let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     let summary = summary.unwrap();
-    assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
-    assert_eq!(summary.unreadable, 0);
+    assert_eq!(mode, 0, "the summary must not change the mode: {mode:o}");
+    assert_eq!(summary.unreadable, 1);
     assert_eq!(summary.count, 0);
+}
+
+/// #4238: a dry run of the sweep reports the unreadable entry and keeps its mode. A real sweep
+/// heals it (#4200).
+#[cfg(unix)]
+#[test]
+fn a_dry_run_sweep_does_not_heal_and_a_real_sweep_does() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (dry_run, expected_mode) in [(true, 0o000), (false, 0o700)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        fs::create_dir_all(locked.join("inner")).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let report = sweep(tmp.path(), mtime_rule(DAY), &[], dry_run, SystemTime::now());
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        report.unwrap();
+        assert_eq!(mode, expected_mode, "dry_run={dry_run}: {mode:o}");
+    }
 }

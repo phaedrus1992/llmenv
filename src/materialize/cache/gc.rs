@@ -35,7 +35,9 @@ pub fn gc(
 ) -> anyhow::Result<GcReport> {
     let mut report = GcReport::new(dry_run);
     // #918: a missing cache dir → nothing to gc; a permission error propagates.
-    let Some(entries) = super::write_bits::read_dir_healing(cache_root)? else {
+    let Some(entries) =
+        super::write_bits::read_dir_healing(cache_root, super::Heal::for_dry_run(dry_run))?
+    else {
         return Ok(report);
     };
     let now = SystemTime::now();
@@ -197,7 +199,8 @@ fn collect_if_expired(
         report.kept += 1;
         return;
     }
-    let Some(m) = newest_file_mtime_or_record(p, rule.source, |path, cause| {
+    let heal = super::Heal::for_dry_run(report.dry_run);
+    let Some(m) = newest_file_mtime_or_record(p, rule.source, heal, |path, cause| {
         report.record_failure(path, cause)
     }) else {
         return;
@@ -262,6 +265,29 @@ mod tests {
     use super::*;
     use crate::materialize::expiry::AgeRule;
     use std::time::Duration;
+
+    /// #4238: a dry run reports an unreadable cache root and keeps its mode. A real run heals it.
+    #[cfg(unix)]
+    #[test]
+    fn a_dry_run_does_not_heal_the_cache_root_and_a_real_run_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        for (dry_run, expect_err, expected_mode) in [(true, true, 0o000), (false, false, 0o700)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("cache");
+            std::fs::create_dir_all(root.join("entry")).unwrap();
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let result = gc(
+                &root,
+                AgeRule::new(Duration::from_secs(3600)),
+                HashingMode::Strict,
+                dry_run,
+            );
+            let mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(result.is_err(), expect_err, "dry_run={dry_run}");
+            assert_eq!(mode, expected_mode, "dry_run={dry_run}: {mode:o}");
+        }
+    }
 
     // #3277: every entry of a generation is in the report, a file or a link as kept.
     #[test]

@@ -1,5 +1,6 @@
 //! The count and size of the entries that the sweep would remove. Nothing is removed here.
 
+use crate::materialize::cache::Heal;
 use std::path::{Path, PathBuf};
 
 use crate::materialize::dir_size::{DirSize, dir_size};
@@ -44,7 +45,7 @@ pub fn stale_summary_in(
     in_use: &[PathBuf],
     now: std::time::SystemTime,
 ) -> anyhow::Result<StaleSummary> {
-    let scan = scan(tmp_root, rule, in_use, now)?;
+    let scan = scan(tmp_root, rule, in_use, now, Heal::Report)?;
     // A stale entry whose size cannot be read is counted as unreadable, and the other entries
     // keep their sizes, so one bad folder does not hide the whole summary (#3277).
     let mut unsized_entries = 0usize;
