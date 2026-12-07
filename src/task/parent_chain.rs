@@ -27,7 +27,7 @@ pub(super) fn reject_cycle(state_dir: &Path, slug: &str, new_parent: &str) -> an
         };
         Ok(task.parent.into_iter().collect())
     };
-    match walk_to(new_parent, slug, true, parent_of)? {
+    match walk_to(new_parent, Some(slug), true, parent_of)? {
         WalkEnd::Reached => anyhow::bail!(
             "setting parent to '{new_parent}' would make '{slug}' its own ancestor. Fix: pick \
              a parent other than the task itself"

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::cycle_walk::{WalkEnd, walk_to};
 use super::*;
 
 /// Record an ordering dependency: `input` is blocked on `on`.
@@ -173,15 +174,18 @@ const LOOP_FIX: &str =
 /// `waiter`, so it never enters a loop that passes through `waiter`. This check reports that
 /// loop (#3618).
 fn ensure_waiter_chain_ends(waiter: &str, by_slug: &HashMap<&str, &Task>) -> anyhow::Result<()> {
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut current = Some(waiter);
-    while let Some(slug) = current {
-        anyhow::ensure!(
-            seen.insert(slug),
+    let parent_of = |slug: &str| {
+        Ok(by_slug
+            .get(slug)
+            .and_then(|t| t.parent.clone())
+            .into_iter()
+            .collect())
+    };
+    if let WalkEnd::Loop(slug) = walk_to(waiter, None, true, parent_of)? {
+        anyhow::bail!(
             "the parent links of task '{slug}' loop, so the blocker walk of '{waiter}' cannot \
              end. {LOOP_FIX}"
         );
-        current = by_slug.get(slug).and_then(|t| t.parent.as_deref());
     }
     Ok(())
 }
