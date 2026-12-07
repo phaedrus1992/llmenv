@@ -13,7 +13,7 @@ fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
             }
             _ => "Fix: check the permissions of the working directory",
         };
-        crate::agent_notice::record_logged(format!(
+        super::unread_notice::show_once_per_day(format!(
             "llmenv: content scopes cannot read the working directory {}, so none of them match \
              ({err}). {fix}.",
             cwd.display()

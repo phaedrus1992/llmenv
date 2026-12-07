@@ -136,7 +136,7 @@ pub fn evaluate(cfg: &Config, env: &Env) -> ActiveScopes {
             // A stat error is not an absent folder. Each content scope is unknown, and the notice
             // says why (#3793).
             if !cfg.scope.content.is_empty() {
-                crate::agent_notice::record_logged(format!(
+                unread_notice::show_once_per_day(format!(
                     "llmenv: cannot check the working directory {} for content scopes ({e}), so \
                      they are unknown. Fix: check the permissions of the parent folders.",
                     cwd.display()
