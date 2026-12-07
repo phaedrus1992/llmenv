@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Name the unreadable folders in the content scope warning, with the error of each, and show the warning once a day for each set of folders, not on every tool call. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4254]
 - Stop a dry run of `llmenv clean`, and the cache summary of `llmenv doctor`, from setting an unreadable cache or `state/tmp` folder to `0700`. They report the folder as unreadable and change nothing. A real clean still sets it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4238]
 - Reject an MCP server key that its transport drops: `url` on a `stdio` server, and `command`, `args`, or `env` on an `http` or `sse` server. A config with such a key stops loading until you remove it. Also carry the `timeout` of a plugin `hooks.json` hook to opencode, which used the default before. See [the MCP page](https://phaedrus1992.github.io/llmenv/docs/mcp#server-kinds). [fix:config] [#4228]
 - Keep error text out of the notices that a detached job spools, and name the part that failed in each: the consolidation recall and model call, the transcript drain, the checkpoint writes, the code index job and its result file, and the jobs that gave up. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#notices-from-detached-jobs). [fix:hook] [#4233]
