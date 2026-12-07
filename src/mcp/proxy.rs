@@ -1048,7 +1048,7 @@ mod tests {
     // #1494: shared with `tests/mcp_proxy.rs` via `include!` rather than
     // duplicated by hand — an integration test can't import a lib's
     // `#[cfg(test)]` items, so this is the only way to share it verbatim.
-    include!("../../tests/support/port_guard.rs");
+    include!("../../tests/it/support/port_guard.rs");
 
     #[test]
     fn the_proxy_program_is_the_absolute_path_and_never_a_relative_folder() {
