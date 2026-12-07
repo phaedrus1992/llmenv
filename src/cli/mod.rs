@@ -64,6 +64,7 @@ mod status;
 pub(crate) mod statusline;
 mod style;
 mod sync_cmd;
+mod task_batch;
 mod task_done;
 mod upgrade;
 
@@ -468,7 +469,9 @@ enum TaskCommand {
     /// Create a new task (open state). Requires exactly one open session for
     /// the current project (auto-resolved), or an explicit `--session`.
     Add {
-        title: String,
+        /// The title of each task to add. Several titles add several tasks, in this order.
+        #[arg(required = true, value_name = "TITLE")]
+        titles: Vec<String>,
         /// Slug of a task to link as the display parent of this top-level task. A sub-task
         /// uses `--child-of` instead.
         #[arg(long, conflicts_with_all = ["no_parent", "child_of"])]
@@ -501,7 +504,9 @@ enum TaskCommand {
     /// task ahead of this one that is not done or waiting, refuses to start unless `--force` is
     /// passed.
     Start {
-        id: String,
+        /// The tasks to start, in this order.
+        #[arg(required = true, value_name = "ID")]
+        ids: Vec<String>,
         #[arg(long)]
         force: bool,
         /// Move a `done` task back to `open` first, then start it.
@@ -515,9 +520,14 @@ enum TaskCommand {
     /// `--force` completes it anyway. Refuses a task of another session unless
     /// `--other-session` is passed (#2584).
     Done {
-        id: String,
+        /// The tasks to close, in this order. With `--next` and no id, the current task closes.
+        #[arg(required_unless_present = "next", value_name = "ID")]
+        ids: Vec<String>,
         #[arg(long)]
         force: bool,
+        /// After the last close, start the next queued task of that session.
+        #[arg(long)]
+        next: bool,
         /// Act on a task of another session. Pass that session's id as SESSION_ID. Without it, `done` refuses.
         #[arg(long, value_name = "SESSION_ID")]
         other_session: Option<String>,

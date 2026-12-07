@@ -5,13 +5,13 @@ use std::path::Path;
 use super::{caller_session_for_task, record_override};
 
 /// Close task `id` and print what the close left behind: a skipped start, undone sub-tasks, or
-/// the hint for the last open task in its session (#2987).
+/// the hint for the last open task in its session (#2987). Returns the slug of the closed task.
 pub(super) fn run(
     state_dir: &Path,
     id: &str,
     force: bool,
     other_session: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     // The check and the close run under one store lock, so the checked task is the task that
     // closes (#3478).
     let completed = crate::task::with_store_lock(state_dir, || {
@@ -48,5 +48,5 @@ pub(super) fn run(
     if let Some(hint) = crate::task::last_task_hint(&completed) {
         println!("{hint}");
     }
-    audit_result
+    audit_result.map(|()| completed.task.slug)
 }

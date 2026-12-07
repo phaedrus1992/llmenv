@@ -561,10 +561,10 @@ re-ingestion on the next turn.
 ## `task`
 
 ```text
-llmenv task add <title> [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]
+llmenv task add <title>... [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]
   [--detail <text> | --detail-file <path>] [--other-session <owner-id>]
-llmenv task start <id> [--force] [--reopen] [--other-session <owner-id>]
-llmenv task done <id> [--force] [--other-session <owner-id>]
+llmenv task start <id>... [--force] [--reopen] [--other-session <owner-id>]
+llmenv task done [<id>...] [--next] [--force] [--other-session <owner-id>]
 llmenv task reopen <id>...
 llmenv task wait <id> [reason] [--other-session <owner-id>]
 llmenv task ls [--format json] (--session <id> | --all) [--current-project]
@@ -594,6 +594,14 @@ An exact slug wins in any session, so a finished session's task is reachable by 
 Otherwise the caller's open session is searched first, so its prefix matches win over finished tasks.
 Only when the open session has no match does the search cover the whole project.
 
+- **Batch forms** (added in v3.15.0): `task add`, `task start`, and `task done` take several arguments in one call.
+  `task add "a" "b" "c"` adds three tasks in that order, with the same flags for each.
+  `task start a b` and `task done a b` act on each task in order.
+  The first failure stops the run, and the error says how many tasks finished, which one failed, and which did not run.
+  The tasks that finished stay saved, so do not run them again.
+  `task done --next` closes the task and then starts the next queued task of its session.
+  With no id, `--next` closes the current task of the session of this conversation.
+  When no task follows, it prints `No next task to start.` and exits with success.
 - `task add <title> [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]` — create
   a task (`open` state). (changed in v3.12.0) A new task joins the **queue** of its session (tasks run in creation
   order): it cannot start
