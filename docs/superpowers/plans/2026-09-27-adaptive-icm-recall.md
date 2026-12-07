@@ -2159,7 +2159,7 @@ Replace line 1232 (`out = run_memory_actions(client, actions, &query, store_cont
 
 - [ ] **Step 5: Add an end-to-end fail-soft test**
 
-In `tests/hook_run_failsoft.rs`, copy the existing test that runs `hook-run turn_start` with an unreachable backend, and add a variant that sends `{"hook_event_name":"PostToolUseFailure","session_id":"s1","tool_name":"Bash","error":"x"}` to `hook-run post_tool_use_failure`.
+In `tests/it/hook_run_failsoft.rs`, copy the existing test that runs `hook-run turn_start` with an unreachable backend, and add a variant that sends `{"hook_event_name":"PostToolUseFailure","session_id":"s1","tool_name":"Bash","error":"x"}` to `hook-run post_tool_use_failure`.
 Assert exit status 0 and an empty stdout, the same as the existing test.
 
 - [ ] **Step 6: Run the full suite**
@@ -2170,7 +2170,7 @@ Expected: PASS.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/hook_run/mod.rs tests/hook_run_failsoft.rs
+git add src/hook_run/mod.rs tests/it/hook_run_failsoft.rs
 git commit -m "feat(hook-run): route lifecycle recall through adaptive flows"
 ```
 

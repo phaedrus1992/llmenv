@@ -2,7 +2,7 @@
 # Derive website/docs/changelog.md from per-major-version CHANGELOG-*.md files.
 #
 # Run this whenever a CHANGELOG-*.md changes and commit both files together.
-# The CI test in tests/docs_sync.rs fails if they drift.
+# The CI test in tests/it/docs_sync.rs fails if they drift.
 set -euo pipefail
 
 if [[ "${DRY_RUN:-}" == "true" ]]; then

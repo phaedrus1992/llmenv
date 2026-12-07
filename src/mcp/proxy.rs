@@ -1045,7 +1045,7 @@ mod tests {
     use super::{Command, Path, Stdio, mcp_proxy_command_in};
     use std::os::unix::fs::PermissionsExt;
 
-    // #1494: shared with `tests/mcp_proxy.rs` via `include!` rather than
+    // #1494: shared with `tests/it/mcp_proxy.rs` via `include!` rather than
     // duplicated by hand — an integration test can't import a lib's
     // `#[cfg(test)]` items, so this is the only way to share it verbatim.
     include!("../../tests/it/support/port_guard.rs");
@@ -1305,7 +1305,7 @@ mod tests {
         );
     }
 
-    // `ensure_running`'s own behaviour is covered in tests/mcp_proxy.rs, which
+    // `ensure_running`'s own behaviour is covered in tests/it/mcp_proxy.rs, which
     // owns the ephemeral-port machinery needed to keep those cases from flaking.
     // What follows unit-tests the private helpers around it.
 

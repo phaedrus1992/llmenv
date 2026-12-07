@@ -49,7 +49,7 @@ the plan if names drifted.
 3. Implement probe, then `render_model_providers` /
    `render_default_models` / wiring into `materialize()`, mirroring
    `render_lsp`'s structure and error handling.
-4. Run adapter suites: `cargo test --test claude_code_adapter` plus crush
+4. Run adapter suites: `cargo nextest run -E 'test(/^claude_code_adapter::/)'` plus crush
    unit tests and full workspace suite; check `tests/snapshots/` for any
    snapshot tests that need regenerating (inspect diffs — only
    crush-related snapshots may change).

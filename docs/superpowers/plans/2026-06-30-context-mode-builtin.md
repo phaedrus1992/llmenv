@@ -590,12 +590,12 @@ Expected: compiles, zero warnings. (`info` is already in scope at line 14; if a 
 
 - [ ] **Step 3: Add/adjust doctor test if one exists**
 
-Check `tests/doctor_version_skew.rs` and any `doctor` test for token-efficiency assertions referencing the old "context-mode MCP not configured" string. If found, update the expected string to the new wording. If no such assertion exists, skip (no new test required — the rendering is a one-line branch already covered by manual run).
+Check `tests/it/doctor_version_skew.rs` and any `doctor` test for token-efficiency assertions referencing the old "context-mode MCP not configured" string. If found, update the expected string to the new wording. If no such assertion exists, skip (no new test required — the rendering is a one-line branch already covered by manual run).
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/cli/doctor.rs tests/doctor_version_skew.rs
+git add src/cli/doctor.rs tests/it/doctor_version_skew.rs
 git commit -m "feat: doctor reports context-mode built-in feature status (#490)"
 ```
 

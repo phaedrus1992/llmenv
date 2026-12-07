@@ -1,5 +1,5 @@
 ---
-source: tests/claude_code_adapter.rs
+source: tests/it/claude_code_adapter.rs
 expression: stable_parsed
 ---
 hooks:

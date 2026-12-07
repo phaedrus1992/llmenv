@@ -1,4 +1,4 @@
-// Shared by `src/mcp/proxy.rs`'s `#[cfg(test)]` module and `tests/mcp_proxy.rs`'s
+// Shared by `src/mcp/proxy.rs`'s `#[cfg(test)]` module and `tests/it/mcp_proxy.rs`'s
 // integration binary via `include!` — the two can't import from each other (an
 // integration test only sees the crate's public API, and there is none for
 // test-only serialization), so this file is pasted in at each include site
@@ -6,7 +6,7 @@
 
 /// Fixed advisory-lock address serializing every test in this codebase that
 /// allocates an ephemeral TCP port (#1494). `cargo test`/`cargo nextest` can
-/// run the crate's `--lib` binary and its `tests/mcp_proxy.rs` integration
+/// run the crate's `--lib` binary and its `tests/it/mcp_proxy.rs` integration
 /// binary as separate, concurrent processes — `cargo nextest` runs every
 /// individual test as its own process — so an in-process `Mutex` cannot stop
 /// one binary's test from reusing a port the other just freed. Binding a

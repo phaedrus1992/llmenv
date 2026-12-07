@@ -107,7 +107,7 @@ Every layer is individually toggle-able (issue AC). Defaults above.
   `ContextMode` tests).
 - Per-layer handler unit tests with synthetic hook payloads: injection
   content, deny envelopes, fail-soft on corrupt state (extend the
-  `tests/hook_run_failsoft.rs` pattern).
+  `tests/it/hook_run_failsoft.rs` pattern).
 - Adapter tests: `effort_level` appears in generated settings only when
   enabled; CLAUDE.md fragment present/absent; `/diagnose` skill
   materialized only when enabled.

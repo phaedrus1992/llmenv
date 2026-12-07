@@ -751,7 +751,7 @@ git commit -m "feat(status): report codebase_memory activation in llmenv status 
 
 - Modify: `src/hook_run/mod.rs` — new function `fn trigger_codebase_memory_index(...)`,
   called from `run_inner`'s `SessionStart` handling
-- Test: `tests/hook_run_failsoft.rs` (new integration test, mirroring the
+- Test: `tests/it/hook_run_failsoft.rs` (new integration test, mirroring the
   existing `pre_tool_use_read_twice_*`/`session_end_dedup_*` test shape) +
   a unit test for the command-building logic in isolation
 
@@ -843,7 +843,7 @@ skipped).
 
 - [ ] **Step 4: Write the failing integration test**
 
-Add to `tests/hook_run_failsoft.rs` (mirroring `config_with_read_once` /
+Add to `tests/it/hook_run_failsoft.rs` (mirroring `config_with_read_once` /
 `hook_cmd` helpers already in the file):
 
 ```rust
@@ -896,14 +896,14 @@ fn session_start_with_codebase_memory_exits_zero_without_binary() {
 - [ ] **Step 5: Run tests to verify they pass**
 
 Run: `cargo test -p llmenv index_repository_command_sets_env_and_args`
-Run: `cargo test --test hook_run_failsoft session_start_with_codebase_memory`
+Run: `cargo nextest run -E 'test(/^hook_run_failsoft::/)' session_start_with_codebase_memory`
 Expected: PASS (both)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 cargo fmt -p llmenv
-git add src/hook_run/mod.rs tests/hook_run_failsoft.rs
+git add src/hook_run/mod.rs tests/it/hook_run_failsoft.rs
 git commit -m "feat(hook-run): register project with codebase-memory-mcp on SessionStart"
 ```
 

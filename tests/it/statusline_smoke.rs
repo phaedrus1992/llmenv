@@ -4,7 +4,7 @@
 //! Unlike the unit/orchestrator-level tests in `src/cli/statusline/mod.rs`
 //! (which call `run_statusline` directly as a Rust function), these tests
 //! spawn the real compiled `llmenv` binary via `assert_cmd`, mirroring the
-//! convention in `tests/smoke_suite.rs`: a temp `config.yaml`, env vars
+//! convention in `tests/it/smoke_suite.rs`: a temp `config.yaml`, env vars
 //! pointing at it, and assertions on the subprocess's actual stdout.
 //!
 //! This proves the full pipeline — config parsing, data-file loading, stdin
