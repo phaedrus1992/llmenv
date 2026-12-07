@@ -1,8 +1,8 @@
 //! The parent link of a task: the check that a new parent does not form a loop.
 
-use std::collections::HashSet;
 use std::path::Path;
 
+use super::cycle_walk::{WalkEnd, walk_to};
 use super::{is_not_found, load_task};
 
 /// Errs if setting `slug`'s parent to `new_parent` would make `slug` its own
@@ -11,23 +11,8 @@ use super::{is_not_found, load_task};
 /// task name and the fix (#3591): the walk must not end silently. An unreadable
 /// or corrupt ancestor fails the change for the same reason.
 pub(super) fn reject_cycle(state_dir: &Path, slug: &str, new_parent: &str) -> anyhow::Result<()> {
-    let mut current = new_parent.to_string();
-    let mut visited = HashSet::new();
-    loop {
-        if current == slug {
-            anyhow::bail!(
-                "setting parent to '{new_parent}' would make '{slug}' its own ancestor. Fix: pick \
-                 a parent other than the task itself"
-            );
-        }
-        if !visited.insert(current.clone()) {
-            anyhow::bail!(
-                "cannot set the parent of '{slug}' to '{new_parent}': the ancestors loop at \
-                 '{current}'. Fix: clear the parent of one task in that loop with \
-                 `llmenv task edit <task> --no-parent`"
-            );
-        }
-        let task = match load_task(state_dir, &current) {
+    let parent_of = |current: &str| {
+        let task = match load_task(state_dir, current) {
             Ok(task) => task,
             Err(e) if is_not_found(&e) => anyhow::bail!(
                 "cannot set the parent of '{slug}' to '{new_parent}': ancestor '{current}' is \
@@ -40,9 +25,18 @@ pub(super) fn reject_cycle(state_dir: &Path, slug: &str, new_parent: &str) -> an
                 )));
             }
         };
-        let Some(parent) = task.parent else {
-            return Ok(());
-        };
-        current = parent;
+        Ok(task.parent.into_iter().collect())
+    };
+    match walk_to(new_parent, slug, true, parent_of)? {
+        WalkEnd::Reached => anyhow::bail!(
+            "setting parent to '{new_parent}' would make '{slug}' its own ancestor. Fix: pick \
+             a parent other than the task itself"
+        ),
+        WalkEnd::Loop(at) => anyhow::bail!(
+            "cannot set the parent of '{slug}' to '{new_parent}': the ancestors loop at \
+             '{at}'. Fix: clear the parent of one task in that loop with \
+             `llmenv task edit <task> --no-parent`"
+        ),
+        WalkEnd::Exhausted => Ok(()),
     }
 }

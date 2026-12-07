@@ -1,9 +1,49 @@
-//! The cycle check of the `blocked_on` links: a task cannot be blocked, directly or through other
-//! tasks, on itself.
+//! The walk that both cycle checks share: the `blocked_on` links and the parent links. A task
+//! cannot be blocked on itself, and it cannot be its own ancestor, directly or through other tasks.
 
 use std::collections::{HashMap, HashSet};
 
 use super::Task;
+
+/// How a walk over task links ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WalkEnd {
+    /// The walk reached the target.
+    Reached,
+    /// The walk met this task twice. Only a walk with `loop_ends_walk` reports it.
+    Loop(String),
+    /// Every link was followed and the target never appeared.
+    Exhausted,
+}
+
+/// Follow the links from `start` depth first and report how the walk ended. `next` returns the
+/// tasks that `current` links to, and its error ends the walk. A task met twice is skipped, unless
+/// `loop_ends_walk` is set. Then the walk ends at once with that task.
+///
+/// # Errors
+/// Returns the error of `next`.
+pub(super) fn walk_to(
+    start: &str,
+    target: &str,
+    loop_ends_walk: bool,
+    mut next: impl FnMut(&str) -> anyhow::Result<Vec<String>>,
+) -> anyhow::Result<WalkEnd> {
+    let mut visited = HashSet::new();
+    let mut stack = vec![start.to_string()];
+    while let Some(current) = stack.pop() {
+        if current == target {
+            return Ok(WalkEnd::Reached);
+        }
+        if !visited.insert(current.clone()) {
+            if loop_ends_walk {
+                return Ok(WalkEnd::Loop(current));
+            }
+            continue;
+        }
+        stack.extend(next(&current)?);
+    }
+    Ok(WalkEnd::Exhausted)
+}
 
 /// Errs if making `slug` blocked on `on_slug` closes a loop of `blocked_on` links. The walk starts
 /// at `on_slug` and follows each blocker in `all_tasks`. It stops at a task that is not in the
@@ -17,22 +57,18 @@ pub(super) fn reject_block_cycle(
     on_slug: &str,
 ) -> anyhow::Result<()> {
     let by_slug: HashMap<&str, &Task> = all_tasks.iter().map(|t| (t.slug.as_str(), t)).collect();
-    let mut visited = HashSet::new();
-    let mut stack = vec![on_slug];
-    while let Some(current) = stack.pop() {
-        if current == slug {
-            anyhow::bail!(
-                "task '{slug}' cannot be blocked on '{on_slug}': '{on_slug}' is already blocked, \
-                 directly or through other tasks, on '{slug}'. Fix: remove one of the blocks in \
-                 that chain with `llmenv task edit <task> --unblock <blocker>`"
-            );
-        }
-        if !visited.insert(current) {
-            continue;
-        }
-        if let Some(task) = by_slug.get(current) {
-            stack.extend(task.blocked_on.iter().map(String::as_str));
-        }
+    let blockers = |current: &str| {
+        Ok(by_slug
+            .get(current)
+            .map(|task| task.blocked_on.clone())
+            .unwrap_or_default())
+    };
+    if walk_to(on_slug, slug, false, blockers)? == WalkEnd::Reached {
+        anyhow::bail!(
+            "task '{slug}' cannot be blocked on '{on_slug}': '{on_slug}' is already blocked, \
+             directly or through other tasks, on '{slug}'. Fix: remove one of the blocks in \
+             that chain with `llmenv task edit <task> --unblock <blocker>`"
+        );
     }
     Ok(())
 }
@@ -51,6 +87,47 @@ mod tests {
             "updated_at": "2026-01-01T00:00:00Z",
         }))
         .unwrap()
+    }
+
+    fn links(
+        pairs: &[(&'static str, &'static [&'static str])],
+    ) -> impl FnMut(&str) -> anyhow::Result<Vec<String>> {
+        let pairs = pairs.to_vec();
+        move |current: &str| {
+            Ok(pairs
+                .iter()
+                .find(|(from, _)| *from == current)
+                .map(|(_, to)| to.iter().map(ToString::to_string).collect())
+                .unwrap_or_default())
+        }
+    }
+
+    #[test]
+    fn the_walk_reports_each_way_it_can_end() {
+        let chain = &[("a", &["b"][..]), ("b", &["c"][..])];
+        assert_eq!(
+            walk_to("a", "c", false, links(chain)).unwrap(),
+            WalkEnd::Reached
+        );
+        assert_eq!(
+            walk_to("a", "z", false, links(chain)).unwrap(),
+            WalkEnd::Exhausted
+        );
+        let ring = &[("a", &["b"][..]), ("b", &["a"][..])];
+        assert_eq!(
+            walk_to("a", "z", false, links(ring)).unwrap(),
+            WalkEnd::Exhausted
+        );
+        assert_eq!(
+            walk_to("a", "z", true, links(ring)).unwrap(),
+            WalkEnd::Loop("a".to_string())
+        );
+    }
+
+    #[test]
+    fn the_error_of_the_link_function_ends_the_walk() {
+        let err = walk_to("a", "z", false, |_| anyhow::bail!("unreadable")).unwrap_err();
+        assert!(format!("{err:#}").contains("unreadable"), "{err:#}");
     }
 
     #[test]

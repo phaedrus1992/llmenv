@@ -29,7 +29,7 @@ pub(crate) fn block_task<'a>(
         if slug == on_slug {
             anyhow::bail!("task '{slug}' cannot be blocked on itself");
         }
-        block_cycle::reject_block_cycle(all_tasks.as_slice(), &slug, &on_slug)?;
+        cycle_walk::reject_block_cycle(all_tasks.as_slice(), &slug, &on_slug)?;
         let mut task = load_task(state_dir, &slug)?;
         if !task.blocked_on.contains(&on_slug) {
             task.blocked_on.push(on_slug);
