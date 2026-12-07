@@ -645,6 +645,11 @@ A link to such a file is followed.
 A FIFO, a folder, a link to a missing file, or a larger file fails the merge with an error that names the file.
 The same limit applies to each file under the bundle's `rules/`.
 
+(changed in v3.14.2) A subfolder of the bundle that cannot be read is skipped.
+The agent gets one notice that names the folder and the fix, and the merge keeps the other files.
+The files of the skipped folder are not in the merge, so an agent does not see a rule that the folder holds.
+A bundle folder such as `rules/` or `skills/` that cannot be read fails the merge, as before.
+
 ```yaml
 bundle:
   - name: base
