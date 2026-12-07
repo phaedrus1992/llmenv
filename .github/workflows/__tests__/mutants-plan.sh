@@ -77,16 +77,37 @@ check "the failure shows the cargo stderr" "1" "$(grep -c 'cargo-mutants list fa
 
 # A forward-merge PR carries code that earlier PRs already checked (#4073), so it has no shards,
 # even with many mutants, and the plan never runs cargo mutants for it.
-out="$(FAKE_MUTANTS=500 FAKE_LIST_EXIT=1 bash "$PLAN" main --forward-merge 2>/dev/null)"
+FM=forward-merge/release/3.x-to-release/4.x
+out="$(FAKE_MUTANTS=500 FAKE_LIST_EXIT=1 bash "$PLAN" main --head-ref "$FM" --same-repo 2>/dev/null)"
 status=$?
 check "forward-merge: the plan succeeds" "0" "$status"
-check "forward-merge: no shards" "shards=0" "$(sed -n 1p <<<"$out")"
-check "forward-merge: empty matrix" "matrix=[]" "$(sed -n 2p <<<"$out")"
-err="$(bash "$PLAN" main --forward-merge 2>&1 >/dev/null)"
-check "forward-merge: the reason is on stderr" "1" "$(grep -c 'forward-merge pull request' <<<"$err")"
+check "forward-merge: no shards" "shards=0" "$(grep '^shards=' <<<"$out")"
+check "forward-merge: empty matrix" "matrix=[]" "$(grep '^matrix=' <<<"$out")"
+# stdout is appended to GITHUB_OUTPUT, so it holds the two output lines and nothing else.
+check "forward-merge: stdout is only the two output lines" "2" "$(wc -l <<<"$out" | tr -d ' ')"
+err="$(bash "$PLAN" main --head-ref "$FM" --same-repo 2>&1 >/dev/null)"
+check "forward-merge: the reason is on stderr" "1" "$(grep -c 'is a forward-merge' <<<"$err")"
+check "forward-merge: a notice annotation is on stderr" "1" "$(grep -c '^::notice title=mutants check skipped' <<<"$err")"
+
+# The skip needs the whole shape and the same repository. Anything else gets the normal plan.
+for case in \
+  "fork|$FM|no" \
+  "prefix only|forward-merge/anything|yes" \
+  "no target|forward-merge/release/3.x|yes" \
+  "other prefix|feat/forward-merge/release/3.x-to-release/4.x|yes" \
+  "trailing text|forward-merge/release/3.x-to-release/4.x-extra|yes"; do
+  IFS='|' read -r label ref same <<<"$case"
+  flags=(--head-ref "$ref")
+  [[ "$same" == yes ]] && flags+=(--same-repo)
+  out="$(FAKE_MUTANTS=13 bash "$PLAN" main --per-shard 6 "${flags[@]}" 2>/dev/null)"
+  check "not skipped, $label" "shards=3" "$(grep '^shards=' <<<"$out")"
+done
 
 out="$(FAKE_MUTANTS=13 bash "$PLAN" main --per-shard 6 2>/dev/null)"
-check "a normal PR still gets shards" "shards=3" "$(sed -n 1p <<<"$out")"
+check "no head ref: a normal PR still gets shards" "shards=3" "$(sed -n 1p <<<"$out")"
+
+bash "$PLAN" main --head-ref 'bad;name' --same-repo >/dev/null 2>&1
+check "a head ref with odd characters is a setup error" "2" "$?"
 
 echo "$PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

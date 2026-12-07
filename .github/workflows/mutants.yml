@@ -70,11 +70,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           # A forward-merge carries code that the pull requests behind it already ran through this
-          # check, so it has no shards (#4073). The same-repo test keeps a fork branch that is named
-          # `forward-merge/...` from skipping the check.
-          flags=()
-          if [[ "$HEAD_REPO" == "$REPO" && "$HEAD_REF" == forward-merge/* ]]; then
-            flags+=(--forward-merge)
+          # check, so it has no shards (#4073). The script decides, so a test covers the rule: the
+          # branch must be in this repository and have the shape that the cascade makes.
+          flags=(--head-ref "$HEAD_REF")
+          if [[ "$HEAD_REPO" == "$REPO" ]]; then
+            flags+=(--same-repo)
           fi
           scripts/mutants-plan.sh "$BASE_REF" "${flags[@]}" >> "$GITHUB_OUTPUT"
 
