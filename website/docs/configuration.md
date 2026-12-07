@@ -310,6 +310,8 @@ capabilities:
   `permissions.denyInsteadOfPrompting`. A tool call that would wait on a permission
   prompt is denied, and the turn goes on. Set it to `true` for an unattended run,
   because a prompt with nobody at the keyboard stops the run. It is a boolean scalar.
+  It needs Claude Code 2.1.319 or later. Claude Code reads a `true` from the user
+  settings file, which is the file that llmenv renders.
 - `permissions.block_writes_outside_working_directories` and
   `permissions.block_reads_outside_working_directories` (added in v3.15.0) render
   `permissions.blockWritesOutsideWorkingDirectories` and
@@ -319,6 +321,11 @@ capabilities:
   is rendered by llmenv. The `tmp-guard` hook tells an agent to write under
   `$TMPDIR`, and that folder is outside the working directories. With
   `block_writes_outside_working_directories: true`, a write to `$TMPDIR` is refused.
+  The write key needs Claude Code 2.1.314 or later, and the read key needs 2.1.257 or
+  later.
+- The three booleans are for Claude Code only. opencode and Crush do not render them.
+  When one of those engines is also active, `llmenv doctor`, `llmenv export`, and `llmenv regenerate` warn about each key that
+  is set, because the engine gives no protection from it.
 - `permissions.preset` (added in v3.8.0) expands, at merge time, into a
   curated set of `allow` rules — `safe-readonly` is the only preset today. It
   covers the read-only CLI tools this project's own bundled rules recommend

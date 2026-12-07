@@ -966,13 +966,7 @@ fn warn_dead_config(
         None => (&config.capabilities, &config.native),
     };
     warn_dead_native_keys(capabilities, native, prefix);
-    let opencode_active = engine_is_active(config, "opencode");
-    for hit in doctor::claude_only_colon_permission_patterns(capabilities, opencode_active) {
-        eprintln!("{prefix} {}", hit.message());
-    }
-    for hit in doctor::unknown_neutral_tools(capabilities) {
-        eprintln!("{prefix} {}", hit.message());
-    }
+    doctor::permission_hits::report_permission_hits(capabilities, config, prefix);
 }
 
 /// Whether `engine` will actually be materialized on this host: an adapter with
