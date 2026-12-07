@@ -518,7 +518,7 @@ impl UnknownToolRule {
 ///
 /// Takes merged `capabilities` so a bad rule contributed by a `bundle.yaml` is
 /// covered too.
-pub(super) fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
+fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
     let perms = &capabilities.permissions;
     let mut seen = std::collections::BTreeSet::new();
     [&perms.allow, &perms.ask, &perms.deny]
