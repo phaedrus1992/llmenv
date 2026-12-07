@@ -32,6 +32,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       workflow_tests: ${{ steps.filter.outputs.workflow_tests }}
+      manifests: ${{ steps.filter.outputs.manifests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -51,6 +52,13 @@ jobs:
               - 'hawk.toml'
               - 'CHANGELOG-*.md'
               - 'website/docs/changelog.md'
+              - '.github/workflows/ci.yml'
+            manifests:
+              - 'Cargo.toml'
+              - 'crates/*/Cargo.toml'
+              - 'Cargo.lock'
+              - 'scripts/publish-check.sh'
+              - 'scripts/publish_check.py'
               - '.github/workflows/ci.yml'
             workflow_tests:
               - '.github/workflows/**'
@@ -119,6 +127,22 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
         with:
           command: check
+  # Not a required status check, so it gates on `needs.changes` (#3937). A change to a Cargo
+  # manifest can stop `cargo publish`, as a crate that listed itself as a dependency did in the
+  # v3.14.0 release (#3936).
+  publish-check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.manifests == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8  # master at 683b588
+        with:
+          toolchain: stable
+      - run: bash scripts/publish-check.sh
   hawk:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
