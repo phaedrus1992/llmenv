@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::materialize::cache::{AgeSource, file_stamp};
+use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
-/// A hook must not stall the agent on a busy state file, so a lock gives up after
-/// `LOCK_ATTEMPTS` polls, about 200 ms.
-pub(crate) const LOCK_ATTEMPTS: u32 = 20;
+/// A hook must not stall the agent on a busy state file, so a lock gives up after about 200 ms.
 const LOCK_POLL: Duration = Duration::from_millis(10);
+const LOCK_WAIT: Duration = Duration::from_millis(200);
 
 /// Lock `dir/<key>.lock`, creating the owner-only directory and the file. `label` names the
 /// state in log lines. `None` for an unsafe `key`, an I/O error, or a lock that stays busy.
@@ -79,35 +79,34 @@ pub(crate) fn lock_state_file_timed(
         Err(why) => return not_taken(why, timing),
     };
     let start = std::time::Instant::now();
-    for _ in 0..LOCK_ATTEMPTS {
-        timing.attempts += 1;
-        match file.try_lock() {
-            Ok(()) => {
-                timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-                // Without a fresh age, the orphan prune can remove this live lock.
-                if let Err(why) = refresh_lock_age(&file, &path) {
-                    return not_taken(why, timing);
-                }
-                return (Ok(file), timing);
-            }
-            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
-            Err(e) => {
-                timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-                let why = format!(
-                    "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
-                    path.display()
-                );
+    let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
+    timing.attempts = polls;
+    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    match outcome {
+        Ok(()) => {
+            // Without a fresh age, the orphan prune can remove this live lock.
+            if let Err(why) = refresh_lock_age(&file, &path) {
                 return not_taken(why, timing);
             }
+            (Ok(file), timing)
+        }
+        Err(LockWaitError::Io(e)) => {
+            let why = format!(
+                "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
+                path.display()
+            );
+            not_taken(why, timing)
+        }
+        Err(LockWaitError::StillHeld) => {
+            let why = format!(
+                "llmenv: the {label} lock {} stays held by another hook of this session, so this \
+                 hook used its fallback. Fix: wait for that hook to finish, or end the session \
+                 that holds it.",
+                path.display()
+            );
+            not_taken(why, timing)
         }
     }
-    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let why = format!(
-        "llmenv: the {label} lock {} stays held by another hook of this session, so this hook used \
-         its fallback. Fix: wait for that hook to finish, or end the session that holds it.",
-        path.display()
-    );
-    not_taken(why, timing)
 }
 
 /// Lock `dir/<key>.lock` only when it is free, without polling: a caller that starts one
