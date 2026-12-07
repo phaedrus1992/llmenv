@@ -185,9 +185,16 @@ fn drop_overlaps(allow: &mut Vec<String>, ask: &mut Vec<String>, deny: &[String]
     allow.retain(|s| !ask_set.contains(s.as_str()));
 }
 
-/// The boolean scalars of `permissions` and the key of each in `settings.json` (#3738, #3356).
-fn bool_scalars(perms: &crate::config::Permissions) -> [(&'static str, Option<bool>); 3] {
-    [
+/// The object for `settings.json`. All three arrays are emitted when any permission config
+/// exists, so the shape matches the object schema of Claude Code even when one action is empty.
+fn permissions_object(
+    perms: &crate::config::Permissions,
+    allow: Vec<String>,
+    ask: Vec<String>,
+    deny: Vec<String>,
+) -> Option<serde_json::Value> {
+    // The key of each boolean in `settings.json` (#3738, #3356).
+    let scalars = [
         ("denyInsteadOfPrompting", perms.deny_instead_of_prompting),
         (
             "blockWritesOutsideWorkingDirectories",
@@ -197,18 +204,7 @@ fn bool_scalars(perms: &crate::config::Permissions) -> [(&'static str, Option<bo
             "blockReadsOutsideWorkingDirectories",
             perms.block_reads_outside_working_directories,
         ),
-    ]
-}
-
-/// The object for `settings.json`. All three arrays are emitted when any permission config
-/// exists, so the shape matches the object schema of Claude Code even when one action is empty.
-fn permissions_object(
-    perms: &crate::config::Permissions,
-    allow: Vec<String>,
-    ask: Vec<String>,
-    deny: Vec<String>,
-) -> Option<serde_json::Value> {
-    let scalars = bool_scalars(perms);
+    ];
     let empty = allow.is_empty() && ask.is_empty() && deny.is_empty();
     if empty && perms.default_mode.is_none() && scalars.iter().all(|(_, v)| v.is_none()) {
         return None;
@@ -232,25 +228,23 @@ fn permissions_object(
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
 mod tests {
     use super::render_permissions;
-    use crate::config::Permissions;
+    use crate::config::{PermissionMode, Permissions};
     use crate::merge::MergedManifest;
+    use proptest::prelude::*;
+
+    const KEYS: [&str; 3] = [
+        "denyInsteadOfPrompting",
+        "blockWritesOutsideWorkingDirectories",
+        "blockReadsOutsideWorkingDirectories",
+    ];
 
     fn rendered(permissions: Permissions) -> Option<serde_json::Value> {
         let mut manifest = MergedManifest::default();
         manifest.capabilities.permissions = permissions;
         render_permissions(&manifest)
-    }
-
-    #[test]
-    fn deny_instead_of_prompting_renders_alone() {
-        let object = rendered(Permissions {
-            deny_instead_of_prompting: Some(true),
-            ..Default::default()
-        })
-        .expect("a set scalar must produce a permissions object");
-        assert_eq!(object["denyInsteadOfPrompting"], serde_json::json!(true));
     }
 
     #[test]
@@ -274,16 +268,44 @@ mod tests {
     #[test]
     fn unset_scalars_leave_no_key() {
         let object = rendered(Permissions {
-            default_mode: Some(crate::config::PermissionMode::Plan),
+            default_mode: Some(PermissionMode::Plan),
             ..Default::default()
         })
         .expect("a default mode must produce a permissions object");
-        for key in [
-            "denyInsteadOfPrompting",
-            "blockWritesOutsideWorkingDirectories",
-            "blockReadsOutsideWorkingDirectories",
-        ] {
+        for key in KEYS {
             assert!(object.get(key).is_none(), "{key} must be absent: {object}");
+        }
+    }
+
+    #[test]
+    fn nothing_set_renders_no_object() {
+        assert!(rendered(Permissions::default()).is_none());
+    }
+
+    proptest! {
+        // Each key is present exactly when its scalar is set, with the same value, and a lone
+        // scalar is enough to produce the object.
+        #[test]
+        fn each_key_is_present_iff_its_scalar_is_set(
+            deny in proptest::option::of(any::<bool>()),
+            writes in proptest::option::of(any::<bool>()),
+            reads in proptest::option::of(any::<bool>()),
+        ) {
+            let object = rendered(Permissions {
+                deny_instead_of_prompting: deny,
+                block_writes_outside_working_directories: writes,
+                block_reads_outside_working_directories: reads,
+                ..Default::default()
+            });
+            let expected = [deny, writes, reads];
+            if expected.iter().all(Option::is_none) {
+                prop_assert!(object.is_none());
+            } else {
+                let object = object.expect("a set scalar must produce an object");
+                for (key, want) in KEYS.iter().zip(expected) {
+                    prop_assert_eq!(object.get(key).and_then(serde_json::Value::as_bool), want);
+                }
+            }
         }
     }
 }
