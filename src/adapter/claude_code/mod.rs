@@ -4494,11 +4494,9 @@ mod tests {
                 )| crate::merge::MergedManifest {
                     capabilities: crate::config::Capabilities {
                         permissions: crate::config::Permissions {
-                            default_mode: None,
-                            preset: None,
                             allow,
-                            ask: Vec::new(),
                             deny,
+                            ..Default::default()
                         },
                         hooks,
                         auto_memory_enabled,

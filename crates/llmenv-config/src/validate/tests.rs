@@ -145,14 +145,20 @@ fn arb_permissions() -> impl Strategy<Value = Permissions> {
         prop::collection::vec(arb_permission_rule(), 0..3),
         prop::collection::vec(arb_permission_rule(), 0..3),
         prop::collection::vec(arb_permission_rule(), 0..3),
+        prop::collection::vec(proptest::option::of(any::<bool>()), 3),
     )
-        .prop_map(|(default_mode, preset, allow, ask, deny)| Permissions {
-            default_mode,
-            preset,
-            allow,
-            ask,
-            deny,
-        })
+        .prop_map(
+            |(default_mode, preset, allow, ask, deny, flags)| Permissions {
+                default_mode,
+                preset,
+                allow,
+                ask,
+                deny,
+                deny_instead_of_prompting: flags[0],
+                block_writes_outside_working_directories: flags[1],
+                block_reads_outside_working_directories: flags[2],
+            },
+        )
 }
 
 // `matcher`/`command`/`tool` use `llmenv_util::testkit`'s escaping-aware

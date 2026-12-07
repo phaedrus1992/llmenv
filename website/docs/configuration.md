@@ -267,6 +267,9 @@ capabilities:
   permissions:
     default_mode: acceptEdits           # default | manual | acceptEdits | plan | auto | dontAsk | bypassPermissions
     preset: safe-readonly               # added in v3.8.0 — see below
+    deny_instead_of_prompting: true     # added in v3.15.0
+    block_writes_outside_working_directories: true  # added in v3.15.0
+    block_reads_outside_working_directories: true   # added in v3.15.0
     allow:
       - { tool: Bash, pattern: "git *" }
       - { tool: Read, paths: ["~/code"] }
@@ -303,6 +306,26 @@ capabilities:
   by precedence); `allow`/`ask`/`deny` are lists (concatenated + deduped).
 - A **permission rule** has a `tool` plus either a glob `pattern` or a list of
   `paths`.
+- `permissions.deny_instead_of_prompting` (added in v3.15.0) renders
+  `permissions.denyInsteadOfPrompting`. A tool call that would wait on a permission
+  prompt is denied, and the turn goes on. Set it to `true` for an unattended run,
+  because a prompt with nobody at the keyboard stops the run. It is a boolean scalar.
+  It needs Claude Code 2.1.319 or later. Claude Code reads a `true` from the user
+  settings file, which is the file that llmenv renders.
+- `permissions.block_writes_outside_working_directories` and
+  `permissions.block_reads_outside_working_directories` (added in v3.15.0) render
+  `permissions.blockWritesOutsideWorkingDirectories` and
+  `permissions.blockReadsOutsideWorkingDirectories`. Claude Code then refuses a
+  path outside the working directories in every permission mode. They are boolean
+  scalars. A bare `native:` key cannot set them, because the `permissions` object
+  is rendered by llmenv. The `tmp-guard` hook tells an agent to write under
+  `$TMPDIR`, and that folder is outside the working directories. With
+  `block_writes_outside_working_directories: true`, a write to `$TMPDIR` is refused.
+  The write key needs Claude Code 2.1.314 or later, and the read key needs 2.1.257 or
+  later.
+- The three booleans are for Claude Code only. opencode and Crush do not render them.
+  When one of those engines is also active, `llmenv doctor`, `llmenv export`, and `llmenv regenerate` warn about each key that
+  is set, because the engine gives no protection from it.
 - `permissions.preset` (added in v3.8.0) expands, at merge time, into a
   curated set of `allow` rules — `safe-readonly` is the only preset today. It
   covers the read-only CLI tools this project's own bundled rules recommend
@@ -453,6 +476,24 @@ A `native.claude_code.modelSettings` block goes on top of all of this.
 
 The list of models that ignore the top-level key is `PER_MODEL_EFFORT_MODELS` in `src/adapter/model_settings.rs`.
 Each new Claude model that ignores the top-level key must be added to that list when it ships.
+
+#### Effort of subagents
+
+Since Claude Code 2.1.317, a subagent or teammate that runs on a different model from the main conversation does not use the session effort.
+It uses the saved effort level of its own model, or the default of that model.
+So `effort_level` does not reach such a subagent.
+Set `model_effort` for the model of the subagent to control its effort.
+
+For a subagent that has no other source of effort, Claude Code reads the `CLAUDE_CODE_SUBAGENT_EFFORT` environment variable (Claude Code 2.1.315 and later).
+Its values are `low`, `medium`, `high`, `xhigh`, and `max`.
+It does not apply to forks, forked skills, or teammates.
+llmenv has no field for it, because `capabilities.env` already exports it:
+
+```yaml
+capabilities:
+  env:
+    CLAUDE_CODE_SUBAGENT_EFFORT: medium
+```
 
 ### `advisor_model` (Claude Code)
 

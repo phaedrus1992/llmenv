@@ -26,7 +26,7 @@ mod marketplace_pins;
 mod mcp_text;
 mod network;
 mod opencode;
-pub(super) use opencode::claude_only_colon_permission_patterns;
+pub(super) mod permission_hits;
 mod task_text;
 mod token_env;
 use token_env::{bash_output_check, effective_token_efficiency_var, prompt_cache_check};
@@ -518,7 +518,7 @@ impl UnknownToolRule {
 ///
 /// Takes merged `capabilities` so a bad rule contributed by a `bundle.yaml` is
 /// covered too.
-pub(super) fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
+fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
     let perms = &capabilities.permissions;
     let mut seen = std::collections::BTreeSet::new();
     [&perms.allow, &perms.ask, &perms.deny]
@@ -1509,7 +1509,7 @@ pub(super) fn run_doctor(
     clippy::unreachable
 )]
 mod tests {
-    use super::opencode::ColonPrefixRule;
+    use super::opencode::{ColonPrefixRule, claude_only_colon_permission_patterns};
     use super::*;
     use crate::config::{
         Bundle, Capabilities, Features, Hook, Marketplace, Memory, NativePermissionRules,
