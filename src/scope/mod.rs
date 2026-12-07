@@ -7,6 +7,7 @@ pub mod network;
 mod probe;
 pub mod ssid;
 pub(crate) mod tags;
+mod unread_notice;
 
 pub use matcher::Env;
 
@@ -151,11 +152,10 @@ pub fn evaluate(cfg: &Config, env: &Env) -> ActiveScopes {
         if !found.unknown.is_empty() {
             // An unknown scope stays inactive, as before. The notice names it, so the missing
             // scope has a cause (#3330).
-            crate::agent_notice::record_logged(format!(
-                "llmenv: the content scopes {:?} did not match, and part of the working directory \
-                 cannot be read, so they may match there. Fix: check the permissions of the \
-                 folders that the log names.",
-                found.unknown
+            unread_notice::show_once_per_day(unread_notice::text(
+                &found.unknown,
+                &found.unread,
+                found.unread_total,
             ));
         }
         for s in &cfg.scope.content {

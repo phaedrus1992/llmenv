@@ -200,6 +200,10 @@ Each scope has an `id` (used in diagnostics and `LLMENV_ACTIVE_SCOPES`), a
   (added in v3.14.0) When part of the working tree cannot be read, a content scope that did not
   match has an unknown state, not a "no match" state. The scope stays inactive, and a warning
   names it. A scope that did match stays active.
+  (changed in v3.14.2) The warning also names the first three folders that could not be read, with the
+  error of each, and the number of the others. When the error is "Operation not permitted", it says
+  that a sandbox rule or a system protection may have refused the read, and not a file permission.
+  The warning shows once a day for each distinct text, so a new set of folders shows it again.
 
 > There is no `scope.project` block. Project scopes come from `.llmenv.yaml`
 > markers, not `config.yaml`.
