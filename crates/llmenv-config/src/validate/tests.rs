@@ -152,6 +152,7 @@ fn arb_permissions() -> impl Strategy<Value = Permissions> {
             allow,
             ask,
             deny,
+            ..Default::default()
         })
 }
 

@@ -75,7 +75,7 @@ pub(super) fn render_permissions(manifest: &MergedManifest) -> Option<serde_json
     dedup(&mut ask);
     dedup(&mut deny);
     drop_overlaps(&mut allow, &mut ask, &deny);
-    permissions_object(perms.default_mode, allow, ask, deny)
+    permissions_object(perms, allow, ask, deny)
 }
 
 /// The rendered strings of the neutral rules of one action, then the native rules of that action.
@@ -185,27 +185,105 @@ fn drop_overlaps(allow: &mut Vec<String>, ask: &mut Vec<String>, deny: &[String]
     allow.retain(|s| !ask_set.contains(s.as_str()));
 }
 
+/// The boolean scalars of `permissions` and the key of each in `settings.json` (#3738, #3356).
+fn bool_scalars(perms: &crate::config::Permissions) -> [(&'static str, Option<bool>); 3] {
+    [
+        ("denyInsteadOfPrompting", perms.deny_instead_of_prompting),
+        (
+            "blockWritesOutsideWorkingDirectories",
+            perms.block_writes_outside_working_directories,
+        ),
+        (
+            "blockReadsOutsideWorkingDirectories",
+            perms.block_reads_outside_working_directories,
+        ),
+    ]
+}
+
 /// The object for `settings.json`. All three arrays are emitted when any permission config
 /// exists, so the shape matches the object schema of Claude Code even when one action is empty.
 fn permissions_object(
-    default_mode: Option<crate::config::PermissionMode>,
+    perms: &crate::config::Permissions,
     allow: Vec<String>,
     ask: Vec<String>,
     deny: Vec<String>,
 ) -> Option<serde_json::Value> {
+    let scalars = bool_scalars(perms);
     let empty = allow.is_empty() && ask.is_empty() && deny.is_empty();
-    if empty && default_mode.is_none() {
+    if empty && perms.default_mode.is_none() && scalars.iter().all(|(_, v)| v.is_none()) {
         return None;
     }
     let mut object = serde_json::Map::new();
-    if let Some(mode) = default_mode {
+    if let Some(mode) = perms.default_mode {
         object.insert(
             "defaultMode".into(),
             serde_json::json!(permission_mode_str(mode)),
         );
     }
+    for (key, value) in scalars {
+        if let Some(value) = value {
+            object.insert(key.into(), serde_json::json!(value));
+        }
+    }
     object.insert("allow".into(), serde_json::json!(allow));
     object.insert("ask".into(), serde_json::json!(ask));
     object.insert("deny".into(), serde_json::json!(deny));
     Some(serde_json::Value::Object(object))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_permissions;
+    use crate::config::Permissions;
+    use crate::merge::MergedManifest;
+
+    fn rendered(permissions: Permissions) -> Option<serde_json::Value> {
+        let mut manifest = MergedManifest::default();
+        manifest.capabilities.permissions = permissions;
+        render_permissions(&manifest)
+    }
+
+    #[test]
+    fn deny_instead_of_prompting_renders_alone() {
+        let object = rendered(Permissions {
+            deny_instead_of_prompting: Some(true),
+            ..Default::default()
+        })
+        .expect("a set scalar must produce a permissions object");
+        assert_eq!(object["denyInsteadOfPrompting"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn block_keys_render_with_their_own_value() {
+        let object = rendered(Permissions {
+            block_writes_outside_working_directories: Some(true),
+            block_reads_outside_working_directories: Some(false),
+            ..Default::default()
+        })
+        .expect("a set scalar must produce a permissions object");
+        assert_eq!(
+            object["blockWritesOutsideWorkingDirectories"],
+            serde_json::json!(true)
+        );
+        assert_eq!(
+            object["blockReadsOutsideWorkingDirectories"],
+            serde_json::json!(false)
+        );
+    }
+
+    #[test]
+    fn unset_scalars_leave_no_key() {
+        let object = rendered(Permissions {
+            default_mode: Some(crate::config::PermissionMode::Plan),
+            ..Default::default()
+        })
+        .expect("a default mode must produce a permissions object");
+        for key in [
+            "denyInsteadOfPrompting",
+            "blockWritesOutsideWorkingDirectories",
+            "blockReadsOutsideWorkingDirectories",
+        ] {
+            assert!(object.get(key).is_none(), "{key} must be absent: {object}");
+        }
+    }
 }
