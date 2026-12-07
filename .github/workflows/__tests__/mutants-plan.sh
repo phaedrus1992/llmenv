@@ -75,5 +75,18 @@ status=$?
 check "a failing cargo mutants --list fails the plan" "1" "$status"
 check "the failure shows the cargo stderr" "1" "$(grep -c 'cargo-mutants list failed' <<<"$err")"
 
+# A forward-merge PR carries code that earlier PRs already checked (#4073), so it has no shards,
+# even with many mutants, and the plan never runs cargo mutants for it.
+out="$(FAKE_MUTANTS=500 FAKE_LIST_EXIT=1 bash "$PLAN" main --forward-merge 2>/dev/null)"
+status=$?
+check "forward-merge: the plan succeeds" "0" "$status"
+check "forward-merge: no shards" "shards=0" "$(sed -n 1p <<<"$out")"
+check "forward-merge: empty matrix" "matrix=[]" "$(sed -n 2p <<<"$out")"
+err="$(bash "$PLAN" main --forward-merge 2>&1 >/dev/null)"
+check "forward-merge: the reason is on stderr" "1" "$(grep -c 'forward-merge pull request' <<<"$err")"
+
+out="$(FAKE_MUTANTS=13 bash "$PLAN" main --per-shard 6 2>/dev/null)"
+check "a normal PR still gets shards" "shards=3" "$(sed -n 1p <<<"$out")"
+
 echo "$PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

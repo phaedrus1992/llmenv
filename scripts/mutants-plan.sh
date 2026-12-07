@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/mutants-plan.sh <base-ref> [--per-shard N] [--max-shards N]
+# Usage: scripts/mutants-plan.sh <base-ref> [--per-shard N] [--max-shards N] [--forward-merge]
 #
 # Plan the in-diff mutation run for a pull request (#2189). Print two lines on
 # stdout, ready to append to $GITHUB_OUTPUT:
@@ -17,17 +17,23 @@
 # <base-ref> is a branch name such as `release/3.x`; the script diffs against
 # `origin/<base-ref>`. Diagnostics go to stderr.
 #
+# --forward-merge marks a forward-merge pull request. Such a pull request only carries code that
+# an earlier pull request already ran through this check, so a run would repeat that work at the
+# cost of the whole diff (#4073). The plan then has no shards. The weekly sweep still covers the
+# scoped set.
+#
 # Setup errors exit 2. This script has no survivor exit code, so 2 cannot read as a finding here.
 # The shard script uses a different code for setup errors (#3814).
 set -euo pipefail
 
 usage() {
-    sed -n "2,19p" "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n "2,24p" "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
 per_shard=6
 max_shards=16
 base_ref=""
+forward_merge=no
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,6 +48,10 @@ while [[ $# -gt 0 ]]; do
     --max-shards)
         max_shards="${2:?--max-shards needs a number}"
         shift 2
+        ;;
+    --forward-merge)
+        forward_merge=yes
+        shift
         ;;
     -*)
         echo "mutants-plan: unknown option '$1'" >&2
@@ -72,6 +82,13 @@ for value in "$per_shard" "$max_shards"; do
     fi
 done
 
+if [[ "$forward_merge" == yes ]]; then
+    echo "mutants-plan: forward-merge pull request, so its code was checked in the pull requests that it carries. No shards." >&2
+    echo "shards=0"
+    echo "matrix=[]"
+    exit 0
+fi
+
 diff_file="$(mktemp)"
 list_out="$(mktemp)"
 list_err="$(mktemp)"
@@ -79,7 +96,11 @@ trap 'rm -f "$diff_file" "$list_out" "$list_err"' EXIT
 git diff "origin/${base_ref}...HEAD" >"$diff_file"
 
 count=0
-if git diff --name-only "origin/${base_ref}...HEAD" | grep -q '\.rs$'; then
+# The file list is read in full before grep looks at it. With `grep -q` on a pipe, grep can exit at
+# the first match, git then gets SIGPIPE, and pipefail reads the pipe as a failure, so a large diff
+# would count zero mutants and skip the run.
+changed_files="$(git diff --name-only "origin/${base_ref}...HEAD")"
+if grep -q '\.rs$' <<<"$changed_files"; then
     # cargo-mutants 27 exits 0 for a diff with no mutable code, so a non-zero exit is a real
     # failure. Counting it as zero mutants would skip the mutation run and pass the check (#3569).
     if ! cargo mutants --list --workspace --in-diff "$diff_file" >"$list_out" 2>"$list_err"; then
