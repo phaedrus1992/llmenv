@@ -1,11 +1,13 @@
 //! The exclusive lock on the whole task store, which also covers the session files.
 
 use std::cell::RefCell;
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context;
+
+use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
 /// How long a task command waits for the store lock before it fails. A holder normally keeps the
 /// lock for milliseconds, so ten seconds is far past a normal wait. A stopped holder would
@@ -21,23 +23,16 @@ const LOCK_POLL: Duration = Duration::from_millis(20);
 /// Errors when the lock is still held after `wait`, and names the lock path and the fix. Errors
 /// when the lock call itself fails.
 fn lock_with_deadline(file: &File, path: &Path, wait: Duration) -> anyhow::Result<()> {
-    let deadline = Instant::now() + wait;
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(LOCK_POLL);
-            }
-            Err(TryLockError::WouldBlock) => anyhow::bail!(
-                "the task store lock {} is still held after {} s. Fix: find the process that \
-                 holds it (a stopped `llmenv task` command), end it, then run the command again.",
-                path.display(),
-                wait.as_secs()
-            ),
-            Err(TryLockError::Error(e)) => {
-                return Err(e)
-                    .with_context(|| format!("cannot lock the task store at {}", path.display()));
-            }
+    match lock_exclusive_within(file, wait, LOCK_POLL).1 {
+        Ok(()) => Ok(()),
+        Err(LockWaitError::StillHeld) => anyhow::bail!(
+            "the task store lock {} is still held after {} s. Fix: find the process that \
+             holds it (a stopped `llmenv task` command), end it, then run the command again.",
+            path.display(),
+            wait.as_secs()
+        ),
+        Err(LockWaitError::Io(e)) => {
+            Err(e).with_context(|| format!("cannot lock the task store at {}", path.display()))
         }
     }
 }
