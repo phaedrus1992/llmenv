@@ -251,6 +251,7 @@ It fails when a crate lists itself as a dependency with a version.
 It also fails when `cargo publish --workspace --dry-run` cannot package a crate.
 Fix the cause before the tag, because a failed publish leaves some crates on crates.io and others not (#3936).
 The `publish-check` job of CI runs the same script on every pull request that changes a Cargo manifest.
+That job is not a required status check, so `release.yml` runs the script again before the first upload.
 
 ### 1a. Write the release summary
 
