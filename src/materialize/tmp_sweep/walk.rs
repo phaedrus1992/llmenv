@@ -9,7 +9,7 @@ use anyhow::Context;
 
 use super::claude_root::{is_split_root, scan_split_root};
 use crate::materialize::cache::{
-    AgeSource, file_stamp_trusted, is_expired, is_vanished, newest_file_mtime,
+    AgeSource, Heal, file_stamp_trusted, is_expired, is_vanished, newest_file_mtime,
 };
 use crate::materialize::expiry::AgeRule;
 
@@ -24,22 +24,29 @@ pub(super) struct Stale {
 /// What a scan of `state/tmp` found. Nothing is removed by a scan.
 #[derive(Default)]
 pub(super) struct Scan {
+    /// Whether the walk may set an unreadable folder to 0o700 (#4238).
+    pub(super) heal: Heal,
     pub(super) stale: Vec<Stale>,
     pub(super) kept: usize,
     /// Each entry that could not be read, with the reason, so `llmenv doctor` can name it.
     pub(super) failed: BTreeMap<PathBuf, String>,
 }
 
-/// Walk `tmp_root` and sort every entry into stale, kept, or failed, judged against `now`. The
-/// walk changes nothing.
+/// Walk `tmp_root` and sort every entry into stale, kept, or failed, judged against `now`. With
+/// [`Heal::Report`] the walk changes nothing. With [`Heal::Fix`] it sets an unreadable folder of
+/// llmenv to 0o700 first.
 pub(super) fn scan(
     tmp_root: &Path,
     rule: AgeRule,
     in_use: &[PathBuf],
     now: SystemTime,
+    heal: Heal,
 ) -> anyhow::Result<Scan> {
-    let mut scan = Scan::default();
-    let Some(entries) = crate::materialize::cache::read_dir_healing(tmp_root)? else {
+    let mut scan = Scan {
+        heal,
+        ..Scan::default()
+    };
+    let Some(entries) = crate::materialize::cache::read_dir_healing(tmp_root, heal)? else {
         return Ok(scan);
     };
     let root = std::fs::canonicalize(tmp_root)
@@ -82,7 +89,7 @@ pub(super) fn judge_entry(
     now: SystemTime,
     scan: &mut Scan,
 ) {
-    let modified = match entry_mtime(path, is_dir, rule.source, now) {
+    let modified = match entry_mtime(path, is_dir, rule.source, now, scan.heal) {
         Ok(modified) => modified,
         // Another process removed the entry after the walk listed it. That is not a failure,
         // the same as a child that vanishes inside a folder walk (#2835, #3276).
@@ -116,9 +123,10 @@ fn entry_mtime(
     is_dir: bool,
     source: AgeSource,
     now: SystemTime,
+    heal: Heal,
 ) -> anyhow::Result<SystemTime> {
     if is_dir {
-        return newest_file_mtime(path, source);
+        return newest_file_mtime(path, source, heal);
     }
     // A file alone has no other file to outvote a far-future stamp, so the change time stands in
     // for it (#4227).
@@ -205,7 +213,7 @@ mod tests {
                 filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(mtime)).unwrap();
             }
             let rule = mtime_rule(std::time::Duration::from_secs(7 * 86_400));
-            let result = scan(dir.path(), rule, &[], SystemTime::now()).unwrap();
+            let result = scan(dir.path(), rule, &[], SystemTime::now(), Heal::Fix).unwrap();
             proptest::prop_assert_eq!(result.stale.len() + result.kept + result.failed.len(), ages.len());
         }
 
@@ -241,7 +249,7 @@ mod tests {
                     None => {}
                 }
             }
-            let result = scan(&root, mtime_rule(DAY * 7), &in_use, now).unwrap();
+            let result = scan(&root, mtime_rule(DAY * 7), &in_use, now, Heal::Fix).unwrap();
             let stale: std::collections::BTreeSet<PathBuf> =
                 result.stale.into_iter().map(|s| s.path).collect();
             proptest::prop_assert!(result.failed.is_empty(), "{:?}", result.failed);

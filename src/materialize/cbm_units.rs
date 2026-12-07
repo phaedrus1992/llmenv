@@ -78,8 +78,9 @@ pub(crate) fn scan_units_with(
 ) -> anyhow::Result<Option<Vec<Unit>>> {
     // The folder is llmenv's own. One that cannot be read is set to 0700, so one such folder does
     // not keep every index unit in it (#4200, #4225).
-    let Some(entries) = crate::materialize::cache::read_dir_healing(dir)
-        .with_context(|| format!("cannot list {}", dir.display()))?
+    let Some(entries) =
+        crate::materialize::cache::read_dir_healing(dir, crate::materialize::cache::Heal::Fix)
+            .with_context(|| format!("cannot list {}", dir.display()))?
     else {
         return Ok(None);
     };

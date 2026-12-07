@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use anyhow::Context as _;
 
-use super::skip_vanished;
+use super::{Heal, skip_vanished};
 
 /// Which timestamp judges the age of a file under a GC candidate.
 ///
@@ -32,9 +32,10 @@ pub enum AgeSource {
 pub(crate) fn newest_file_mtime_or_record(
     p: &Path,
     source: AgeSource,
+    heal: Heal,
     record: impl FnOnce(PathBuf, String),
 ) -> Option<SystemTime> {
-    match newest_file_mtime(p, source) {
+    match newest_file_mtime(p, source, heal) {
         Ok(m) => Some(m),
         Err(e) if super::is_vanished(&e) && super::is_gone(p) => {
             tracing::debug!(path = %p.display(), "cache gc: entry removed during the walk");
@@ -93,15 +94,19 @@ impl Newest {
 /// Under `MtimeOrCtime` a folder also counts its change time, so an unpacked tree of only folders
 /// reads as used. A child add or remove already moves the folder mtime, so the change time adds no
 /// new reset for a partial delete (#3184).
-pub(crate) fn newest_file_mtime(dir: &Path, age: AgeSource) -> anyhow::Result<SystemTime> {
-    let newest = walk_from(dir, age)?;
+pub(crate) fn newest_file_mtime(
+    dir: &Path,
+    age: AgeSource,
+    heal: Heal,
+) -> anyhow::Result<SystemTime> {
+    let newest = walk_from(dir, age, heal)?;
     if let Some((first, ahead)) = &newest.first_far {
         crate::materialize::expiry::report_far_future(dir, newest.far_future, first, *ahead);
     }
     Ok(newest.non_dir.unwrap_or(newest.any))
 }
 
-fn walk_from(dir: &Path, age: AgeSource) -> anyhow::Result<Newest> {
+fn walk_from(dir: &Path, age: AgeSource, heal: Heal) -> anyhow::Result<Newest> {
     let meta = dir
         .metadata()
         .with_context(|| format!("stat {}", dir.display()))?;
@@ -115,17 +120,18 @@ fn walk_from(dir: &Path, age: AgeSource) -> anyhow::Result<Newest> {
         first_far: None,
     };
     newest.see(dir, root, true);
-    walk_mtime(dir, &mut newest, age)?;
+    walk_mtime(dir, &mut newest, age, heal)?;
     Ok(newest)
 }
 
 /// A child that another tool removes during the walk is skipped, not an error (#2835).
 ///
-/// A folder that llmenv owns and cannot read or search is healed before it is listed (#4200). The
+/// With [`Heal::Fix`], a folder that llmenv owns and cannot read or search is healed before it is
+/// listed (#4200). With [`Heal::Report`], it is reported and its mode stays (#4238). The
 /// walk starts at a GC candidate under the cache or state root, so every folder it reaches is
 /// llmenv's own, and a link is never descended or changed.
-fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result<()> {
-    let Some(entries) = super::write_bits::read_dir_healing(dir)
+fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource, heal: Heal) -> anyhow::Result<()> {
+    let Some(entries) = super::write_bits::read_dir_healing(dir, heal)
         .with_context(|| format!("reading {}", dir.display()))?
     else {
         return Ok(());
@@ -154,7 +160,7 @@ fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result
         let stamp = file_stamp(&meta, age).with_context(|| format!("mtime {}", p.display()))?;
         newest.see(&p, stamp, meta.is_dir());
         if meta.is_dir() {
-            walk_mtime(&p, newest, age)?;
+            walk_mtime(&p, newest, age, heal)?;
         }
     }
     Ok(())
@@ -252,7 +258,7 @@ mod tests {
         let old = set(&file, 1_000_000);
         std::fs::create_dir(dir.path().join("lock")).unwrap();
         assert_eq!(
-            newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap(),
+            newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap(),
             old
         );
     }
@@ -264,7 +270,7 @@ mod tests {
         let file = dir.path().join("f");
         std::fs::write(&file, b"x").unwrap();
         set(&file, 1_000_000);
-        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
         assert!(
             got > SystemTime::now() - Duration::from_secs(60),
             "got {got:?}"
@@ -280,10 +286,10 @@ mod tests {
         let old = set(&sub, 1_000_000);
         set(dir.path(), 1_000_000);
         assert_eq!(
-            newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap(),
+            newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap(),
             old
         );
-        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
         assert!(
             got > SystemTime::now() - Duration::from_secs(60),
             "got {got:?}"
@@ -296,9 +302,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("removed-after-listing");
         let mut recorded = Vec::new();
-        let got = newest_file_mtime_or_record(&gone, AgeSource::MtimeOrCtime, |path, cause| {
-            recorded.push((path, cause));
-        });
+        let got = newest_file_mtime_or_record(
+            &gone,
+            AgeSource::MtimeOrCtime,
+            Heal::Fix,
+            |path, cause| {
+                recorded.push((path, cause));
+            },
+        );
         assert_eq!(got, None);
         assert!(recorded.is_empty(), "{recorded:?}");
     }
@@ -374,7 +385,7 @@ mod tests {
                     newest_folder = newest_folder.max(set(&path, 3_000_000));
                 }
             }
-            let got = newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+            let got = newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
             prop_assert_eq!(got, newest_file.unwrap_or(newest_folder));
         }
 
@@ -390,8 +401,8 @@ mod tests {
                 std::fs::write(&path, b"x").unwrap();
                 set(&path, *s);
             }
-            let only = newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
-            let both = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+            let only = newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
+            let both = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
             prop_assert!(both >= only, "ctime rule {both:?} is older than mtime rule {only:?}");
         }
 
@@ -425,7 +436,7 @@ mod tests {
                 expected = expected.max(*own);
             }
 
-            let got = newest_file_mtime(&tree, AgeSource::MtimeOnly).unwrap();
+            let got = newest_file_mtime(&tree, AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
             prop_assert_eq!(got, std::time::UNIX_EPOCH + std::time::Duration::from_secs(expected));
         }

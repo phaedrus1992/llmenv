@@ -463,8 +463,8 @@ The age-based sweeps remove:
   This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
   (added in v3.14.2) It also covers the code index folder and a `claude-<uid>` folder in `state/tmp`.
   The session log folder is not changed, because `session_log.file.path` can name a folder that llmenv does not own.
-  A dry run and the check that decides whether to ask which files are open set such a folder to `0700` too.
-  They list it the same way.
+  (changed in v3.14.2) A dry run and the check that decides whether to ask which files are open change nothing.
+  They report such a folder as unreadable, and only a real clean sets it to `0700`.
   A link is never changed, and a folder that another user owns is reported once and kept.
   (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
   It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.

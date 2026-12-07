@@ -73,16 +73,37 @@ fn heal_unreadable_dir(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
     crate::paths::dirfd::open_dir_nofollow(dir)
 }
 
-/// List `dir`, or `None` when it is gone. A folder that llmenv owns and cannot read is set to
-/// 0o700 and listed again, once, because one unreadable folder otherwise keeps its whole tree from
-/// the cleanup (#4200). A folder that cannot be healed returns the error of the first listing, so
+/// Whether a listing may set an unreadable folder to 0o700 before it lists it again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Heal {
+    /// Set the folder to 0o700. A real clean needs this to reach the entries inside (#4200).
+    #[default]
+    Fix,
+    /// Change nothing. A dry run and a summary report the folder as unreadable (#4238).
+    Report,
+}
+
+impl Heal {
+    /// `Report` for a dry run, and `Fix` for a run that changes the tree.
+    pub(crate) fn for_dry_run(dry_run: bool) -> Self {
+        if dry_run { Self::Report } else { Self::Fix }
+    }
+}
+
+/// List `dir`, or `None` when it is gone. With [`Heal::Fix`], a folder that llmenv owns and cannot
+/// read is set to 0o700 and listed again, once, because one unreadable folder otherwise keeps its
+/// whole tree from the cleanup (#4200). With [`Heal::Report`], that folder returns the error of the
+/// first listing and its mode stays as it is. A folder that cannot be healed returns the error of the first listing, so
 /// the caller reports it once and no loop retries it.
 ///
 /// Callers pass a folder under the cache or the state root: the GC roots and the entries below
 /// them. A link is refused by [`heal_mode`], and another user's folder is refused too.
-pub(crate) fn read_dir_healing(dir: &Path) -> std::io::Result<Option<std::fs::ReadDir>> {
+pub(crate) fn read_dir_healing(
+    dir: &Path,
+    heal: Heal,
+) -> std::io::Result<Option<std::fs::ReadDir>> {
     match super::skip_vanished(std::fs::read_dir(dir)) {
-        Err(first) if first.kind() == std::io::ErrorKind::PermissionDenied => {
+        Err(first) if heal == Heal::Fix && first.kind() == std::io::ErrorKind::PermissionDenied => {
             if let Err(heal) = heal_mode(dir) {
                 return Err(std::io::Error::new(
                     first.kind(),
@@ -340,7 +361,9 @@ mod tests {
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000))
             .expect("make the root unreadable");
 
-        let entries = read_dir_healing(&root).expect("healed").expect("present");
+        let entries = read_dir_healing(&root, Heal::Fix)
+            .expect("healed")
+            .expect("present");
 
         let mode = std::fs::metadata(&root)
             .expect("stat the root")
@@ -350,13 +373,37 @@ mod tests {
         assert_eq!(mode & 0o777, 0o700, "{mode:o}");
     }
 
+    /// #4238: a listing that must not change anything reports the folder as unreadable and keeps
+    /// its mode.
+    #[test]
+    fn report_mode_keeps_an_unreadable_root_unreadable() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("entry")).expect("create entries");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000))
+            .expect("make the root unreadable");
+
+        let err = read_dir_healing(&root, Heal::Report).expect_err("a report does not heal");
+
+        let mode = std::fs::metadata(&root)
+            .expect("stat the root")
+            .permissions()
+            .mode();
+        // Let the temp dir clean up, whatever the result.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .expect("restore the root mode");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert_eq!(mode & 0o777, 0, "the mode must stay 0o000, got {mode:o}");
+    }
+
     /// #4200: a missing folder is gone, not a failure, and a link is never healed.
     #[test]
     fn a_missing_root_is_none_and_a_link_to_an_unreadable_root_is_an_error() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("temp dir");
         assert!(
-            read_dir_healing(&dir.path().join("absent"))
+            read_dir_healing(&dir.path().join("absent"), Heal::Fix)
                 .expect("a missing folder is not an error")
                 .is_none()
         );
@@ -367,7 +414,7 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link).expect("create a test link");
 
-        let err = read_dir_healing(&link).expect_err("a link is not healed");
+        let err = read_dir_healing(&link, Heal::Fix).expect_err("a link is not healed");
 
         let mode = std::fs::metadata(&target)
             .expect("stat the target")
