@@ -7,10 +7,10 @@ use crate::cli::MemoryCommand;
 
 /// The actions that the memory subcommands run.
 pub(super) struct MemoryActions {
-    pub(super) stats: fn() -> anyhow::Result<()>,
-    pub(super) list: fn() -> anyhow::Result<()>,
-    pub(super) diff: fn() -> anyhow::Result<()>,
-    pub(super) prune: fn(bool) -> anyhow::Result<()>,
+    stats: fn() -> anyhow::Result<()>,
+    list: fn() -> anyhow::Result<()>,
+    diff: fn() -> anyhow::Result<()>,
+    prune: fn(bool) -> anyhow::Result<()>,
 }
 
 /// The actions of the real memory commands.
