@@ -74,3 +74,16 @@ fn the_message_names_the_path() {
         "{text}"
     );
 }
+
+/// Lists of different lengths cannot be paired by index, so none of their items is compared.
+#[test]
+fn lists_of_different_lengths_are_not_compared() {
+    let doc: Value = serde_yaml::from_str("[{a: 1, extra: 2}, {a: 3}]").unwrap();
+    let shape: Value = serde_yaml::from_str("[{a: 1}]").unwrap();
+    let mut found = Vec::new();
+    walk(&doc, &shape, "list", false, &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    let same: Value = serde_yaml::from_str("[{a: 1, extra: 2}]").unwrap();
+    walk(&same, &shape, "list", false, &mut found);
+    assert_eq!(found, ["list[0].extra"]);
+}
