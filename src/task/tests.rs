@@ -1543,24 +1543,6 @@ fn repeat_done_keeps_updated_at_and_adds_no_note() {
 }
 
 #[test]
-fn complete_task_refuses_an_open_task_and_names_the_fix() {
-    let dir = TempDir::new().expect("test");
-    let task = mk(dir.path(), "Never started", None).expect("test");
-    let err = complete_task(dir.path(), &task.slug, false).expect_err("open must refuse");
-    let text = err.to_string();
-    assert!(
-        text.contains(&format!("llmenv task start {}", task.slug)),
-        "{text}"
-    );
-    assert!(text.contains("--force"), "{text}");
-    assert_eq!(
-        load_task(dir.path(), &task.slug).expect("test").state,
-        TaskState::Open,
-        "a refused done must leave the task open"
-    );
-}
-
-#[test]
 fn complete_task_force_completes_an_open_task_and_notes_the_skip() {
     let dir = TempDir::new().expect("test");
     let task = mk(dir.path(), "Never started", None).expect("test");

@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Close a task that was never started with `task done` when its start would be accepted, instead of refusing it, so an agent that did the work does not need `--force`. A task behind another task is still refused, and the error names that task and the call to run again. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
 - Mark the unfinished tasks of an abandoned session with `abandoned_at` and keep their session, instead of removing the session tag, so `session finish --abandon-open` and `session start --replace` no longer leave tasks with no session. `task ls` hides an abandoned task, and `task ls --abandoned` lists it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
 - Read the account id of `oauthAccount` from `accountUuid`, which Claude Code 2.1.339 writes, as well as `id`, so `llmenv login` and the auth cache work with the new build. The error for a block with no id now says so. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#llmenv-login-says-no-oauthaccount-was-found-changed-in-v3150). [fix:auth] [#3997]
 - Give every engine the same `TMPDIR`, `TMP`, and `TEMP`, the `state/tmp` folder that `llmenv clean` sweeps. Before, `llmenv export` printed one folder for each engine, and a Claude Code session could get the folder of opencode. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [fix:export] [#4260]

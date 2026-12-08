@@ -671,13 +671,13 @@ impl Completed {
         })
     }
 
-    /// A note when `force` closed a task that was never started. The CLI prints
-    /// it so the skipped start stays visible, and names the way back.
+    /// A note when a task was closed without a start. The CLI prints it so the skipped start
+    /// stays visible, and names the way back.
     #[must_use]
     pub(crate) fn skipped_start_note(&self) -> Option<String> {
         (self.prior == TaskState::Open).then(|| {
             format!(
-                "Note: '{slug}' was never started (open -> done); --force skipped the start. If \
+                "Note: '{slug}' was never started (open -> done), so the start was skipped. If \
                  its work is not finished, run `llmenv task start --reopen {slug}`.",
                 slug = self.task.slug
             )
@@ -685,13 +685,14 @@ impl Completed {
     }
 }
 
-/// Mark a task done and report the state it was in before (#2416). A task that
-/// is still `open` was never started, so no work was tracked; refuse it unless
-/// `force` says the work is done without tracking. `done` stays idempotent.
+/// Mark a task done and report the state it was in before (#2416). A task that is still `open`
+/// was never started. When the start would be accepted, the close stands for it. When the start
+/// is refused, because another task is in the way, the close is refused too unless `force` says
+/// the work is done (#4253). `done` stays idempotent.
 ///
 /// # Errors
-/// Errors if `input` does not resolve to a task, the task is `open` and `force`
-/// is false, or the save fails.
+/// Errors if `input` does not resolve to a task, the task is `open`, `force` is false, and the
+/// start of the task is refused, or the save fails.
 pub(crate) fn complete_task<'a>(
     state_dir: &Path,
     target: impl Into<TaskTarget<'a>>,
@@ -731,21 +732,19 @@ fn close_task(
         let mut task = load_task(state_dir, &slug)?;
         let prior = task.state;
         if prior == TaskState::Open && !force {
-            // The advice names a start only when the start would be accepted (#3773).
             let by_slug: HashMap<&str, &Task> = all_tasks
                 .as_slice()
                 .iter()
                 .map(|t| (t.slug.as_str(), t))
                 .collect();
-            match startability::refusal(&task, all_tasks.as_slice(), &by_slug, false) {
-                Some(why) => anyhow::bail!(
-                    "'{slug}' was never started (open), and the start is refused: {why}. Pass \
-                     --force if it is done."
-                ),
-                None => anyhow::bail!(
-                    "'{slug}' was never started (open). Run `llmenv task start {slug}` and \
-                     finish the work, or pass --force if it is done."
-                ),
+            // The work happened, so when the start would be accepted the close stands for it. A
+            // refused start names the task in the way (#4253, #3773).
+            if let Some(why) = startability::refusal(&task, all_tasks.as_slice(), &by_slug, false) {
+                anyhow::bail!(
+                    "'{slug}' was never started (open), and the start is refused: {why}. Fix: \
+                     finish the task it names, then run `llmenv task done {slug}` again. Pass \
+                     --force if '{slug}' is done and the other task is still going."
+                );
             }
         }
         let undone = relation::undone_descendants(&slug, all_tasks);
@@ -1159,6 +1158,9 @@ mod tests;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod idle_tests;
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod done_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod ownership_props_tests;

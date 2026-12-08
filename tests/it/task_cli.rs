@@ -2216,21 +2216,26 @@ fn task_add_after_session_start_new_joins_the_callers_session() {
 // --- #2338: done without start, and reopen ---
 
 #[test]
-fn done_without_start_is_refused_and_force_completes_it() {
+fn done_without_start_closes_the_head_and_refuses_a_task_behind_it() {
     let dir = TempDir::new().unwrap();
     start_session(dir.path(), "sprint");
+    for title in ["Step one", "Step two"] {
+        llmenv(dir.path())
+            .args(["task", "add", title])
+            .assert()
+            .success();
+    }
+    // A task behind another cannot start, so its close is refused, and the refusal names the way on.
     llmenv(dir.path())
-        .args(["task", "add", "Step one"])
-        .assert()
-        .success();
-    llmenv(dir.path())
-        .args(["task", "done", "step-one"])
+        .args(["task", "done", "step-two"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("llmenv task start step-one"))
+        .stderr(predicates::str::contains("step-one"))
+        .stderr(predicates::str::contains("llmenv task done step-two"))
         .stderr(predicates::str::contains("--force"));
+    // The head of the queue closes without a start or `--force` (#4253).
     llmenv(dir.path())
-        .args(["task", "done", "step-one", "--force"])
+        .args(["task", "done", "step-one"])
         .assert()
         .success()
         .stdout(predicates::str::contains("never started"));

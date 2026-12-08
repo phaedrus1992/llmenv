@@ -674,10 +674,12 @@ Only when the open session has no match does the search cover the whole project.
 - `task done [<id>...] [--next] [--force]` — mark a task complete.
   (changed in v3.12.0) Refuses a parent whose sub-tasks are
   not all `done`, and lists them; `--force` closes it anyway and prints a note.
-  Refuses a task that was never started (`open` straight to `done`) and exits
-  non-zero, because that jump means no work was tracked. Run `task start`
-  first. Pass `--force` when the work is done without tracking; it prints a
-  note that the start was skipped. `--force` on an `open`, `wip`, or `waiting`
+  (changed in v3.14.2) A task that was never started (`open` straight to `done`) closes when `task start`
+  would be accepted, because the work happened. The output notes that the start was skipped.
+  When another task is in the way, such as an earlier task of the queue, the call exits non-zero.
+  The error names that task and the call to run again, and `--force` closes the task anyway.
+  Before this change, every `open` task was refused unless `--force` was given.
+  `--force` on an `open`, `wip`, or `waiting`
   task also appends a note to the task. The note names the prior state, the
   time, and the caller. A task in `wip` or `waiting` completes as before, and
   `done` on a `done` task stays a no-op. It changes nothing, including `updated_at`. The native-tool

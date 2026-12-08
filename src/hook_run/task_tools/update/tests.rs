@@ -140,8 +140,17 @@ fn a_delete_with_a_description_says_the_description_is_not_saved() {
 #[test]
 fn a_failed_change_keeps_its_note_and_names_the_task() {
     let dir = tempfile::tempdir().unwrap();
-    let (mine, _) = two_conversations(dir.path());
-    // The task was never started, so a close without force is refused.
+    let (head, _) = two_conversations(dir.path());
+    // A second task queued behind the head cannot start, so a close without force is refused.
+    let session = task::load_task(dir.path(), &head).unwrap().session.unwrap();
+    let mine = task::add_task_for_session(
+        dir.path(),
+        "behind step",
+        task::ParentSpec::Detached,
+        &session,
+    )
+    .unwrap()
+    .slug;
     let out = update_as(
         dir.path(),
         "conv-me",
