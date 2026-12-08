@@ -61,8 +61,19 @@ pub(super) fn auto_mode(manifest: &MergedManifest, out: &Path) -> Value {
     })
 }
 
-/// The trees that the user's config puts in place: the rendered config folder, each synced
-/// marketplace, and each external plugin payload.
+/// The folders of the rendered config folder that hold llmenv content.
+const RENDERED_TREES: [&str; 6] = [
+    "skills",
+    "rules",
+    "hooks",
+    "agents",
+    "commands",
+    "output-styles",
+];
+
+/// The trees that the user's config puts in place: the rendered content folders, each synced
+/// marketplace, and each external plugin payload. The config folder itself is not a tree,
+/// because it also holds the sign-in files of the engine.
 fn managed_trees(manifest: &MergedManifest, out: &Path) -> Vec<std::path::PathBuf> {
     let marketplaces = manifest
         .marketplaces
@@ -72,11 +83,21 @@ fn managed_trees(manifest: &MergedManifest, out: &Path) -> Vec<std::path::PathBu
         .plugins
         .iter()
         .filter_map(|p| p.install_path.as_deref());
-    let mut trees = vec![out.to_path_buf()];
+    let mut trees: Vec<std::path::PathBuf> = RENDERED_TREES.iter().map(|d| out.join(d)).collect();
     trees.extend(marketplaces.chain(payloads).map(std::path::PathBuf::from));
+    trees.retain(|t| is_plain_tree(t));
     trees.sort();
     trees.dedup();
     trees
+}
+
+/// A tree is usable in a rule when its path is absolute, is not the root, and holds no character
+/// that the rule syntax reads as a pattern or a group.
+fn is_plain_tree(tree: &Path) -> bool {
+    let text = tree.to_string_lossy();
+    tree.is_absolute()
+        && tree.parent().is_some()
+        && !text.contains(['*', '?', '[', ']', '(', ')', '{', '}'])
 }
 
 /// `Read(//abs/**)`. A single leading slash would mean a path below the project root, so an
@@ -221,9 +242,35 @@ mod tests {
             [
                 "Read(//cache/marketplaces/m/**)",
                 "Read(//cache/plugin-payloads/m/p/**)",
-                "Read(//cfg/**)"
+                "Read(//cfg/agents/**)",
+                "Read(//cfg/commands/**)",
+                "Read(//cfg/hooks/**)",
+                "Read(//cfg/output-styles/**)",
+                "Read(//cfg/rules/**)",
+                "Read(//cfg/skills/**)",
             ]
         );
+    }
+
+    /// The config folder holds the sign-in files of the engine, so no rule covers the folder.
+    #[test]
+    fn no_rule_covers_the_config_folder_itself() {
+        let rules = allow_rules(&manifest_with(&[]), Path::new("/cfg"));
+        assert!(!rules.is_empty());
+        assert!(rules.iter().all(|r| r != "Read(//cfg/**)"), "{rules:?}");
+        assert!(
+            rules.iter().all(|r| r.starts_with("Read(//cfg/")),
+            "{rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_tree_with_a_pattern_character_or_a_relative_path_gets_no_rule() {
+        assert!(!is_plain_tree(Path::new("/a/b*c")));
+        assert!(!is_plain_tree(Path::new("/a/(b)")));
+        assert!(!is_plain_tree(Path::new("relative/dir")));
+        assert!(!is_plain_tree(Path::new("/")));
+        assert!(is_plain_tree(Path::new("/a/b c")));
     }
 
     #[test]

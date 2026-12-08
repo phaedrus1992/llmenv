@@ -351,7 +351,7 @@ capabilities:
   config folder, such as `Bash(bash <config folder>/skills/dev-sprint/scripts/create-issue.sh *)`.
   The path has no wildcard, and only the arguments do, because auto mode drops a broad rule such as `Bash(uv run *)`.
   A `.py` script gets the `python3` and `uv run python3` forms, and a script with the execute bit also gets a rule by its own path.
-  The rendered config folder, each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
+  The rendered content folders (`skills`, `rules`, `hooks`, `agents`, `commands`, `output-styles`), each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
   These are `Read` rules, not extra working directories, so accept mode cannot edit those folders.
   A deny rule of your config still outranks them.
   llmenv also renders an `autoMode` object in the user settings.

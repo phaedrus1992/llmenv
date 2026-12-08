@@ -299,9 +299,15 @@ mod tests {
     }
 
     #[test]
-    fn nothing_set_renders_only_the_read_rule_of_the_config_folder() {
+    fn nothing_set_renders_only_the_read_rules_of_the_rendered_folders() {
         let object = rendered(Permissions::default()).expect("the managed rule is rendered");
-        assert_eq!(object["allow"], serde_json::json!(["Read(//cfg/**)"]));
+        let allow = object["allow"].as_array().expect("allow is a list");
+        assert!(
+            allow
+                .iter()
+                .all(|r| r.as_str().is_some_and(|r| r.starts_with("Read(//cfg/")))
+        );
+        assert!(!allow.iter().any(|r| r == "Read(//cfg/**)"));
         for key in KEYS {
             assert!(object.get(key).is_none(), "{key} must not be set");
         }
