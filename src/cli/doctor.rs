@@ -844,7 +844,7 @@ pub(super) fn run_doctor(
     // Check that config parses
     eprintln!("{pass} Config is valid YAML");
 
-    super::warn_unknown_config_keys(&config_path, &warn);
+    super::warn_unknown_config_keys(&config_path, &config, &warn);
 
     // Structural validation: bundle directories, marketplace references, permission grants
     let config_dir = paths::config_dir()?;
