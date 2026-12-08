@@ -44,13 +44,16 @@ Cache, merge, and hook robustness:
 
 | Issue | State | Why |
 | --- | --- | --- |
-| #4253 | Blocked | It needs a new persisted task state, a changed #2416 refusal, and retention keys. |
-| #3997 | Blocked | It needs the output of `llmenv login` and the two versions from the failing machine. |
-| #4260 | Blocked | The owner must say which processes see `TMPDIR`. Options are in the comment. |
+| #4260 | Partly done | Every engine gets the same `TMPDIR`. The owner must say which processes see `LLMENV_TMPDIR`. |
 | #3740 | Blocked | Needs the resume command of the Claude session. |
-| #4228 | Open | Size L. Rejecting unknown keys stops configs from loading, so it needs a decision on the rollout. |
-| #4264 | Open | A forward-merge conflict issue, not work for a local sprint. |
-| #4258 and the other open features | Open | Not reached. 183 open issues remain, mostly features and enhancements. |
+| #3902 | Blocked | See the comment on the issue. |
+| #4264 | Open | A forward-merge conflict issue. It waits until this PR merges. |
+| #4286 | Open | Permission rules and permission event logging. The owner takes it separately. |
+| #4287 | Open | Warnings for keys that an engine drops, split from #4228. |
+| The other open features | Open | Not reached. Mostly features and enhancements. |
+
+The first review run blocked #4253, #3997, #4258 and #4228.
+Later sprints of the same run finished them with the owner's answers.
 
 New issues from the run:
 
@@ -86,6 +89,30 @@ Dismissed, with the reason:
 - Containment booleans resolve by highest precedence, as every scalar does.
   A bundle comes from the user's own config folder, so a cloned repository cannot add one.
 
+## Second review
+
+After the sprints for #4258, #4253, #4228, #3997 and #4260, a second strict review ran over `8e195fb3..HEAD`.
+Five analyzers ran: over-engineering, silent-failure, security, property-test gap, and variant bug.
+Semgrep was skipped for this range.
+
+Fixed, each in its own commit:
+
+- P1: the `Read` rule covered the config folder with the sign-in files. It covers the content folders now.
+- P1: the retention sweep did not look at an item again under the lock. It skips an item that changed after the plan.
+- P1: an abandoned blocker or parent was not settled. It counts as settled now.
+- The session finish counted abandoned tasks as done, and its text said "untag".
+- A non-forced close from `open` left no note.
+- The doctor report hid an unreadable task store, and a stamp that did not parse was never named.
+- The nested key check reported `capabilities.advisor_size`, which serde reads and never writes.
+- The shared temp folder was created with the default mode, and its errors had no path.
+- Property tests for the account read and the nested key scan.
+
+Dismissed, with the reason:
+
+- A task with no session is abandoned at once. The owner decided that on #4253.
+- The `Limits` type. It holds the conversion from config to durations in one place.
+- The `autoMode` text names paths that llmenv wrote itself.
+
 ## Lessons
 
 1. A hook that blocks a command blocks all of it, so a heredoc in it is not written. Use the Write tool first.
@@ -97,6 +124,6 @@ Dismissed, with the reason:
 
 ## What the user must do
 
-1. Read the blocked issues #4253, #4260, #3997, and #3740, and answer each comment.
+1. Read the blocked issues #4260, #3740, and #3902, and answer each comment.
 2. Unlock the signer, and say so.
 3. Give the go-ahead to push the branch and open one PR.

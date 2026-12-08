@@ -8,7 +8,7 @@ use super::note_not_saved;
 use super::pending_note::Pending;
 use super::resolve::{check_identifier, resolve_in};
 use super::session::{self, EngineIdentity, Session};
-use super::{StrictTasks, Task, TaskState};
+use super::{StrictTasks, Task};
 
 /// Which session the calling conversation works in.
 #[derive(Debug, Clone, PartialEq, Eq)]

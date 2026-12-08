@@ -2982,7 +2982,7 @@ fn child_of_rejects_a_done_parent_and_conflicting_flags() {
         .assert()
         .failure()
         .stderr(predicates::str::contains(
-            "is done, so it cannot take a sub-task",
+            "is done or abandoned, so it cannot take a sub-task",
         ));
 }
 
