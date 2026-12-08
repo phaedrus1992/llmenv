@@ -11,7 +11,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Throttle;
-use crate::materialize::cache::{AgeSource, file_stamp};
+use crate::materialize::cache::{AgeSource, file_stamp_trusted};
 
 /// Normalized usage snapshot from any backend.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -84,6 +84,15 @@ pub fn fetch_cached(
 /// the normal cold start, so it is quiet. Any other failure is noticed, because every prompt
 /// then fetches usage again (#2746).
 fn try_read_cache(cache_file: &std::path::Path, cache_ttl: u64) -> Option<UsageSnapshot> {
+    try_read_cache_at(cache_file, cache_ttl, SystemTime::now())
+}
+
+/// [`try_read_cache`] against the clock `now` that the caller holds.
+fn try_read_cache_at(
+    cache_file: &std::path::Path,
+    cache_ttl: u64,
+    now: SystemTime,
+) -> Option<UsageSnapshot> {
     let unusable = |what: &str, e: &dyn std::fmt::Display| {
         crate::agent_notice::record_logged(format!(
             "llmenv: the throttle cache {} {what} ({e}), so usage was fetched again. Fix: check \
@@ -101,10 +110,10 @@ fn try_read_cache(cache_file: &std::path::Path, cache_ttl: u64) -> Option<UsageS
     };
     // A restored cache (`cp -p`, `tar -x`) keeps its old mtime, but its change time is new.
     // The state sweeps judge age the same way, so a restored cache is not fetched again.
-    let stamp = file_stamp(&meta, AgeSource::MtimeOrCtime)
+    let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOrCtime, now)
         .inspect_err(|e| unusable("has no readable mtime", e))
         .ok()?;
-    let age = match SystemTime::now().duration_since(stamp) {
+    let age = match now.duration_since(stamp) {
         Ok(d) => d,
         Err(e) => {
             let ahead = format!("{} s ahead", e.duration().as_secs());

@@ -472,6 +472,9 @@ The age-based sweeps remove:
   (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
   This holds when its modification time is that far ahead.
   The same holds for each file of a code index unit and for a staging folder of the cache.
+  The same holds for a rotated session log, a state file of the hooks, and the cache file of the throttle.
+  A far-future time alone does not remove a session log or a state file.
+  It ages from its change time and goes after the usual retention.
   When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
@@ -830,6 +833,9 @@ project's hook.
   tell if such a session is yours. The checkpoint marks it "may be yours", and the `--replace` refusal marks it
   "cannot tell if it is yours". The cause of the `ps` failure shows as a notice.
   A session whose `last_activity` is in the future, or does not parse, is treated the same way.
+  (changed in v3.14.2) llmenv does not heal `last_activity` from the file time, because ownership and staleness read it.
+  A wrong guess could mark a live session as stale.
+  The refusal names the fix: `llmenv task session start --resume <id>` writes a new `last_activity` for that session.
   (changed in v3.14.2) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
   clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
