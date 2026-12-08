@@ -166,7 +166,7 @@ pub struct Task {
 impl Task {
     /// Whether the task is finished for the work in hand: `done`, or abandoned.
     #[must_use]
-    pub(crate) fn is_settled(&self) -> bool {
+    fn is_settled(&self) -> bool {
         self.state == TaskState::Done || self.abandoned_at.is_some()
     }
 }

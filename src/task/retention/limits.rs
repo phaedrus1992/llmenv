@@ -9,9 +9,9 @@ use crate::task::TaskState;
 /// The limits of the config as durations. `None` turns a limit off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {
-    pub(super) wip: Option<Duration>,
-    pub(super) waiting: Option<Duration>,
-    pub(super) open: Option<Duration>,
+    wip: Option<Duration>,
+    waiting: Option<Duration>,
+    open: Option<Duration>,
     pub(super) session: Option<Duration>,
 }
 
