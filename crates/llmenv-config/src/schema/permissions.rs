@@ -101,3 +101,78 @@ pub struct PermissionRule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
 }
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_mode() -> impl Strategy<Value = PermissionMode> {
+        prop_oneof![
+            Just(PermissionMode::AcceptEdits),
+            Just(PermissionMode::Plan),
+            Just(PermissionMode::Default),
+            Just(PermissionMode::BypassPermissions),
+            Just(PermissionMode::Auto),
+            Just(PermissionMode::DontAsk),
+            Just(PermissionMode::Manual),
+        ]
+    }
+
+    fn arb_rule() -> impl Strategy<Value = PermissionRule> {
+        (
+            "[A-Za-z]{1,10}",
+            proptest::option::of("[a-zA-Z0-9*/._-]{1,20}"),
+            proptest::collection::vec("[a-zA-Z0-9/._-]{1,12}", 0..3),
+        )
+            .prop_map(|(tool, pattern, paths)| PermissionRule {
+                tool,
+                pattern,
+                paths,
+            })
+    }
+
+    proptest! {
+        // Every scalar, the preset, and the three rule lists survive a YAML round trip.
+        #[test]
+        fn prop_permissions_yaml_roundtrip(
+            default_mode in proptest::option::of(arb_mode()),
+            preset in proptest::option::of(Just(PermissionPreset::SafeReadonly)),
+            allow in proptest::collection::vec(arb_rule(), 0..3),
+            ask in proptest::collection::vec(arb_rule(), 0..3),
+            deny in proptest::collection::vec(arb_rule(), 0..3),
+            scalars in (
+                proptest::option::of(proptest::bool::ANY),
+                proptest::option::of(proptest::bool::ANY),
+                proptest::option::of(proptest::bool::ANY),
+            ),
+        ) {
+            let original = Permissions {
+                default_mode,
+                preset,
+                allow,
+                ask,
+                deny,
+                deny_instead_of_prompting: scalars.0,
+                block_writes_outside_working_directories: scalars.1,
+                block_reads_outside_working_directories: scalars.2,
+            };
+            let yaml = serde_yaml::to_string(&original).expect("serialize");
+            let back: Permissions = serde_yaml::from_str(&yaml).expect("deserialize");
+            prop_assert_eq!(original, back);
+        }
+
+        #[test]
+        fn prop_native_permission_rules_yaml_roundtrip(
+            allow in proptest::collection::vec("[A-Za-z(*:. -]{1,20}", 0..3),
+            ask in proptest::collection::vec("[A-Za-z(*:. -]{1,20}", 0..3),
+            deny in proptest::collection::vec("[A-Za-z(*:. -]{1,20}", 0..3),
+        ) {
+            let original = NativePermissionRules { allow, ask, deny };
+            let yaml = serde_yaml::to_string(&original).expect("serialize");
+            let back: NativePermissionRules = serde_yaml::from_str(&yaml).expect("deserialize");
+            prop_assert_eq!(original, back);
+        }
+    }
+}
