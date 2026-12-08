@@ -10,7 +10,9 @@ use crate::mcp::proxy_ops::{StopOutcome, proxy_target, wait_for_exit};
 /// pidfile and the command line are checked again, so a pid that was reused after the SIGTERM wait
 /// is not signaled. The proxy starts as the leader of its own process group, and `icm serve` runs
 /// in that group, so one signal ends both. A proxy that is not a group leader gets the signal
-/// alone: the group of another process is never signaled.
+/// alone: the group of another process is never signaled. The group check and the signal are two
+/// system calls, so a pid that is reused between them is a residual race that the pid and command
+/// checks only narrow.
 ///
 /// # Errors
 /// The pidfile cannot be read, or the system refuses the signal.
