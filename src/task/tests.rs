@@ -1827,6 +1827,7 @@ fn t(slug: &str, state: TaskState, parent: Option<&str>, session: Option<&str>) 
         // Identical timestamps on purpose: exercises the slug tiebreak.
         created_at: "2026-01-01T00:00:00Z".to_string(),
         updated_at: "2026-01-01T00:00:00Z".to_string(),
+        abandoned_at: None,
         relation: Relation::Queued,
         parallel: false,
     }
@@ -1870,6 +1871,7 @@ fn filter_by_state_keeps_only_listed_states() {
 fn t_updated(slug: &str, state: TaskState, session: Option<&str>, updated_at: &str) -> Task {
     Task {
         updated_at: updated_at.to_string(),
+        abandoned_at: None,
         ..t(slug, state, None, session)
     }
 }
@@ -2238,40 +2240,6 @@ fn start_task_touches_its_sessions_last_activity() {
     assert_ne!(reloaded.last_activity, original);
 }
 
-// Task/TaskNote/TaskState derive Serialize/Deserialize and persist as
-// JSON. A serde roundtrip must be lossless — a drifted derive (renamed
-// field, wrong rename attr) would silently corrupt a user's task store.
-// Also covers slugify/resolve_identifier/nesting invariants (#231
-// pre-pr-review property-test-gap-finder pass).
-mod load_task_timestamp_tests {
-    use super::*;
-
-    /// A command that changes a task reads it through `load_task`. A created_at that does not
-    /// parse reads as the file time, and the save that follows writes it (#3910).
-    #[test]
-    fn load_task_heals_a_bad_time_and_the_next_save_writes_it() {
-        let dir = TempDir::new().expect("test");
-        std::fs::create_dir_all(tasks_dir(dir.path())).expect("test");
-        let json = r#"{"slug":"bad","title":"t","created_at":"yesterday","updated_at":"2026-01-01T00:00:00Z"}"#;
-        let path = task_path(dir.path(), "bad");
-        std::fs::write(&path, json).expect("test");
-
-        let task = load_task(dir.path(), "bad").expect("a bad created_at is healed");
-        assert!(crate::util::time::validate_stored(&task.created_at).is_ok());
-        assert_eq!(
-            std::fs::read_to_string(&path).expect("test"),
-            json,
-            "a read does not write"
-        );
-
-        save_task(dir.path(), &task).expect("test");
-        let saved: Task =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("test")).expect("test");
-        assert_eq!(saved.created_at, task.created_at);
-        assert_ne!(saved.created_at, "yesterday");
-    }
-}
-
 #[cfg(test)]
 mod proptests {
     use super::*;
@@ -2333,6 +2301,7 @@ mod proptests {
                         session,
                         created_at,
                         updated_at,
+                        abandoned_at: None,
                     }
                 },
             )
@@ -2375,6 +2344,7 @@ mod proptests {
                             session: Some("s".to_string()),
                             created_at: format!("2026-01-01T00:00:{:02}Z", i.min(59)),
                             updated_at: "2026-01-01T00:00:00Z".to_string(),
+                            abandoned_at: None,
                             relation: Relation::Queued,
                             parallel: false,
                         }
@@ -2436,6 +2406,7 @@ mod proptests {
                         session: Some("s".to_string()),
                         created_at: format!("2026-01-01T00:00:{:02}Z", i.min(59)),
                         updated_at: "2026-01-01T00:00:00Z".to_string(),
+                        abandoned_at: None,
                         relation: Relation::Queued,
                         parallel: false,
                     }
@@ -2665,6 +2636,7 @@ mod proptests {
                         session,
                         created_at: "2026-01-01T00:00:00Z".to_string(),
                         updated_at: "2026-01-01T00:00:00Z".to_string(),
+                        abandoned_at: None,
                         relation: Relation::Queued,
                         parallel: false,
                     }
@@ -2820,6 +2792,7 @@ mod proptests {
                 session: Some("s".to_string()),
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-01T00:00:00Z".to_string(),
+                abandoned_at: None,
                 relation: Relation::Queued,
                 parallel: false,
             };

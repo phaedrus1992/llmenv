@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::{Session, save_session};
 use crate::task::partial::PartialWrite;
-use crate::task::session::finish::untag_unfinished;
+use crate::task::session::finish::abandon_unfinished;
 use crate::task::{Task, now_rfc3339};
 
 /// The error of a failed abandon in `session start --replace`. It names the sessions that were
@@ -28,7 +28,7 @@ pub(super) fn abandon_failed(
     };
     error.context(format!(
         "cannot abandon session '{id}', and no new session is started. Already abandoned \
-         sessions: [{}]. Tasks already untagged from '{id}': [{untagged}]. Fix: run `llmenv task \
+         sessions: [{}]. Tasks already abandoned in '{id}': [{untagged}]. Fix: run `llmenv task \
          session start --replace` again once the store is writable",
         sessions.join(", "),
     ))
@@ -52,7 +52,7 @@ pub(super) fn abandon_session(
          before this task was finished."
     );
     // The stamp comes last, so a failed untag leaves the session open and a retry finds it.
-    let untagged = untag_unfinished(state_dir, &session.id, tasks, &now, &note)?;
+    let untagged = abandon_unfinished(state_dir, &session.id, tasks, &now, &note)?;
     session.abandoned_at = Some(now);
     // The tasks are untagged when this save fails, so the error carries them (#3759).
     save_session(state_dir, &session).map_err(|e| PartialWrite::error(untagged, e))?;

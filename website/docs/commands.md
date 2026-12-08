@@ -699,7 +699,7 @@ Only when the open session has no match does the search cover the whole project.
   re-injecting the FYI every turn would just nag about a state meant to be
   quiet).
 - `task ls [--format json] (--session <id> | --all) [--state <s>]...
-  [--hide-done] [--current-project]` — list tasks. **Requires `--session <id>`
+  [--hide-done] [--abandoned] [--current-project]` — list tasks. **Requires `--session <id>`
   or `--all`** (added in v3.8.0) — no silent default to every session's
   tasks; pass `--all` to deliberately see everything. `task list` is an alias
   of `task ls` (added in v3.13.0). The human output groups
@@ -719,7 +719,8 @@ Only when the open session has no match does the search cover the whole project.
   A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
   Only a hook run makes a marker, so a status line render cannot use up the notice.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
-  (alias `--active`) drops completed tasks; `--current-project` (added in
+  (alias `--active`) drops completed tasks; (added in v3.14.2) an abandoned task is hidden unless `--abandoned` is
+  given, and then only abandoned tasks are listed; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current
   project — any session ever tagged to it, open or closed, so a finished
   session's tasks still show — but doesn't substitute for `--session`/`--all`,
@@ -803,9 +804,9 @@ project's hook.
   - `--resume <id>` — adopt an existing open session instead of creating a
     new one (e.g. after a context compaction wiped the agent's memory of it);
     no new id is generated.
-  - `--replace` — abandon every open session for this project (untagging
-    their still-incomplete tasks with an orphan note; already-`done` tasks
-    keep their tag as a historical record), then start fresh.
+  - `--replace` — abandon every open session for this project (marking
+    their still-incomplete tasks abandoned with an orphan note; the tasks keep
+    their state and their session, and `ls` hides them), then start fresh.
     (changed in v3.14.0) A session that another conversation started is refused, and
     nothing is changed. Repeat `--other-session <id>` with that session's id to abandon it
     anyway. A session with no owner, and your own sessions, need no flag. `--resume` stays
@@ -849,11 +850,13 @@ project's hook.
   this conversation owns, otherwise pass an id. (changed in v3.12.0) Refuses
   and exits non-zero while any task in the session is `open`, `wip`, or
   `waiting`, and lists each one. Finish those tasks, drop one with `task
-  clear`, or pass `--abandon-open` to untag them (each gets a note) and finish
-  anyway; the output lists what it dropped. A task that is `done` keeps its
-  session tag as a historical record.
+  clear`, or pass `--abandon-open` to mark them abandoned (each gets a note) and finish
+  anyway; the output lists what it dropped.
+  (changed in v3.14.2) An abandoned task keeps its state and its session and gets an `abandoned_at` time,
+  so it no longer turns into a task with no session. `task ls` hides it unless `--abandoned` is given.
+  Before this change, the abandon removed the session tag, and the task stayed in `ls --all` for good.
   (changed in v3.14.0) When a save fails part way, the error names the tasks that
-  were already untagged, and the `--other-session` audit note is still recorded.
+  were already abandoned, and the `--other-session` audit note is still recorded.
 - `task session show [<id>]` — print a session's progress; auto-resolves
   like `finish`.
 - `task session summary [<id>] [--format json]` — (added in v3.10.0) roll up

@@ -838,13 +838,14 @@ fn session_start_replace_abandons_and_creates_fresh() {
         .stdout(predicates::str::contains("Abandoned session"))
         .stdout(predicates::str::contains("Started session"));
 
-    // The orphaned task is untagged and notes what happened, but still exists.
+    // The abandoned task keeps its session, is stamped, and notes what happened (#4253).
     let show = llmenv(dir.path())
         .args(["task", "show", "never-finished"])
         .output()
         .unwrap();
     let task: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
-    assert_eq!(task["session"], serde_json::Value::Null);
+    assert_eq!(task["session"], "first");
+    assert!(task["abandoned_at"].is_string(), "{task}");
     assert!(
         task["notes"][0]["text"]
             .as_str()
@@ -3152,34 +3153,19 @@ fn session_note_with_other_session_records_a_caller_note_on_the_session() {
 fn clearing_a_task_with_no_session_records_on_the_callers_session_or_is_refused() {
     let dir = TempDir::new().unwrap();
     llmenv(dir.path())
-        .env("CLAUDE_CODE_SESSION_ID", "conv-old")
-        .args(["task", "session", "start", "first"])
-        .assert()
-        .success();
-    llmenv(dir.path())
-        .env("CLAUDE_CODE_SESSION_ID", "conv-old")
-        .args(["task", "add", "orphan one"])
-        .assert()
-        .success();
-    llmenv(dir.path())
-        .env("CLAUDE_CODE_SESSION_ID", "conv-old")
-        .args(["task", "add", "orphan two"])
-        .assert()
-        .success();
-    // The replace takes both tasks out of their session, so each has no session.
-    llmenv(dir.path())
         .env("CLAUDE_CODE_SESSION_ID", "conv-new")
-        .args([
-            "task",
-            "session",
-            "start",
-            "second",
-            "--replace",
-            "--other-session",
-            "first",
-        ])
+        .args(["task", "session", "start", "second"])
         .assert()
         .success();
+    // Two tasks that belong to no session, as a task file from before sessions does.
+    let tasks = dir.path().join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    for slug in ["orphan-one", "orphan-two"] {
+        let file = format!(
+            r#"{{"slug":"{slug}","title":"{slug}","created_at":"2026-01-01T00:00:00.000000000Z","updated_at":"2026-01-01T00:00:00.000000000Z"}}"#
+        );
+        std::fs::write(tasks.join(format!("{slug}.json")), file).unwrap();
+    }
 
     // A caller with no conversation id has no session to record the deletion on.
     llmenv(dir.path())
