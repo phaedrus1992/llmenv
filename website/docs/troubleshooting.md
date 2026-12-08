@@ -185,6 +185,10 @@ When the job that holds the lock has run past its time limit, the stopped job gi
 A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
 A store job or a record job removes its lock file when it finishes.
 llmenv removes the lock files that no job has taken for 7 days.
+(added in v3.14.2) To run the jobs that gave up again, run `llmenv doctor --replay-jobs`.
+It sets the attempt count of each such job back to zero and writes its file again, so the 7 days start over.
+Then each session start resumes up to 20 jobs, and each job runs up to 3 more times.
+Fix the cause first, such as a stuck memory server, or the jobs give up again.
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
 

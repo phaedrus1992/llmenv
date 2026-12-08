@@ -59,6 +59,7 @@ mod task_show_tests;
 use init_cmd::run_init;
 mod init_templates;
 mod proxy_restart;
+mod replay_jobs;
 mod setup;
 mod status;
 pub(crate) mod statusline;
@@ -184,8 +185,11 @@ enum Command {
         #[arg(long)]
         probe_mcp: bool,
         /// Stop the local memory proxy that the pidfile names, then start it again
-        #[arg(long, conflicts_with_all = ["gc", "all", "probe_mcp"])]
+        #[arg(long, conflicts_with_all = ["gc", "all", "probe_mcp", "replay_jobs"])]
         restart_memory_proxy: bool,
+        /// Run again the background jobs that gave up after their attempts
+        #[arg(long, conflicts_with_all = ["gc", "all", "probe_mcp", "restart_memory_proxy"])]
+        replay_jobs: bool,
     },
     /// Export environment variables for a scope
     Export {

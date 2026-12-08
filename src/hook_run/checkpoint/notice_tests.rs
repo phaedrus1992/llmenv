@@ -106,6 +106,7 @@ fn the_give_up_notice_counts_the_jobs_and_names_the_folder_and_the_fix() {
     );
     assert!(many.contains("/state/checkpoints"), "{many}");
     assert!(many.contains("llmenv doctor"), "{many}");
+    assert!(many.contains("llmenv doctor --replay-jobs"), "{many}");
 }
 
 // #4182: three jobs that used all their attempts give one notice, not one line for each.

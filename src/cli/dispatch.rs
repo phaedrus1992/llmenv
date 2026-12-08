@@ -9,10 +9,10 @@ use std::path::PathBuf;
 
 use crate::cli::{
     ColorMode, Command, MemoryCommand, ReadOnceCommand, checked_checkpoint, clean, doctor, guard,
-    prefill, proxy_restart, read_job_payload, run_completions, run_completions_install,
-    run_context, run_edit, run_export, run_hook, run_init, run_login, run_plugin_sync,
-    run_regenerate, run_statusline_cmd, run_sync, run_task_command, run_validate, setup, status,
-    upgrade, warn_if_unknown_engine,
+    prefill, proxy_restart, read_job_payload, replay_jobs, run_completions,
+    run_completions_install, run_context, run_edit, run_export, run_hook, run_init, run_login,
+    run_plugin_sync, run_regenerate, run_statusline_cmd, run_sync, run_task_command, run_validate,
+    setup, status, upgrade, warn_if_unknown_engine,
 };
 use crate::paths;
 
@@ -104,6 +104,9 @@ fn environment_commands(
             restart_memory_proxy: true,
             ..
         } => proxy_restart::run(use_color),
+        Command::Doctor {
+            replay_jobs: true, ..
+        } => replay_jobs::run(use_color),
         Command::Doctor {
             gc, all, probe_mcp, ..
         } => doctor::run_doctor(gc, all, probe_mcp, use_color),
@@ -332,6 +335,20 @@ mod tests {
             let text = err.to_string();
             assert!(text.contains(flag), "{flag} is not named in {text}");
             assert!(text.contains("--restart-memory-proxy"), "{text}");
+        }
+    }
+
+    /// A replay of the jobs that gave up reports on those jobs only, so each other mode is refused
+    /// with its name (#4266).
+    #[test]
+    fn a_job_replay_refuses_the_other_doctor_modes() {
+        for flag in ["--gc", "--all", "--probe-mcp", "--restart-memory-proxy"] {
+            let err = crate::cli::Cli::command()
+                .try_get_matches_from(["llmenv", "doctor", "--replay-jobs", flag])
+                .expect_err("the combination must be refused");
+            let text = err.to_string();
+            assert!(text.contains(flag), "{flag} is not named in {text}");
+            assert!(text.contains("--replay-jobs"), "{text}");
         }
     }
 

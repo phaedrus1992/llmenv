@@ -1430,7 +1430,7 @@ Supported platforms: macOS (aarch64, x86_64), Linux (aarch64, x86_64).
 ## `doctor`
 
 ```text
-llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy]
+llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy] [--replay-jobs]
 ```
 
 (added in v3.12.0) `--restart-memory-proxy` skips the checks. It stops the local memory proxy that the
@@ -1619,6 +1619,9 @@ active context (active bundles, active MCP servers, etc.). Checks:
 - `--probe-mcp` (added in v3.12.0) also starts the stdio MCP servers, to measure their text for the
   MCP text limits check. Starting a server can have side effects, so doctor does it only on request.
 - `--restart-memory-proxy` (added in v3.12.0) replaces the checks; see above.
+- `--replay-jobs` (added in v3.14.2) replaces the checks.
+  It sets the attempt count of each background job that gave up back to zero, so the next session starts run it again.
+  See [Troubleshooting](troubleshooting.md#background-work-that-did-not-finish).
 
 ## Deprecated commands
 
