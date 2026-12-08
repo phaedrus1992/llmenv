@@ -69,7 +69,7 @@ fn due(state_dir: &Path, notice: &str, day: u64) -> bool {
         return false;
     }
     // The folder is created here, because it may be missing on a new machine.
-    let written = std::fs::create_dir_all(state_dir)
+    let written = crate::paths::create_dir_owner_only(state_dir)
         .and_then(|()| crate::paths::write_owner_only(&marker, shown.as_bytes()));
     if let Err(e) = written {
         tracing::warn!(
