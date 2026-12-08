@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Render permission rules that hold in accept mode and in auto mode for what llmenv puts in place: one `Bash` rule by absolute path for each skill script, `Read` rules for the rendered config folder, the marketplaces and the plugin payloads, and an `autoMode` object for the user settings. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#capabilities). [feat:adapter] [#4258]
 - Warn in `llmenv doctor` and `llmenv export` when `capabilities.permissions.default_mode` is set and opencode or Crush is active, because only Claude Code applies it. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:config] [#4270]
 - Add `llmenv doctor --replay-jobs`, which sets the attempt count of each background job that gave up back to zero, so the next session starts run it again. The give-up notice names the command. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [feat:hook] [#4266]
 - Add batch forms to `llmenv task`: `add`, `start`, and `done` take several arguments, and `done --next` closes a task and starts the next queued one. A failed batch says which items finished and which did not run. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [feat:task] [#3901]

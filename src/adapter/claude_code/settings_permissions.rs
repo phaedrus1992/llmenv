@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::adapter::claude_code::settings_managed;
 use crate::adapter::claude_code::{
     CBM_DESTRUCTIVE, CBM_MCP_PREFIX, CBM_MUTATION, CBM_READ_ONLY, CTX_DESTRUCTIVE, CTX_MUTATION,
     CTX_READ_ONLY, ICM_DESTRUCTIVE, ICM_MCP_PREFIX, ICM_MUTATION, ICM_READ_ONLY, NativeCover,
@@ -45,8 +46,27 @@ impl NativeRules {
     }
 }
 
+/// Insert `permissions` and `autoMode` into the settings. `autoMode` is read from the user
+/// settings only, which is the file that llmenv renders (#4258).
+pub(super) fn insert_permission_settings(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    out: &std::path::Path,
+    manifest: &MergedManifest,
+) {
+    if let Some(permissions) = render_permissions(manifest, out) {
+        settings.insert("permissions".into(), permissions);
+    }
+    settings.insert(
+        "autoMode".into(),
+        settings_managed::auto_mode(manifest, out),
+    );
+}
+
 /// The `permissions` object, or `None` when no rule and no default mode is set.
-pub(super) fn render_permissions(manifest: &MergedManifest) -> Option<serde_json::Value> {
+fn render_permissions(
+    manifest: &MergedManifest,
+    out: &std::path::Path,
+) -> Option<serde_json::Value> {
     let perms = &manifest.capabilities.permissions;
     let native = NativeRules::of(manifest);
     // Only deny and ask can outrank a neutral rule (deny > ask > allow), so a native allow set is
@@ -70,6 +90,7 @@ pub(super) fn render_permissions(manifest: &MergedManifest) -> Option<serde_json
     context_mode_tiers(manifest, &mut buckets, &cover);
     icm_tiers(manifest, &mut buckets, &cover);
     codebase_memory_tiers(manifest, &mut buckets, &cover);
+    allow.extend(settings_managed::allow_rules(manifest, out));
 
     dedup(&mut allow);
     dedup(&mut ask);
@@ -244,7 +265,7 @@ mod tests {
     fn rendered(permissions: Permissions) -> Option<serde_json::Value> {
         let mut manifest = MergedManifest::default();
         manifest.capabilities.permissions = permissions;
-        render_permissions(&manifest)
+        render_permissions(&manifest, std::path::Path::new("/cfg"))
     }
 
     #[test]
@@ -278,8 +299,13 @@ mod tests {
     }
 
     #[test]
-    fn nothing_set_renders_no_object() {
-        assert!(rendered(Permissions::default()).is_none());
+    fn nothing_set_renders_only_the_read_rule_of_the_config_folder() {
+        let object = rendered(Permissions::default()).expect("the managed rule is rendered");
+        assert_eq!(object["allow"], serde_json::json!(["Read(//cfg/**)"]));
+        for key in KEYS {
+            assert!(object.get(key).is_none(), "{key} must not be set");
+        }
+        assert!(object.get("defaultMode").is_none());
     }
 
     proptest! {
@@ -298,13 +324,9 @@ mod tests {
                 ..Default::default()
             });
             let expected = [deny, writes, reads];
-            if expected.iter().all(Option::is_none) {
-                prop_assert!(object.is_none());
-            } else {
-                let object = object.expect("a set scalar must produce an object");
-                for (key, want) in KEYS.iter().zip(expected) {
-                    prop_assert_eq!(object.get(key).and_then(serde_json::Value::as_bool), want);
-                }
+            let object = object.expect("the managed rule always produces an object");
+            for (key, want) in KEYS.iter().zip(expected) {
+                prop_assert_eq!(object.get(key).and_then(serde_json::Value::as_bool), want);
             }
         }
     }

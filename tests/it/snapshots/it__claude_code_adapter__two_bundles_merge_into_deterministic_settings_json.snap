@@ -2,6 +2,14 @@
 source: tests/it/claude_code_adapter.rs
 expression: stable_parsed
 ---
+autoMode:
+  allow:
+    - $defaults
+    - Spawning a subagent from a plugin or a skill that llmenv installed is allowed.
+    - "Running a script under <CACHE_DIR>/skills is allowed, because llmenv rendered it from the user's own config."
+  environment:
+    - $defaults
+    - "Trusted folders: <CACHE_DIR>. llmenv rendered the skills and scripts there from the user's own config, and the user installed the plugins there."
 hooks:
   PostModelSwitch:
     - hooks:
@@ -43,6 +51,7 @@ permissions:
   allow:
     - Bash(cargo *)
     - Read(./src)
+    - Read(/<CACHE_DIR>/**)
   ask: []
   deny:
     - Read(./.env)
