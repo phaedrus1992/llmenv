@@ -34,8 +34,14 @@ impl Stale {
 
 /// The age of `stamp` at `now`. A stamp that does not parse, or lies in the future, has no age, so
 /// the item stays: a wrong close is worse than a late one.
-fn age_of(stamp: &str, now: SystemTime) -> Option<Duration> {
-    let at = crate::util::time::parse_rfc3339(stamp).ok()?;
+fn age_of(stamp: &str, now: SystemTime, what: &str) -> Option<Duration> {
+    let at = match crate::util::time::parse_rfc3339(stamp) {
+        Ok(at) => at,
+        Err(e) => {
+            tracing::warn!("{what} has an unreadable time and is not swept: {e:#}");
+            return None;
+        }
+    };
     now.duration_since(at).ok()
 }
 
@@ -50,18 +56,12 @@ pub(crate) fn plan(
 ) -> Vec<Stale> {
     let mut stale = Vec::new();
     let mut stale_sessions = Vec::new();
-    for session in sessions.iter().filter(|s| s.is_open()) {
-        let (Some(limit), Some(age)) = (limits.session, age_of(&session.last_activity, now)) else {
-            continue;
-        };
-        if age > limit {
+    for session in sessions {
+        if let Some(rule) = session_rule(session, limits, now) {
             stale_sessions.push(session.id.as_str());
             stale.push(Stale::Session {
                 id: session.id.clone(),
-                rule: format!(
-                    "open session with no activity for {}",
-                    crate::util::time::format_age(age)
-                ),
+                rule,
             });
         }
     }
@@ -83,13 +83,28 @@ pub(crate) fn plan(
     stale
 }
 
+/// Why `session` is stale, or `None` when it is not.
+pub(super) fn session_rule(session: &Session, limits: &Limits, now: SystemTime) -> Option<String> {
+    if !session.is_open() {
+        return None;
+    }
+    let limit = limits.session?;
+    let what = format!("session {}", session.id);
+    let age = age_of(&session.last_activity, now, &what).filter(|age| *age > limit)?;
+    Some(format!(
+        "open session with no activity for {}",
+        crate::util::time::format_age(age)
+    ))
+}
+
 /// Why `task` is stale, or `None` when it is not.
-fn task_rule(task: &Task, limits: &Limits, now: SystemTime) -> Option<String> {
+pub(super) fn task_rule(task: &Task, limits: &Limits, now: SystemTime) -> Option<String> {
     if task.session.is_none() {
         return Some("belongs to no session".to_owned());
     }
     let limit = limits.for_state(task.state)?;
-    let age = age_of(&task.updated_at, now).filter(|age| *age > limit)?;
+    let what = format!("task {}", task.slug);
+    let age = age_of(&task.updated_at, now, &what).filter(|age| *age > limit)?;
     Some(format!(
         "{} with no update for {}",
         task.state.as_str(),

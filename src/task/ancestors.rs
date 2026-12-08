@@ -109,7 +109,7 @@ fn walk_ancestors(
                 )));
             }
         };
-        if parent.state == TaskState::Done && !force {
+        if parent.is_settled() && !force {
             anyhow::bail!(
                 "the parent '{parent_slug}' of '{}' is done. Reopen it with `llmenv task start \
                  --reopen {parent_slug}`, or pass --force.",

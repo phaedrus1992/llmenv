@@ -46,3 +46,16 @@ fn done_refuses_an_open_task_behind_another_and_names_the_way_on() {
     );
     complete_task(dir.path(), &second.slug, true).expect("--force closes it");
 }
+
+/// An abandoned blocker is settled, so a task that waits on it can start.
+#[test]
+fn an_abandoned_blocker_no_longer_blocks() {
+    let dir = TempDir::new().expect("test");
+    let mut blocker = mk(dir.path(), "Blocker", None).expect("test");
+    let task = mk(dir.path(), "Waiter", None).expect("test");
+    blocker.abandoned_at = Some("2026-01-01T00:00:00.000000000Z".to_owned());
+    let mut waiter = task;
+    waiter.blocked_on.push(blocker.slug.clone());
+    let by_slug: HashMap<&str, &Task> = [(blocker.slug.as_str(), &blocker)].into();
+    assert_eq!(blockers::unmet_blocker(&waiter, &by_slug), None);
+}

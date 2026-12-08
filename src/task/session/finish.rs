@@ -24,7 +24,7 @@ pub(super) fn abandon_unfinished(
 }
 
 /// [`abandon_unfinished`] with the save as a parameter, so a test can fail one save. A failed save
-/// returns a [`PartialWrite`] that holds the tasks already untagged.
+/// returns a [`PartialWrite`] that holds the tasks already abandoned.
 fn abandon_with(
     session_id: &str,
     tasks: Vec<Task>,
@@ -81,8 +81,8 @@ fn unfinished_error(id: &str, unfinished: &[&Task]) -> anyhow::Error {
         .collect();
     anyhow::anyhow!(
         "session '{session}' has {n} unfinished task(s):{list}\nFinish them with `llmenv task done \
-         <slug>`, drop one with `llmenv task clear <slug>`, or pass --abandon-open to untag \
-         them and finish the session anyway.",
+         <slug>`, drop one with `llmenv task clear <slug>`, or pass --abandon-open to mark \
+         them abandoned and finish the session anyway.",
         session = id,
         n = unfinished.len()
     )
@@ -114,11 +114,14 @@ pub(crate) fn finish_session(
             return Err(unfinished_error(id, &unfinished));
         }
         let total = tasks.len() as u64;
-        let done = (tasks.len() - unfinished.len()) as u64;
+        let done = tasks
+            .iter()
+            .filter(|t| t.state == crate::task::TaskState::Done)
+            .count() as u64;
         let now = now_rfc3339();
         let note = format!(
-            "Dropped: session '{}' finished (`session finish --abandon-open`) before this task \
-             was finished.",
+            "Dropped: session '{}' was finished with its unfinished tasks abandoned, before this \
+             task was finished.",
             session.id
         );
         let abandoned = abandon_unfinished(state_dir, &session.id, tasks, &now, &note)?;

@@ -509,9 +509,9 @@ pub(crate) fn ensure_parent_in_session(
 
 /// A sub-task needs an unfinished parent in its own session.
 pub(super) fn check_child_parent(parent: &Task, session_id: &str) -> anyhow::Result<()> {
-    if parent.state == TaskState::Done {
+    if parent.is_settled() {
         anyhow::bail!(
-            "task '{}' is done, so it cannot take a sub-task. Reopen it with `llmenv task start \
+            "task '{}' is done or abandoned, so it cannot take a sub-task. Reopen it with `llmenv task start \
              --reopen {}`.",
             parent.slug,
             parent.slug

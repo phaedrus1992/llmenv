@@ -166,7 +166,7 @@ mod store {
 
         assert_eq!(stale.len(), 1, "{stale:?}");
         assert!(matches!(&stale[0], Stale::Session { id: sid, .. } if *sid == id));
-        let swept = apply(dir.path(), &stale);
+        let swept = apply(dir.path(), &stale, &limits, later);
         assert_eq!(swept.closed, 1, "{swept:?}");
         let after = task::load_task(dir.path(), &t.slug).unwrap();
         assert!(after.abandoned_at.is_some());
@@ -184,21 +184,43 @@ mod store {
         let dir = TempDir::new().unwrap();
         let id = start(dir.path());
         let t = task::add_task_for_session(dir.path(), "step", ParentSpec::Detached, &id).unwrap();
-        let rule = "open with no update for 20d".to_owned();
+        let rule = "r".to_owned();
         let swept = apply(
             dir.path(),
             &[Stale::Task {
                 slug: t.slug.clone(),
                 rule,
             }],
+            &limits(1, 1, 1),
+            SystemTime::now() + HOUR * 48,
         );
         assert_eq!(swept.closed, 1);
         let after = task::load_task(dir.path(), &t.slug).unwrap();
         assert!(after.abandoned_at.is_some());
         assert!(after.notes.iter().any(|n| {
             n.text
-                .contains("Abandoned by `llmenv clean`: open with no update for 20d")
+                .contains("Abandoned by `llmenv clean`: open with no update for 2d")
         }));
+    }
+
+    /// A task that an agent updated after the plan is no longer stale, so the sweep leaves it.
+    #[test]
+    fn a_task_updated_after_the_plan_is_skipped() {
+        let dir = TempDir::new().unwrap();
+        let id = start(dir.path());
+        let t = task::add_task_for_session(dir.path(), "step", ParentSpec::Detached, &id).unwrap();
+        let stale = [Stale::Task {
+            slug: t.slug.clone(),
+            rule: "r".into(),
+        }];
+        let swept = apply(dir.path(), &stale, &limits(1, 1, 1), SystemTime::now());
+        assert_eq!((swept.closed, swept.skipped), (0, 1), "{swept:?}");
+        assert!(
+            task::load_task(dir.path(), &t.slug)
+                .unwrap()
+                .abandoned_at
+                .is_none()
+        );
     }
 
     #[test]
@@ -218,6 +240,8 @@ mod store {
                     rule: "r".into(),
                 },
             ],
+            &limits(1, 1, 1),
+            SystemTime::now() + HOUR * 48,
         );
         assert_eq!(swept.closed, 1);
         assert_eq!(swept.failed.len(), 1);

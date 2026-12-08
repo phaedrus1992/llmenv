@@ -93,7 +93,7 @@ pub(super) fn first_undone_in_subtree<'a>(
     ensure_waiter_chain_ends(waiter, by_slug)?;
     // A dangling or undone root needs no child index, which keeps the common answer cheap.
     match by_slug.get(slug) {
-        Some(task) if task.state == TaskState::Done => {}
+        Some(task) if task.is_settled() => {}
         _ => return Ok(Some(slug)),
     }
     // One parent-to-children index serves the whole walk, and an explicit stack replaces the
@@ -117,7 +117,7 @@ pub(super) fn first_undone_in_subtree<'a>(
             );
         }
         match by_slug.get(current) {
-            Some(task) if task.state == TaskState::Done => {}
+            Some(task) if task.is_settled() => {}
             _ => return Ok(Some(current)),
         }
         // The lists hold the children in reverse slug order, so the stack pops the first one first.

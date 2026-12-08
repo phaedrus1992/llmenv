@@ -756,11 +756,11 @@ fn close_task(
         if prior != TaskState::Done {
             let now = now_rfc3339();
             if let Some(caller) = caller
-                && force
+                && (force || prior == TaskState::Open)
             {
                 task.notes.push(TaskNote {
                     at: now.clone(),
-                    text: forced_close_text(prior, caller),
+                    text: forced_close_text(prior, caller, force),
                 });
             }
             task.state = TaskState::Done;
@@ -780,12 +780,14 @@ fn close_task(
 }
 
 /// The note that a forced close leaves: the prior state and the caller.
-fn forced_close_text(prior: TaskState, caller: &ownership::Caller) -> String {
+fn forced_close_text(prior: TaskState, caller: &ownership::Caller, force: bool) -> String {
     let prior = format!("{prior:?}").to_lowercase();
-    format!(
-        "Closed by done --force from {prior} (by {}).",
-        caller.describe()
-    )
+    let how = if force {
+        "done --force"
+    } else {
+        "done, with the start skipped"
+    };
+    format!("Closed by {how} from {prior} (by {}).", caller.describe())
 }
 
 /// Mark a task `waiting` — blocked on something outside the agent's control
