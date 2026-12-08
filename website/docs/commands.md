@@ -1435,8 +1435,12 @@ llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy]
 
 (added in v3.12.0) `--restart-memory-proxy` skips the checks. It stops the local memory proxy that the
 pidfile names and starts it again; see [Troubleshooting](troubleshooting.md#memory-backend-issues).
-It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the proxy does
-not stop within 5 seconds, when the pid belongs to another program, or when the new proxy does not start.
+It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the pid belongs
+to another program, when the proxy survives SIGKILL, or when the new proxy does not start.
+(changed in v3.14.2) The command waits 30 seconds for the proxy to exit after SIGTERM.
+When the proxy is still running, it checks the pid again and sends SIGKILL to the proxy and its process group, so the
+`icm serve` child ends too.
+The output says that the proxy ended with SIGKILL, and a detached run writes a log line that says it escalated.
 On a host that does not serve memory it prints an info line and does nothing.
 It cannot be combined with `--gc`, `--all`, or `--probe-mcp`: `llmenv doctor` refuses the call and names the conflict
 (changed in v3.14.2).

@@ -6,6 +6,7 @@
 //! machine. Design: docs/design/issue-2417-mcp-proxy-shutdown.md
 
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -160,9 +161,31 @@ fn sigterm_result(
 /// # Errors
 /// The pidfile cannot be read or parsed, or the signal cannot be sent.
 pub(crate) fn stop_proxy(pid_path: &Path, wait: Duration) -> anyhow::Result<StopOutcome> {
+    let target = match proxy_target(pid_path)? {
+        ControlFlow::Break(outcome) => return Ok(outcome),
+        ControlFlow::Continue(target) => target,
+    };
+    if let Some(outcome) = sigterm_result(
+        rustix::process::kill_process(target, rustix::process::Signal::TERM),
+        target,
+    )? {
+        return Ok(outcome);
+    }
+    wait_for_exit(target, wait, "SIGTERM")
+}
+
+/// The proxy that the pidfile names. `Break` holds the outcome when there is nothing to signal:
+/// no pidfile, a pid that is gone, a pid of another user, or a pid that runs another command. The
+/// command line check guards against pid reuse.
+///
+/// # Errors
+/// The pidfile cannot be read or parsed, or the state of the pid cannot be read.
+pub(super) fn proxy_target(
+    pid_path: &Path,
+) -> anyhow::Result<ControlFlow<StopOutcome, rustix::process::Pid>> {
     let pid = match read_pidfile(pid_path) {
         Ok(Some(pid)) => pid,
-        Ok(None) => return Ok(StopOutcome::NoPidfile),
+        Ok(None) => return Ok(ControlFlow::Break(StopOutcome::NoPidfile)),
         Err(e) => anyhow::bail!("cannot read {}: {e}", pid_path.display()),
     };
     let target = i32::try_from(pid)
@@ -172,28 +195,35 @@ pub(crate) fn stop_proxy(pid_path: &Path, wait: Duration) -> anyhow::Result<Stop
     let state = pid_state(target)
         .with_context(|| format!("cannot tell whether pid {pid} in the pidfile is the proxy"))?;
     match state {
-        PidState::Gone => return Ok(StopOutcome::Gone),
-        PidState::OtherUser => return Ok(StopOutcome::OtherUser),
+        PidState::Gone => return Ok(ControlFlow::Break(StopOutcome::Gone)),
+        PidState::OtherUser => return Ok(ControlFlow::Break(StopOutcome::OtherUser)),
         PidState::Own => {}
     }
     let Some(command) = command_of(pid)? else {
-        return Ok(StopOutcome::Gone);
+        return Ok(ControlFlow::Break(StopOutcome::Gone));
     };
     if !is_proxy_command(&command) {
-        return Ok(StopOutcome::NotProxy(command));
+        return Ok(ControlFlow::Break(StopOutcome::NotProxy(command)));
     }
-    if let Some(outcome) = sigterm_result(
-        rustix::process::kill_process(target, rustix::process::Signal::TERM),
-        target,
-    )? {
-        return Ok(outcome);
-    }
+    Ok(ControlFlow::Continue(target))
+}
+
+/// Wait up to `wait` for the proxy `target` to exit after `signal` was sent.
+///
+/// # Errors
+/// The state of the pid cannot be read.
+pub(super) fn wait_for_exit(
+    target: rustix::process::Pid,
+    wait: Duration,
+    signal: &str,
+) -> anyhow::Result<StopOutcome> {
+    let pid = target.as_raw_nonzero();
     let start = Instant::now();
     while start.elapsed() < wait {
         // A pid that another user holds now is a pid reused after the proxy exited.
         let state = pid_state(target).with_context(|| {
             format!(
-                "SIGTERM was sent to mcp-proxy (pid {pid}), and llmenv cannot tell whether it \
+                "{signal} was sent to mcp-proxy (pid {pid}), and llmenv cannot tell whether it \
                  stopped. Fix: check that /bin/ps works, then run the restart again"
             )
         })?;
