@@ -472,6 +472,9 @@ The age-based sweeps remove:
   (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
   This holds when its modification time is that far ahead.
   The same holds for each file of a code index unit and for a staging folder of the cache.
+  The same holds for a rotated session log, a state file of the hooks, and the cache file of the throttle.
+  A far-future time alone does not remove a session log or a state file.
+  It ages from its change time and goes after the usual retention.
   When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.

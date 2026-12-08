@@ -405,3 +405,31 @@ fn a_busy_lock_is_an_agent_notice_naming_the_lock_and_a_fix() {
     assert!(notices.contains("stays held by another hook"), "{notices}");
     assert!(notices.contains("Fix:"), "{notices}");
 }
+
+/// #4227: a stamp a year ahead gives way to the change time, so the file ages and is not pinned
+/// at age zero. A stamp a day ahead still counts as age zero.
+#[test]
+fn a_far_future_mtime_ages_from_the_change_time() {
+    let dir = TempDir::new().expect("test");
+    let far = dir.path().join("far.json");
+    let near = dir.path().join("near.json");
+    std::fs::write(&far, "{}").expect("test");
+    std::fs::write(&near, "{}").expect("test");
+    let now = SystemTime::now();
+    let later = now + Duration::from_secs(3 * 86_400);
+    for (path, stamp) in [
+        (&far, now + Duration::from_secs(365 * 86_400)),
+        (&near, later + Duration::from_secs(86_400)),
+    ] {
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(stamp)).expect("test");
+    }
+
+    let far_age = file_age_at(&far, AgeSource::MtimeOrCtime, later)
+        .expect("test")
+        .expect("test");
+    let near_age = file_age_at(&near, AgeSource::MtimeOrCtime, later)
+        .expect("test")
+        .expect("test");
+    assert!(far_age >= Duration::from_secs(2 * 86_400), "{far_age:?}");
+    assert_eq!(near_age, Duration::ZERO);
+}

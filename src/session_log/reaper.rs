@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::materialize::cache::{AgeSource, file_stamp};
+use crate::materialize::cache::{AgeSource, file_stamp_trusted};
 
 /// Garbage-collect the session-log file at `log_path` when its age is past
 /// `retention_days`. The age is the newer of its mtime and its change time.
@@ -117,9 +117,10 @@ fn dir_is_empty(dir: &Path) -> bool {
 fn log_age(path: &Path, source: AgeSource, now: SystemTime) -> std::io::Result<Option<Duration>> {
     // `symlink_metadata` reads the link itself, because the reaper removes the link, not its target.
     // The newer of mtime and change time decides, as in the state sweeps (#3275). A restore with an
-    // old mtime leaves a new change time, so a restored log is not removed at once.
+    // old mtime leaves a new change time, so a restored log is not removed at once. A stamp far
+    // in the future gives way to the change time, so one such log does not stay for ever (#4227).
     let stamp = match path.symlink_metadata() {
-        Ok(meta) => file_stamp(&meta, source)?,
+        Ok(meta) => file_stamp_trusted(&meta, source, now)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
@@ -353,5 +354,18 @@ mod tests {
         filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(future)).unwrap();
         reap_session_log(&path, 1);
         assert!(path.exists(), "file with future mtime must not be deleted");
+    }
+
+    /// #4227: a stamp a year ahead gives way to the change time, so the log ages and is removed.
+    #[test]
+    fn a_log_with_a_far_future_mtime_ages_from_its_change_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session-log.jsonl");
+        std::fs::write(&path, "{}").unwrap();
+        let far = SystemTime::now() + Duration::from_secs(365 * 86_400);
+        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(far)).unwrap();
+        let later = SystemTime::now() + Duration::from_secs(3 * 86_400);
+        reap_session_log_with(&path, 1, AgeSource::MtimeOrCtime, later);
+        assert!(!path.exists(), "a far-future mtime must not pin the log");
     }
 }

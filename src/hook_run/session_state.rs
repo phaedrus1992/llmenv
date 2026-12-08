@@ -6,7 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::materialize::cache::{AgeSource, file_stamp};
+use crate::materialize::cache::{AgeSource, file_stamp_trusted};
 use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
 /// A hook must not stall the agent on a busy state file, so a lock gives up after about 200 ms.
@@ -233,17 +233,27 @@ fn is_stale(age: Duration, max_age: Duration) -> bool {
 }
 
 /// The age of `path`. `None` for a file that is gone, which is the normal outcome of a race.
-/// An mtime in the future counts as age zero, so the file is kept.
+/// An mtime a little in the future counts as age zero, so the file is kept. An mtime far in the
+/// future gives way to the change time (#4227).
 /// The age is the entry's own, not its target's: the caller removes the entry itself, so a
 /// symlink must be judged by its own mtime (#3094, #3108).
 fn file_age(path: &Path, source: AgeSource) -> std::io::Result<Option<Duration>> {
+    file_age_at(path, source, std::time::SystemTime::now())
+}
+
+/// [`file_age`] against the clock `now` that the caller holds.
+fn file_age_at(
+    path: &Path,
+    source: AgeSource,
+    now: std::time::SystemTime,
+) -> std::io::Result<Option<Duration>> {
     let stamp = match std::fs::symlink_metadata(path) {
-        Ok(meta) => file_stamp(&meta, source)?,
+        Ok(meta) => file_stamp_trusted(&meta, source, now)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
     // Hooks keep only ERROR-level logs, so the skew is logged at that level.
-    let age = stamp.elapsed().unwrap_or_else(|_| {
+    let age = now.duration_since(stamp).unwrap_or_else(|_| {
         tracing::error!(
             path = %path.display(),
             "modified time is in the future (clock skew); the file is kept"
