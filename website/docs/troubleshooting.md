@@ -200,6 +200,12 @@ The error never prints a value from the file.
 It also prints what `claude auth status` reports for that folder: `loggedIn` and `configDirectory`.
 A `configDirectory` that is not the temporary folder means that Claude Code wrote the login somewhere else.
 Report the full error in the issue for this failure (#3997), with the output of `claude --version`.
+(changed in v3.14.2) Claude Code 2.1.339 names the account id `accountUuid` in `oauthAccount`.
+Older builds named it `id`.
+llmenv reads both, and the new name wins when a file holds both.
+Before this change, `llmenv login` failed with this error on Claude Code 2.1.339.
+The file held an `oauthAccount`, but llmenv looked for `id` only.
+When the block holds neither key, the error now says so and lists the keys of the block, not its values.
 As a workaround, run `claude auth login` directly.
 
 ## settings.json.corrupt appears in the config folder

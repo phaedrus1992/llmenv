@@ -35,8 +35,19 @@ fn describe_claude_json(config_dir: &Path) -> String {
         Ok(serde_json::Value::Object(map)) => {
             let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
             keys.sort_unstable();
+            let account = match map.get(crate::auth::OAUTH_ACCOUNT_KEY) {
+                Some(serde_json::Value::Object(a)) => {
+                    let mut names: Vec<&str> = a.keys().map(String::as_str).collect();
+                    names.sort_unstable();
+                    format!(
+                        "has an oauthAccount with no accountUuid or id; its keys are [{}]",
+                        names.join(", ")
+                    )
+                }
+                _ => "has no oauthAccount".to_owned(),
+            };
             format!(
-                "{} exists and has no oauthAccount; its top-level keys are [{}]",
+                "{} exists and {account}; its top-level keys are [{}]",
                 path.display(),
                 keys.join(", ")
             )
@@ -106,6 +117,24 @@ mod tests {
         let text = describe_claude_json(dir.path());
         assert!(text.contains("has no oauthAccount"), "{text}");
         assert!(text.contains("[numStartups, projects, userID]"), "{text}");
+        assert!(!text.contains("secret"), "no value may appear: {text}");
+    }
+
+    /// #3997: an oauthAccount block that holds no id is named as such, with its keys and no values.
+    #[test]
+    fn an_account_without_an_id_lists_its_keys_and_no_values() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"oauthAccount": {"emailAddress": "secret@example.com", "displayName": "x"}}"#,
+        )
+        .unwrap();
+        let text = describe_claude_json(dir.path());
+        assert!(
+            text.contains("has an oauthAccount with no accountUuid or id"),
+            "{text}"
+        );
+        assert!(text.contains("[displayName, emailAddress]"), "{text}");
         assert!(!text.contains("secret"), "no value may appear: {text}");
     }
 
