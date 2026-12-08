@@ -281,7 +281,7 @@ materialized inside the llmenv cache directory.
 |--------------------------------|---------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
 | `OPENCODE_CONFIG_DIR`          | `<cache>` (the directory holding `opencode.json`) | opencode reads `opencode.json`, `AGENTS.md`, `service.json`, and the `plugin/` folder from here                  |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1`                                               | opencode does not load skills from `~/.claude` or a project `.claude` folder (added in v3.13.0)                  |
-| `TMPDIR`, `TMP`, `TEMP`        | `<state>/tmp`                                     | temp files of opencode and its subprocesses stay in llmenv's state folder, as for Claude Code (added in v3.13.0) |
+| `TMPDIR`, `TMP`, `TEMP`        | `<llmenv state>/tmp`                              | temp files of every engine stay in llmenv's state folder (changed in v3.14.2)                                    |
 
 `CRUSH_GLOBAL_CONFIG` and `CLAUDE_CONFIG_DIR` use separate namespaces and can
 coexist in a single shell session without conflict.
