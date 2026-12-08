@@ -603,7 +603,7 @@ Only when the open session has no match does the search cover the whole project.
   The first failure stops the run, and the error says how many tasks finished, which one failed, and which did not run.
   The tasks that finished stay saved, so do not run them again.
   (changed in v3.14.2) A close whose `--other-session` audit note could not be saved counts as done.
-  The batch goes on and `--next` still starts, and then the error says that the tasks are closed and names each audit failure.
+  The batch goes on and `--next` still starts, and then the error names each audit failure, also when a later close fails.
   `task done --next` closes the task and then starts the next queued task of its session.
   With no id, `--next` closes the current task of the session of this conversation.
   When no task follows, it prints `No next task to start.` and exits with success.

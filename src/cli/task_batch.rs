@@ -73,23 +73,28 @@ fn done_with(
 ) -> anyhow::Result<()> {
     let mut last = String::new();
     let mut audit_failures = Vec::new();
-    each("done", ids, |id| {
+    let run = each("done", ids, |id| {
         let closed = close(id)?;
         if let Some(e) = closed.audit_error {
             audit_failures.push(format!("'{}': {e:#}", closed.slug));
         }
         last = closed.slug;
         Ok(())
-    })?;
-    if let Some(start_next) = start_next {
-        start_next(&last)?;
+    })
+    .and_then(|()| start_next.map_or(Ok(()), |start| start(&last)));
+    if audit_failures.is_empty() {
+        return run;
     }
-    anyhow::ensure!(
-        audit_failures.is_empty(),
-        "the tasks are closed, but the audit note of --other-session was not saved for {}",
+    // The audit failures are reported on every exit path, because a later failure must not hide a
+    // close whose note is lost.
+    let audit = format!(
+        "the tasks that closed are saved, but the audit note of --other-session was not saved for {}",
         audit_failures.join("; ")
     );
-    Ok(())
+    match run {
+        Ok(()) => Err(anyhow::anyhow!(audit)),
+        Err(e) => Err(e.context(audit)),
+    }
 }
 
 /// The slug of the current task of the session of this conversation.
@@ -179,7 +184,24 @@ mod tests {
         assert_eq!(closes, ["a", "b"], "the item after the audit failure runs");
         assert_eq!(started, ["b"], "--next starts after the last close");
         let text = format!("{err:#}");
-        assert!(text.contains("the tasks are closed"), "{text}");
+        assert!(text.contains("the tasks that closed are saved"), "{text}");
+        assert!(text.contains("'a': disk full"), "{text}");
+    }
+
+    /// A later failure keeps the audit failure of an earlier close in the error.
+    #[test]
+    fn a_later_failure_still_names_the_lost_audit_note() {
+        let err = done_with(
+            &items(&["a", "b"]),
+            |id| {
+                anyhow::ensure!(id != "b", "cannot close b");
+                Ok(closed(id, Some("disk full")))
+            },
+            None::<fn(&str) -> anyhow::Result<()>>,
+        )
+        .expect_err("the second close fails");
+        let text = format!("{err:#}");
+        assert!(text.contains("cannot close b"), "{text}");
         assert!(text.contains("'a': disk full"), "{text}");
     }
 
