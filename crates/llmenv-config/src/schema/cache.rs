@@ -14,6 +14,8 @@ pub struct Cache {
     /// How long a `state/tmp` entry is kept, in hours (#4046). `null` turns the `state/tmp` sweep
     /// off. An omitted key keeps entries for 168 hours (7 days).
     pub tmp_retention_hours: Option<u64>,
+    /// How long a task or a session may go without an update before `llmenv clean` abandons it (#4253).
+    pub task_retention: TaskRetention,
     /// Cache-folder strictness dial (#246). A single knob trading cache reuse
     /// against invalidation precision: `loose` ⊂ `normal` ⊂ `strict`. See
     /// [`HashingMode`] for the per-mode folder layout. Drift detection and
@@ -70,9 +72,56 @@ impl Default for Cache {
             sync_interval_minutes: 15,
             cache_retention_hours: Some(168), // 7 days
             tmp_retention_hours: Some(168),   // 7 days
+            task_retention: TaskRetention::default(),
             hashing: HashingMode::default(),
             remote_sync: default_remote_sync(),
         }
+    }
+}
+
+/// The idle time, in hours, after which `llmenv clean` closes a task or a session (#4253). A task
+/// that is stale is abandoned, never deleted, and a session is finished. `null` turns one limit
+/// off. An omitted key takes its default. The limit counts from the last update of the item.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TaskRetention {
+    /// A `wip` task that has had no update. Default 72 hours (3 days).
+    pub wip_hours: Option<u64>,
+    /// A `waiting` task that has had no update. Default 168 hours (7 days).
+    pub waiting_hours: Option<u64>,
+    /// An `open` task that has had no update. Default 336 hours (14 days).
+    pub open_hours: Option<u64>,
+    /// An open session with no activity. Default 336 hours (14 days).
+    pub session_hours: Option<u64>,
+}
+
+impl Default for TaskRetention {
+    fn default() -> Self {
+        Self {
+            wip_hours: Some(72),
+            waiting_hours: Some(168),
+            open_hours: Some(336),
+            session_hours: Some(336),
+        }
+    }
+}
+
+impl TaskRetention {
+    /// Each limit as `(key, hours)`, for a check that no limit is zero.
+    #[must_use]
+    pub fn limits(&self) -> [(&'static str, Option<u64>); 4] {
+        [
+            ("wip_hours", self.wip_hours),
+            ("waiting_hours", self.waiting_hours),
+            ("open_hours", self.open_hours),
+            ("session_hours", self.session_hours),
+        ]
+    }
+
+    /// One limit as a duration. A multiplication that would wrap saturates, so it keeps the item.
+    #[must_use]
+    pub fn window(hours: u64) -> std::time::Duration {
+        hours_window(hours)
     }
 }
 

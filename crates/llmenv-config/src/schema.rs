@@ -7,7 +7,7 @@ mod permissions;
 mod task_tracker;
 mod throttle;
 
-pub use cache::{Cache, HashingMode};
+pub use cache::{Cache, HashingMode, TaskRetention};
 pub use hooks::{
     Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
 };

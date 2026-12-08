@@ -1449,7 +1449,7 @@ pub(super) fn run_doctor(
     session_log_path::run_doctor_session_log_path(use_color, &config);
     match crate::paths::state_dir() {
         Ok(state_dir) => {
-            background::run_doctor_checkpoints(use_color, &state_dir);
+            background::run_doctor_checkpoints(use_color, &state_dir, &config);
             recall_health::run_doctor_recall_health(use_color, &state_dir);
         }
         Err(e) => eprintln!(

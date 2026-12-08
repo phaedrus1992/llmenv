@@ -41,6 +41,7 @@ mod task_add;
 mod task_clear;
 mod task_guard;
 mod task_ls;
+mod task_retention;
 mod task_run;
 mod task_session_pick;
 mod task_session_run;
@@ -564,9 +565,8 @@ enum TaskCommand {
         /// `--state wip --state waiting`. Omit for all states.
         #[arg(long = "state", value_enum)]
         state: Vec<TaskStateArg>,
-        /// Hide completed (`done`) tasks. Alias: `--active`.
-        #[arg(long, visible_alias = "active")]
-        hide_done: bool,
+        #[command(flatten)]
+        hiding: task_ls::Hiding,
         /// Only show tasks whose session is tagged to the current project
         /// (open or closed sessions). Tasks with no session are excluded.
         /// Composes with `--session`/`--all` and `--state`, but doesn't

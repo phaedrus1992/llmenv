@@ -4,27 +4,28 @@ use std::path::Path;
 
 use super::{Session, load_existing_session, save_session, try_tasks_in_session};
 use crate::task::partial::PartialWrite;
-use crate::task::{Task, TaskNote, TaskState, now_rfc3339};
+use crate::task::{Task, TaskNote, now_rfc3339};
 
 /// Clear the `session` tag from every task of `tasks` that is not `done`
 /// and append `note` to it. `tasks` are the tasks of `session_id`, from the caller's strict read,
 /// so this reads nothing (#3479). Caller must already hold the store lock. Returns
-/// the untagged tasks. Already-`done` tasks keep their tag as history.
-pub(super) fn untag_unfinished(
+/// the abandoned tasks. An abandoned task keeps its state and its session, and gets `abandoned_at`
+/// (#4253). Already-`done` tasks are left as history.
+pub(super) fn abandon_unfinished(
     state_dir: &Path,
     session_id: &str,
     tasks: Vec<Task>,
     now: &str,
     note: &str,
 ) -> anyhow::Result<Vec<Task>> {
-    untag_with(session_id, tasks, now, note, |task| {
+    abandon_with(session_id, tasks, now, note, |task| {
         crate::task::save_task(state_dir, task)
     })
 }
 
-/// [`untag_unfinished`] with the save as a parameter, so a test can fail one save. A failed save
+/// [`abandon_unfinished`] with the save as a parameter, so a test can fail one save. A failed save
 /// returns a [`PartialWrite`] that holds the tasks already untagged.
-fn untag_with(
+fn abandon_with(
     session_id: &str,
     tasks: Vec<Task>,
     now: &str,
@@ -32,16 +33,16 @@ fn untag_with(
     mut save: impl FnMut(&Task) -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Task>> {
     let mut untagged = Vec::new();
-    for mut task in tasks.into_iter().filter(|t| t.state != TaskState::Done) {
+    for mut task in tasks.into_iter().filter(|t| !t.is_settled()) {
         task.notes.push(TaskNote {
             at: now.to_string(),
             text: note.to_string(),
         });
-        task.session = None;
+        task.abandoned_at = Some(now.to_string());
         task.updated_at = now.to_string();
         if let Err(e) = save(&task) {
             let source = e.context(format!(
-                "cannot untag task '{}' from session '{session_id}'; already untagged: [{}]. \
+                "cannot abandon task '{}' of session '{session_id}'; already abandoned: [{}]. \
                  Fix: run `llmenv task session finish {session_id} --abandon-open` again",
                 task.slug,
                 slugs(&untagged)
@@ -108,10 +109,7 @@ pub(crate) fn finish_session(
         let tasks = try_tasks_in_session(state_dir, &session.id)?;
         // The tasks that keep a session from finishing: every `open`, `wip`, or `waiting` task
         // (#2416).
-        let unfinished: Vec<&Task> = tasks
-            .iter()
-            .filter(|t| t.state != TaskState::Done)
-            .collect();
+        let unfinished: Vec<&Task> = tasks.iter().filter(|t| !t.is_settled()).collect();
         if !unfinished.is_empty() && !abandon_open {
             return Err(unfinished_error(id, &unfinished));
         }
@@ -123,11 +121,11 @@ pub(crate) fn finish_session(
              was finished.",
             session.id
         );
-        let abandoned = untag_unfinished(state_dir, &session.id, tasks, &now, &note)?;
+        let abandoned = abandon_unfinished(state_dir, &session.id, tasks, &now, &note)?;
         session.finished_at = Some(now);
         if let Err(e) = save_session(state_dir, &session) {
             let source = e.context(format!(
-                "session '{id}' stays open, but these unfinished tasks are already untagged from \
+                "session '{id}' stays open, but these unfinished tasks are already abandoned in \
                  it: [{}]. Fix: run `llmenv task session finish {id}` again",
                 slugs(&abandoned)
             ));
