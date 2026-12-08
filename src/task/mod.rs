@@ -1146,6 +1146,7 @@ fn waiting_reminder(tasks: &[Task]) -> String {
 }
 
 mod next_task;
+pub(crate) mod retention;
 pub(crate) use next_task::{
     execution_order, next_task_loops, resolve_current_task, resolve_next_task,
 };

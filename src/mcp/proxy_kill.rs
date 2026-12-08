@@ -87,10 +87,16 @@ mod tests {
     #[test]
     fn a_proxy_that_ignores_sigterm_ends_with_sigkill() {
         let dir = tempfile::tempdir().unwrap();
-        let child = fake_proxy(
-            dir.path(),
-            "trap '' TERM\nwhile true; do sleep 1; done",
-            false,
+        let ready = dir.path().join("trap-ready");
+        // The marker proves that the trap is in place, so the SIGTERM below cannot arrive early.
+        let body = format!(
+            "trap '' TERM\ntouch {}\nwhile true; do sleep 1; done",
+            ready.display()
+        );
+        let child = fake_proxy(dir.path(), &body, false);
+        assert!(
+            wait_until(|| ready.exists()),
+            "the script never set its trap"
         );
         let pid = child.id();
         let pid_path = dir.path().join("mcp-proxy.pid");

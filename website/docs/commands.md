@@ -451,6 +451,11 @@ The age-based sweeps remove:
   `--dry-run` lists the clones it would remove.
 - If `cache_dir` is itself a symlink, `clean` skips the cache sweep and names the real folder to set (added in v3.14.0).
   It does not follow the link, so it never removes entries under a link target.
+- (added in v3.14.2) Stale tasks and sessions, by the limits of `cache.task_retention`.
+  A stale task is abandoned and keeps its file, and a stale session is finished.
+  `--dry-run` lists each item with the rule that made it stale.
+  A task with no session is stale at once.
+  `task ls --abandoned` lists what the step closed.
 - Old entries in the state temp folder, `state/tmp`, which `TMPDIR` points at.
   (changed in v3.14.2) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
   An entry that a process holds open is kept.

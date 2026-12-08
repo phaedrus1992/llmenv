@@ -41,6 +41,7 @@ mod task_add;
 mod task_clear;
 mod task_guard;
 mod task_ls;
+mod task_retention;
 mod task_run;
 mod task_session_pick;
 mod task_session_run;

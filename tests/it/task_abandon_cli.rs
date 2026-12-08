@@ -69,3 +69,58 @@ fn an_abandoned_task_keeps_its_session_and_a_stamp() {
     assert!(task["abandoned_at"].is_string(), "{task}");
     assert_eq!(task["state"], "open", "the state is not changed");
 }
+
+/// A task file with no session, as one from before sessions, or one that an old abandon left.
+fn write_sessionless_task(dir: &std::path::Path, slug: &str) {
+    let tasks = dir.join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    let file = format!(
+        r#"{{"slug":"{slug}","title":"{slug}","created_at":"2026-01-01T00:00:00.000000000Z","updated_at":"2026-01-01T00:00:00.000000000Z"}}"#
+    );
+    std::fs::write(tasks.join(format!("{slug}.json")), file).unwrap();
+}
+
+fn write_config(dir: &std::path::Path) {
+    std::fs::write(
+        dir.join("config.yaml"),
+        "cache:\n  cache_dir: ~/cache\n  cache_retention_hours: 168\n",
+    )
+    .unwrap();
+}
+
+/// `clean --dry-run` lists a task with no session and the rule, and changes nothing. A real
+/// `clean` abandons it and keeps its file (#4253).
+#[test]
+fn clean_lists_then_abandons_a_task_with_no_session_and_keeps_its_file() {
+    let dir = TempDir::new().unwrap();
+    write_config(dir.path());
+    write_sessionless_task(dir.path(), "lost-one");
+
+    let dry = llmenv(dir.path())
+        .args(["clean", "--dry-run"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&dry.stderr);
+    assert!(
+        text.contains("task lost-one: belongs to no session"),
+        "{text}"
+    );
+    assert_eq!(
+        listed(dir.path(), &[]),
+        ["lost-one"],
+        "a dry run changes nothing"
+    );
+
+    let real = llmenv(dir.path()).args(["clean"]).output().unwrap();
+    assert!(
+        real.status.success(),
+        "{}",
+        String::from_utf8_lossy(&real.stderr)
+    );
+    assert!(
+        listed(dir.path(), &[]).is_empty(),
+        "ls hides the abandoned task"
+    );
+    assert_eq!(listed(dir.path(), &["--abandoned"]), ["lost-one"]);
+    assert!(dir.path().join("tasks").join("lost-one.json").is_file());
+}

@@ -27,7 +27,7 @@ fn format_nanos(ts: Timestamp) -> String {
 ///
 /// # Errors
 /// Errors if `text` is not RFC 3339.
-fn parse_rfc3339(text: &str) -> anyhow::Result<SystemTime> {
+pub(crate) fn parse_rfc3339(text: &str) -> anyhow::Result<SystemTime> {
     let ts: Timestamp = text
         .parse()
         .map_err(|e| anyhow::anyhow!("{text:?} is not an RFC 3339 timestamp: {e}"))?;

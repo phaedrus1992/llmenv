@@ -80,6 +80,21 @@ A `null` value turns off the `state/tmp` sweep only, and SessionStart shows no s
 `0` is refused.
 `llmenv clean --tmp-older-than 2d` replaces the setting for one run, even when either setting is `null`.
 
+`task_retention` (added in v3.14.2) sets how long a task or a session may sit without an update before `llmenv clean` closes it.
+The keys are `wip_hours` (default `72`), `waiting_hours` (default `168`), `open_hours` (default `336`), and `session_hours` (default `336`).
+The time counts from the last update of the task, or the last activity of the session.
+A `null` value turns one limit off, and `0` is refused.
+`llmenv clean` abandons a stale task and finishes a stale session, and it never deletes a task.
+A task with no session is abandoned at once, because nothing tracks it.
+`llmenv clean --dry-run` lists each stale item with the rule that made it stale, and `llmenv doctor` warns with the count.
+
+```yaml
+cache:
+  task_retention:
+    wip_hours: 72
+    open_hours: null   # never close an open task by age
+```
+
 (added in v3.13.0)
 
 `llmenv clean` applies the same window to the state temp folder, `state/tmp`, which `TMPDIR` points at, and to session-log rotations (see `session_log` below).

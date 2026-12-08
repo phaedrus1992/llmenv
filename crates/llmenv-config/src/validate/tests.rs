@@ -1,3 +1,4 @@
+use super::arb_cache::arb_cache;
 use super::*;
 use crate::CodebaseMemory;
 
@@ -21,11 +22,10 @@ fn a_widget_display_preset_is_accepted() {
 fn a_widget_without_display_presets_ignores_its_display_value() {
     assert!(check_widget_display("context", "anything").is_ok());
 }
-use crate::HashingMode;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 
-fn arb_string() -> impl Strategy<Value = String> {
+pub(super) fn arb_string() -> impl Strategy<Value = String> {
     r"[a-zA-Z0-9_-]{1,20}"
 }
 
@@ -62,44 +62,6 @@ fn arb_session_log() -> impl Strategy<Value = crate::SessionLog> {
                     queue: false,
                 }),
                 max_content_bytes,
-            },
-        )
-}
-
-fn arb_hashing_mode() -> impl Strategy<Value = HashingMode> {
-    prop_oneof![
-        Just(HashingMode::Loose),
-        Just(HashingMode::Normal),
-        Just(HashingMode::Strict),
-    ]
-}
-
-fn arb_cache() -> impl Strategy<Value = Cache> {
-    (
-        arb_string(),
-        0u64..120,
-        prop::option::of(0u64..10_000),
-        prop::option::of(0u64..10_000),
-        arb_hashing_mode(),
-        prop::bool::ANY,
-    )
-        .prop_map(
-            |(
-                cache_dir,
-                sync_interval_minutes,
-                cache_retention_hours,
-                tmp_retention_hours,
-                hashing,
-                remote_sync,
-            )| {
-                Cache {
-                    cache_dir,
-                    sync_interval_minutes,
-                    cache_retention_hours,
-                    tmp_retention_hours,
-                    hashing,
-                    remote_sync,
-                }
             },
         )
 }
