@@ -39,6 +39,19 @@ fn is_permission_denied(e: &anyhow::Error) -> bool {
 mod tests {
     use super::*;
 
+    /// Only a refusal by permission drops a folder. Any other cause fails the merge.
+    #[test]
+    fn only_a_permission_refusal_counts_as_permission_denied() {
+        use std::io::{Error, ErrorKind};
+        assert!(is_permission_denied(&anyhow::Error::new(Error::from(
+            ErrorKind::PermissionDenied
+        ))));
+        assert!(!is_permission_denied(&anyhow::Error::new(Error::from(
+            ErrorKind::NotFound
+        ))));
+        assert!(!is_permission_denied(&anyhow::anyhow!("not an io error")));
+    }
+
     #[test]
     fn a_missing_folder_gives_none_for_root_and_subfolder() {
         let tmp = tempfile::tempdir().unwrap();

@@ -47,4 +47,5 @@ pub(super) fn is_safe_cache_dir(dir: &str) -> bool {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;
