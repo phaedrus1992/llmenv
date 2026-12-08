@@ -32,7 +32,7 @@ pub(super) fn gave_up_notice(kinds: &[JobKind], folder: &Path) -> String {
     format!(
         "llmenv: {count} background {jobs} ({names}) gave up after {MAX_ATTEMPTS} attempts. The \
          checkpoint files stay in {} for {PRUNE_DAYS} days. Fix: run `llmenv doctor` to check the \
-         part that each kind names, then start the jobs again.",
+         part that each kind names, then run `llmenv doctor --replay-jobs` to run the jobs again.",
         folder.display()
     )
 }

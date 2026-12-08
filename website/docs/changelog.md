@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Add `llmenv doctor --replay-jobs`, which sets the attempt count of each background job that gave up back to zero, so the next session starts run it again. The give-up notice names the command. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [feat:hook] [#4266]
 - Add batch forms to `llmenv task`: `add`, `start`, and `done` take several arguments, and `done --next` closes a task and starts the next queued one. A failed batch says which items finished and which did not run. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [feat:task] [#3901]
 - Add `capabilities.permissions.deny_instead_of_prompting`, `block_writes_outside_working_directories`, and `block_reads_outside_working_directories`. They render the three Claude Code `permissions` booleans of the same name. `llmenv doctor` and `llmenv export` warn when one is set and opencode or Crush is also active, because only Claude Code applies them. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#capabilities). [feat:config] [#3738] [#3356]
 - Warn a Crush write that targets the managed cache, as Claude Code and opencode already do: the adapter registers `config-guard --engine crush`. See [the engines page](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:crush] [#4211]

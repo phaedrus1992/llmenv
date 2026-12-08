@@ -535,6 +535,7 @@ mod describe;
 pub(crate) use describe::describe;
 use describe::record_unrun_notices;
 mod inputs;
+pub(crate) mod replay;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
 pub(crate) use unrunnable::{DroppedJobs, unrunnable_reason};
