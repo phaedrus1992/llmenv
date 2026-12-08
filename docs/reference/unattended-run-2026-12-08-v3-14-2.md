@@ -61,7 +61,30 @@ New issues from the run:
 
 ## Review of the whole branch
 
-The strict `nbl-dev:pre-pr-review` over the whole branch is in the section "Review result" below.
+The strict `nbl-dev:pre-pr-review` ran over `release/3.x..HEAD` (84 files) with six analyzers.
+All six analyzers ran: semgrep, over-engineering, silent-failure, security, property-test gap, and variant bug.
+Semgrep found 2 items in `apiiro-obfuscation-rust`, and they match the closure that earlier runs dismissed.
+Semgrep skipped some Rust files because of parser errors and rule timeouts, so Rust coverage is partial.
+The analyzers gave 1 P1 and 10 P2 findings.
+
+Fixed, each in its own commit:
+
+- P1: no YAML roundtrip property for `Permissions` and `NativePermissionRules`. Added.
+- The notice state folder was created with the umask mode. It uses `create_dir_owner_only` now.
+- The bundle subfolder skip covered every read error. It covers a permission refusal only.
+- A later failure in `task done` hid a lost audit note. The audit failures join every exit path.
+- `--replay-jobs` skipped unreadable checkpoints, and named a busy lock for every lock failure. Both fixed.
+- The proxy kill comment now names the residual pid reuse window.
+
+Filed: #4278 for the group-kill leader check in `src/consolidation/mod.rs` and `src/mcp/probe/stop.rs`.
+Both files are outside this branch.
+
+Dismissed, with the reason:
+
+- A missing property test for `trusted_stamp`. `src/materialize/cache/mtime/trusted_stamp_props.rs` holds three properties.
+- Duplicate code in `kill_proxy` and `stop_proxy`. The shared parts are extracted, and the signal differs.
+- Containment booleans resolve by highest precedence, as every scalar does.
+  A bundle comes from the user's own config folder, so a cloned repository cannot add one.
 
 ## Lessons
 
