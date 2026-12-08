@@ -179,6 +179,21 @@ and name the key. For `host`, `user`, `network`, and `content`, the warning says
 Before, a block such as a top-level `user:` was dropped without a message, and `validate` reported the config as valid.
 This is a warning only: it never changes the exit status.
 
+Unknown nested keys (added in v3.14.2): `validate` and `doctor` also warn about a key inside a section
+that llmenv does not read, and name its path, such as `mcp[0].timeoutt` or `cache.task_retention.wip_hour`.
+A misspelled key inside a section was dropped without a message, the same as a top-level key.
+llmenv finds these keys by parsing the file and writing the value out again.
+It lists each key of the file that the written value lacks.
+A key that holds `null`, `false`, an empty list, or an empty map is not reported, because it has no effect either way.
+This is a warning only in 3.x. A later major release may turn it into an error.
+
+Dropped MCP keys (added in v3.14.2): `validate` and `doctor` also warn about an MCP server
+that sets a key its transport drops.
+A remote server (`type: http` or `sse`) reads `url` and `headers`.
+So `command`, `args`, and `env` never reach the engine config.
+A stdio server reads `command`, `args`, and `env`, so `url` and `headers` are dropped.
+The warning names the server and the keys.
+
 ## `edit`
 
 ```text
