@@ -7,6 +7,23 @@ fn nested_in(yaml: &str) -> Vec<String> {
     unknown_nested_keys(&path).unwrap()
 }
 
+/// `advisor_size` is read for its fix message and never written back (#2409).
+#[test]
+fn a_field_that_is_read_but_never_written_is_not_reported() {
+    assert!(nested_in("capabilities:\n  advisor_size: large\n").is_empty());
+}
+
+proptest::proptest! {
+    /// Any text gives a list or an error, and never a panic.
+    #[test]
+    fn arbitrary_text_never_panics(text in "[ -~\n]{0,200}") {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, text).unwrap();
+        let _ = unknown_nested_keys(&path);
+    }
+}
+
 #[test]
 fn a_typo_inside_a_section_is_named_with_its_path() {
     assert_eq!(nested_in("cache:\n  colour: red\n"), ["cache.colour"]);

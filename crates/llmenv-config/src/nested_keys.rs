@@ -43,6 +43,9 @@ pub fn unknown_nested_key_message(path: &str) -> String {
     format!("config key `{path}` is ignored; llmenv does not read it there")
 }
 
+/// Fields that serde reads and never writes back, so the written value never holds them.
+const READ_ONLY_FIELDS: [&str; 1] = ["capabilities.advisor_size"];
+
 /// A value that serde leaves out of its output when a field holds it.
 fn has_no_weight(value: &Value) -> bool {
     match value {
@@ -72,6 +75,7 @@ fn walk(doc: &Value, shape: &Value, path: &str, top: bool, found: &mut Vec<Strin
                 match s.get(key) {
                     Some(inner) => walk(value, inner, &join(path, name), false, found),
                     None if top || has_no_weight(value) => {}
+                    None if READ_ONLY_FIELDS.contains(&join(path, name).as_str()) => {}
                     None => found.push(join(path, name)),
                 }
             }

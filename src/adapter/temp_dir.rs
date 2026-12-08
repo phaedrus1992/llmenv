@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use anyhow::Context as _;
+
 /// Create the engine folder `<state_dir>/tmp` and the shared folder `<llmenv state>/tmp`. Return the
 /// engine folder, for the variable that names one engine, and `TMPDIR`, `TMP`, and `TEMP` set to
 /// the shared folder. Every engine gets the same shared folder, so the export of two engines in
@@ -34,7 +36,12 @@ fn temp_dir_vars_with(
 
 /// Create `dir` and return its path as text.
 fn folder_text(dir: &Path) -> anyhow::Result<String> {
-    std::fs::create_dir_all(dir)?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    crate::paths::create_dir_owner_only(dir)
+        .with_context(|| format!("cannot create the temp folder {}", dir.display()))?;
     dir.to_str()
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("tmp dir is not valid UTF-8: {}", dir.display()))

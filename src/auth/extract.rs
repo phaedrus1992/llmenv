@@ -60,6 +60,22 @@ mod tests {
         assert_eq!(extract_auth_entry(&doc).expect("an entry").uuid, "new");
     }
 
+    proptest::proptest! {
+        /// A non-empty `accountUuid` is always read back, whatever the other keys hold.
+        #[test]
+        fn a_non_empty_account_uuid_is_always_read(
+            uuid in "[ -~]{1,40}",
+            old in proptest::option::of("[ -~]{0,40}"),
+        ) {
+            let mut account = json!({ "accountUuid": uuid });
+            if let Some(old) = old {
+                account["id"] = json!(old);
+            }
+            let entry = extract_auth_entry(&json!({ "oauthAccount": account })).expect("an entry");
+            proptest::prop_assert_eq!(entry.uuid, uuid);
+        }
+    }
+
     #[test]
     fn an_empty_account_uuid_gives_no_entry() {
         let doc = json!({ "oauthAccount": { "accountUuid": "" } });
