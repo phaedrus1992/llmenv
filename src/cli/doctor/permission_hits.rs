@@ -2,10 +2,17 @@
 
 use crate::config::{Capabilities, Config};
 
-/// The Claude-only permission booleans that `capabilities` sets, as `(config key, value)`.
-fn claude_only_scalars(capabilities: &Capabilities) -> Vec<(&'static str, bool)> {
+/// The permission scalars that only Claude Code renders and `capabilities` sets, as
+/// `(config key, value)`. opencode renders the allow, ask, and deny rules only, and Crush has no
+/// default mode (#4270).
+fn claude_only_scalars(capabilities: &Capabilities) -> Vec<(&'static str, String)> {
     let perms = &capabilities.permissions;
-    [
+    let mode = perms.default_mode.as_ref().and_then(|m| {
+        serde_json::to_value(m)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+    });
+    let booleans = [
         ("deny_instead_of_prompting", perms.deny_instead_of_prompting),
         (
             "block_writes_outside_working_directories",
@@ -17,11 +24,14 @@ fn claude_only_scalars(capabilities: &Capabilities) -> Vec<(&'static str, bool)>
         ),
     ]
     .into_iter()
-    .filter_map(|(key, value)| value.map(|v| (key, v)))
-    .collect()
+    .filter_map(|(key, value)| value.map(|v| (key, v.to_string())));
+    mode.map(|m| ("default_mode", m))
+        .into_iter()
+        .chain(booleans)
+        .collect()
 }
 
-/// One warning for each Claude-only permission boolean that is set while `engines` are active.
+/// One warning for each Claude-only permission scalar that is set while `engines` are active.
 ///
 /// Only Claude Code renders these keys. Another engine drops them, so a user who sets
 /// `block_writes_outside_working_directories` as a containment control gets none there (#4268).
@@ -99,6 +109,20 @@ mod tests {
             "{found:?}"
         );
         assert!(found.iter().all(|m| m.contains("opencode")), "{found:?}");
+    }
+
+    #[test]
+    fn a_default_mode_gets_a_warning_with_its_name() {
+        let found = claude_only_permission_scalars(
+            &caps(Permissions {
+                default_mode: Some(crate::config::PermissionMode::Plan),
+                ..Default::default()
+            }),
+            &["opencode", "crush"],
+        );
+        assert_eq!(found.len(), 1, "got: {found:?}");
+        assert!(found[0].contains("default_mode is plan"), "{found:?}");
+        assert!(found[0].contains("opencode and crush"), "{found:?}");
     }
 
     #[test]
