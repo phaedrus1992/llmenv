@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Give every engine the same `TMPDIR`, `TMP`, and `TEMP`, the `state/tmp` folder that `llmenv clean` sweeps. Before, `llmenv export` printed one folder for each engine, and a Claude Code session could get the folder of opencode. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [fix:export] [#4260]
 - Count a `task done` close as done when its `--other-session` audit note fails to save, so a batch goes on, `--next` still starts the next task, and a retry no longer meets "already done". See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4273]
 - Make `llmenv doctor --restart-memory-proxy` wait 30 seconds for the proxy to exit, then send SIGKILL to the proxy and its process group, so a restart under load no longer leaves the memory server down. See [the doctor command](https://phaedrus1992.github.io/llmenv/docs/commands#doctor). [fix:mcp] [#4265]
 - Age a rotated session log, a hook state file, and the throttle cache file from their change time when their modification time is more than 30 days ahead, so one such stamp no longer keeps the file for ever or repeats a clock-skew notice. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4227]

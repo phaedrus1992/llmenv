@@ -1310,6 +1310,8 @@ llmenv tmp-guard
 
 (added in v3.14.2) Deny a tool call that writes under `/tmp`, and name `$TMPDIR` as the fix.
 llmenv sets `TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
+(changed in v3.14.2) Every engine gets the same `TMPDIR`, `TMP`, and `TEMP`, so two engines in one shell cannot disagree.
+`CLAUDE_CODE_TMPDIR` still names the folder of Claude Code.
 Nothing cleans `/tmp`, so a scratch file written there stays for good.
 The auto-registered `PreToolUse` hook runs this command in every session.
 It covers the `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit` tools.
