@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{Entry, MAX_ATTEMPTS, dir, list, update};
-use crate::hook_run::session_state::lock_state_file;
+use crate::hook_run::session_state::lock_state_file_why;
 
 /// What a replay did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -19,18 +19,23 @@ pub(crate) struct ReplayReport {
 /// restarts its prune age. A job that is still under its limit is left alone.
 ///
 /// # Errors
-/// A session start holds the resume lock, so the reset would race with it. Run the replay again.
+/// The resume lock cannot be taken: a session start holds it, or the checkpoint folder cannot be
+/// used. The error names the cause.
 pub(crate) fn replay_gave_up(state_dir: &Path) -> anyhow::Result<ReplayReport> {
-    let Some(_lock) = lock_state_file(&dir(state_dir), "resume", "checkpoint resume") else {
-        anyhow::bail!(
-            "a session start is resuming background jobs now, so llmenv cannot reset them. Fix: \
-             run `llmenv doctor --replay-jobs` again in a minute"
-        );
-    };
+    let _lock =
+        lock_state_file_why(&dir(state_dir), "resume", "checkpoint resume").map_err(|why| {
+            anyhow::anyhow!("cannot reset the background jobs: {why}. Fix: run the command again")
+        })?;
     let mut report = ReplayReport::default();
     for entry in list(state_dir) {
-        let Entry::Ready(path, checkpoint) = entry else {
-            continue;
+        let (path, checkpoint) = match entry {
+            Entry::Ready(path, checkpoint) => (path, checkpoint),
+            // A file that cannot be read may hold a job that gave up, so it is a failure of the
+            // replay and not a job to skip.
+            Entry::Unreadable(path, reason) => {
+                report.failed.push((path, reason));
+                continue;
+            }
         };
         if !checkpoint.kind.resumable() || checkpoint.attempts < MAX_ATTEMPTS {
             continue;
@@ -67,6 +72,30 @@ mod tests {
         assert!(report.failed.is_empty());
         assert_eq!(load(&gave_up).unwrap().attempts, 0);
         assert_eq!(load(&running).unwrap().attempts, MAX_ATTEMPTS - 1);
+    }
+
+    #[test]
+    fn an_unreadable_checkpoint_is_a_failure_and_not_skipped() {
+        let state = tempfile::tempdir().unwrap();
+        let folder = dir(state.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("broken.json"), "{ not json").unwrap();
+
+        let report = replay_gave_up(state.path()).unwrap();
+
+        assert_eq!(report.reset, 0);
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+    }
+
+    #[test]
+    fn a_busy_resume_lock_names_the_cause() {
+        let state = tempfile::tempdir().unwrap();
+        let _held = lock_state_file_why(&dir(state.path()), "resume", "checkpoint resume").unwrap();
+        let err = replay_gave_up(state.path()).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("cannot reset the background jobs"),
+            "{err:#}"
+        );
     }
 
     #[test]
