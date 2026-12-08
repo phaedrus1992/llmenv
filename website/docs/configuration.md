@@ -330,6 +330,21 @@ capabilities:
 - The three booleans are for Claude Code only. opencode and Crush do not render them.
   When one of those engines is also active, `llmenv doctor`, `llmenv export`, and `llmenv regenerate` warn about each key that
   is set, because the engine gives no protection from it.
+- (added in v3.14.2) For Claude Code, llmenv renders rules for the files and folders that it puts in place,
+  so accept mode and auto mode do not prompt for them.
+  Each script of a bundle skill (`skills/<skill>/scripts/<file>`) gets a rule by its absolute path in the rendered
+  config folder, such as `Bash(bash <config folder>/skills/dev-sprint/scripts/create-issue.sh *)`.
+  The path has no wildcard, and only the arguments do, because auto mode drops a broad rule such as `Bash(uv run *)`.
+  A `.py` script gets the `python3` and `uv run python3` forms, and a script with the execute bit also gets a rule by its own path.
+  The rendered config folder, each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
+  These are `Read` rules, not extra working directories, so accept mode cannot edit those folders.
+  A deny rule of your config still outranks them.
+  llmenv also renders an `autoMode` object in the user settings.
+  Its `environment` and `allow` lists start with `$defaults`, so the built-in classifier rules stay,
+  and they say in plain English that the rendered scripts and the installed plugins are trusted.
+  That covers what a rule cannot, such as spawning a subagent.
+  llmenv never sets `autoMode.classifyAllShell`, because it turns every Bash allow rule off while auto mode is on.
+  A `native.claude_code.autoMode` key overrides the rendered object.
 - `permissions.preset` (added in v3.8.0) expands, at merge time, into a
   curated set of `allow` rules — `safe-readonly` is the only preset today. It
   covers the read-only CLI tools this project's own bundled rules recommend
