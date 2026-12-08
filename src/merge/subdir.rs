@@ -3,16 +3,17 @@
 use std::path::Path;
 
 /// Open `dir` for a bundle walk. A missing folder gives `None`. A bundle root that cannot be read
-/// is an error, so the user hears of it (#918). A subfolder that cannot be read is skipped with
-/// one notice, because the folder belongs to the user and one locked folder must not stop the
-/// merge of the other files.
+/// is an error, so the user hears of it (#918). A subfolder that the user locked is skipped with
+/// one notice, because one locked folder must not stop the merge of the other files. A subfolder
+/// that fails for another cause is an error.
 ///
 /// # Errors
 ///
-/// Returns the read error when `nested` is false and `dir` cannot be read.
+/// Returns the read error when `dir` cannot be read, except a permission refusal of a nested
+/// folder.
 pub(super) fn open_walk_dir(dir: &Path, nested: bool) -> anyhow::Result<Option<std::fs::ReadDir>> {
     match crate::paths::read_dir_optional(dir) {
-        Err(e) if nested => {
+        Err(e) if nested && is_permission_denied(&e) => {
             crate::agent_notice::record_logged(format!(
                 "llmenv: a bundle folder cannot be read, so the files in it are left out of the \
                  merge ({e:#}). Fix: check the permissions of {}, or remove the folder from the \
@@ -23,6 +24,14 @@ pub(super) fn open_walk_dir(dir: &Path, nested: bool) -> anyhow::Result<Option<s
         }
         other => other,
     }
+}
+
+/// Whether the read error of a folder is a refusal by permission. Any other cause, such as an I/O
+/// error or a link loop, fails the merge, so a folder is never dropped for a cause that the user
+/// did not set.
+fn is_permission_denied(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 #[cfg(test)]
