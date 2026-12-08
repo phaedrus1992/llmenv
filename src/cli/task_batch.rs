@@ -56,14 +56,39 @@ pub(super) fn done(
     } else {
         ids.to_vec()
     };
+    done_with(
+        &ids,
+        |id| task_done::run(state_dir, id, force, other_session),
+        next.then_some(|closed: &str| start_next_after(state_dir, closed, other_session)),
+    )
+}
+
+/// The loop of [`done`], with the close and the start of the next task passed in. A close that is
+/// saved counts as done even when its audit note failed: the batch goes on, starts the next task,
+/// and then reports the audit failures, so a retry does not meet "already done" (#4273).
+fn done_with(
+    ids: &[String],
+    mut close: impl FnMut(&str) -> anyhow::Result<task_done::Closed>,
+    start_next: Option<impl FnOnce(&str) -> anyhow::Result<()>>,
+) -> anyhow::Result<()> {
     let mut last = String::new();
-    each("done", &ids, |id| {
-        last = task_done::run(state_dir, id, force, other_session)?;
+    let mut audit_failures = Vec::new();
+    each("done", ids, |id| {
+        let closed = close(id)?;
+        if let Some(e) = closed.audit_error {
+            audit_failures.push(format!("'{}': {e:#}", closed.slug));
+        }
+        last = closed.slug;
         Ok(())
     })?;
-    if next {
-        start_next_after(state_dir, &last, other_session)?;
+    if let Some(start_next) = start_next {
+        start_next(&last)?;
     }
+    anyhow::ensure!(
+        audit_failures.is_empty(),
+        "the tasks are closed, but the audit note of --other-session was not saved for {}",
+        audit_failures.join("; ")
+    );
     Ok(())
 }
 
@@ -119,11 +144,53 @@ fn start_next_after(
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "test code")]
 mod tests {
-    use super::each;
+    use super::{done_with, each};
     use proptest::prelude::*;
 
     fn items(names: &[&str]) -> Vec<String> {
         names.iter().map(ToString::to_string).collect()
+    }
+
+    fn closed(slug: &str, audit: Option<&str>) -> super::task_done::Closed {
+        super::task_done::Closed {
+            slug: slug.to_string(),
+            audit_error: audit.map(|a| anyhow::anyhow!("{a}")),
+        }
+    }
+
+    /// #4273: a close that is saved with a failed audit note counts as done, the next task starts,
+    /// and the error names the audit failure and says the tasks are closed.
+    #[test]
+    fn a_failed_audit_note_does_not_undo_the_close_or_skip_the_next_start() {
+        let mut closes = Vec::new();
+        let mut started = Vec::new();
+        let err = done_with(
+            &items(&["a", "b"]),
+            |id| {
+                closes.push(id.to_string());
+                Ok(closed(id, (id == "a").then_some("disk full")))
+            },
+            Some(|slug: &str| {
+                started.push(slug.to_string());
+                Ok(())
+            }),
+        )
+        .expect_err("the audit failure is reported");
+        assert_eq!(closes, ["a", "b"], "the item after the audit failure runs");
+        assert_eq!(started, ["b"], "--next starts after the last close");
+        let text = format!("{err:#}");
+        assert!(text.contains("the tasks are closed"), "{text}");
+        assert!(text.contains("'a': disk full"), "{text}");
+    }
+
+    #[test]
+    fn without_an_audit_failure_the_batch_succeeds() {
+        done_with(
+            &items(&["a"]),
+            |id| Ok(closed(id, None)),
+            None::<fn(&str) -> anyhow::Result<()>>,
+        )
+        .expect("a clean close");
     }
 
     #[test]
