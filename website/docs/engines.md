@@ -249,6 +249,7 @@ See [Which hooks each engine supports](#which-hooks-each-engine-supports) for th
 | `PostToolUseFailure` | yes | yes (added in v3.14.0) | no |
 | `PostToolBatch`, `SubagentStart` | yes | yes (added in v3.14.0) | no |
 | `PostModelSwitch` | yes | yes (added in v3.14.0) | no |
+| `PermissionRequest`, `PermissionDenied` | yes (added in v3.14.2) | no | no |
 
 An event that an engine does not support is dropped with a warning on opencode and is a hard error on Crush.
 Crush runs only `command`-kind `PreToolUse` handlers.

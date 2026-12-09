@@ -22,8 +22,10 @@ mod git_repo;
 mod guard;
 mod init_settings;
 mod login;
+mod permissions;
 mod prefill;
 mod shell_names;
+mod staleness;
 mod tmp_guard;
 use env_vars::reject_invalid_var_names;
 use login::{import_auth_from_file, run_login, run_login_capture};
@@ -67,6 +69,7 @@ mod setup;
 mod status;
 pub(crate) mod statusline;
 mod style;
+pub use staleness::{StaleStatus, stale_status};
 mod sync_cmd;
 mod task_batch;
 mod task_done;
@@ -77,48 +80,6 @@ pub use style::{
     ColorMode, active_marker, doctor_fail, doctor_pass, doctor_warning, inactive_annotation,
     orphan_annotation, should_use_color,
 };
-
-/// Outcome of comparing the content hash the agent booted with against the hash
-/// llmenv would render now (see [`stale_status`]).
-///
-/// #196: drift is detected by *content hash*, not folder name. In version mode
-/// the folder name is stable across edits (`1.2`), so only the hash recorded in
-/// the booted folder's `.llmenv-manifest.json` reveals an in-place change. This
-/// is one code path for both [`crate::config::HashingMode`]s.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StaleStatus {
-    /// Booted hash matches the current one — the session is up to date.
-    Fresh,
-    /// Config drifted since the agent booted; the user should restart.
-    Stale { booted: String, current: String },
-    /// No booted hash to compare against (llmenv didn't boot this agent, or the
-    /// booted folder predates the manifest dotfile).
-    Unknown,
-}
-
-impl StaleStatus {
-    /// True only when the booted config no longer matches the current one.
-    #[must_use]
-    pub fn is_drift(&self) -> bool {
-        matches!(self, StaleStatus::Stale { .. })
-    }
-}
-
-/// Compare the content hash the agent booted with against the freshly-computed
-/// current hash. `booted` is the `content_hash` read from the booted folder's
-/// manifest dotfile; `None` when the agent wasn't booted by llmenv or the
-/// booted folder has no manifest.
-#[must_use]
-pub fn stale_status(booted: Option<&str>, current: &str) -> StaleStatus {
-    match booted {
-        None => StaleStatus::Unknown,
-        Some(b) if b == current => StaleStatus::Fresh,
-        Some(b) => StaleStatus::Stale {
-            booted: b.to_string(),
-            current: current.to_string(),
-        },
-    }
-}
 
 /// True when `s` is a SHA-256 content hash as embedded in a strict-mode folder
 /// name: exactly 64 lowercase hex digits. Used by `doctor` to tell a strict
@@ -347,7 +308,8 @@ enum Command {
     /// engine-neutral name: session_start | turn_start | session_end |
     /// user_prompt_submit | post_session | pre_tool_use | post_tool_use |
     /// notification | stop | subagent_stop | pre_compact | post_tool_batch |
-    /// post_tool_use_failure | subagent_start | subagent_task | post_model_switch.
+    /// post_tool_use_failure | subagent_start | subagent_task | post_model_switch |
+    /// permission_request | permission_denied.
     HookRun {
         /// Lifecycle event, for example session_start, turn_start, or pre_tool_use
         event: String,
@@ -433,6 +395,8 @@ enum Command {
     Clean(clean::CleanArgs),
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
+    /// List the calls that prompted or were refused, with a proposed rule for each
+    Permissions(permissions::PermissionsArgs),
     /// Deprecated: use `llmenv clean`
     Prune(clean::CleanArgs),
     /// Manage the read-once file dedup cache (#318).

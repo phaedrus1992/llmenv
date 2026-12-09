@@ -29,7 +29,19 @@ pub(super) fn allow_rules(manifest: &MergedManifest, out: &Path) -> Vec<String> 
     for tree in managed_trees(manifest, out) {
         rules.insert(read_rule(&tree));
     }
+    rules.extend(llmenv_rules());
     rules.into_iter().collect()
+}
+
+/// The `llmenv` subcommands that the bundle skills and hooks call (#4286).
+const LLMENV_SUBCOMMANDS: [&str; 4] = ["doctor", "hook-run", "memory", "task"];
+
+/// One rule for each subcommand in [`LLMENV_SUBCOMMANDS`], with a wildcard for the arguments only.
+fn llmenv_rules() -> Vec<String> {
+    LLMENV_SUBCOMMANDS
+        .iter()
+        .map(|sub| format!("Bash(llmenv {sub} *)"))
+        .collect()
 }
 
 /// The `autoMode` object for the user settings: plain-English rules for the classifier, which
@@ -240,6 +252,10 @@ mod tests {
         assert_eq!(
             rules,
             [
+                "Bash(llmenv doctor *)",
+                "Bash(llmenv hook-run *)",
+                "Bash(llmenv memory *)",
+                "Bash(llmenv task *)",
                 "Read(//cache/marketplaces/m/**)",
                 "Read(//cache/plugin-payloads/m/p/**)",
                 "Read(//cfg/agents/**)",
@@ -258,8 +274,9 @@ mod tests {
         let rules = allow_rules(&manifest_with(&[]), Path::new("/cfg"));
         assert!(!rules.is_empty());
         assert!(rules.iter().all(|r| r != "Read(//cfg/**)"), "{rules:?}");
+        let reads: Vec<&String> = rules.iter().filter(|r| r.starts_with("Read(")).collect();
         assert!(
-            rules.iter().all(|r| r.starts_with("Read(//cfg/")),
+            reads.iter().all(|r| r.starts_with("Read(//cfg/")),
             "{rules:?}"
         );
     }
@@ -271,6 +288,24 @@ mod tests {
         assert!(!is_plain_tree(Path::new("relative/dir")));
         assert!(!is_plain_tree(Path::new("/")));
         assert!(is_plain_tree(Path::new("/a/b c")));
+    }
+
+    /// One rule per subcommand. A rule for `llmenv *` would also allow the commands that change
+    /// the config, so each subcommand that a skill calls gets its own rule.
+    #[test]
+    fn llmenv_rules_name_one_known_subcommand_each() {
+        let rules = llmenv_rules();
+        assert_eq!(rules.len(), LLMENV_SUBCOMMANDS.len());
+        for rule in &rules {
+            let inner = rule
+                .strip_prefix("Bash(llmenv ")
+                .and_then(|r| r.strip_suffix(" *)"));
+            assert!(
+                inner.is_some_and(|s| LLMENV_SUBCOMMANDS.contains(&s)),
+                "unexpected llmenv rule: {rule}"
+            );
+        }
+        assert!(!rules.iter().any(|r| r == "Bash(llmenv *)"));
     }
 
     #[test]

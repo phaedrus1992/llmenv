@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::cli::{
     ColorMode, Command, MemoryCommand, ReadOnceCommand, checked_checkpoint, clean, doctor, guard,
-    prefill, proxy_restart, read_job_payload, replay_jobs, run_completions,
+    permissions, prefill, proxy_restart, read_job_payload, replay_jobs, run_completions,
     run_completions_install, run_context, run_edit, run_export, run_hook, run_init, run_login,
     run_plugin_sync, run_regenerate, run_statusline_cmd, run_sync, run_task_command, run_validate,
     setup, status, upgrade, warn_if_unknown_engine,
@@ -78,6 +78,7 @@ pub(super) fn dispatch(
         command @ Command::Login { .. } => shell_commands(command, use_color, color)?,
         command @ Command::Clean(..) => sync_commands(command, use_color, color)?,
         command @ Command::Prefill(..) => sync_commands(command, use_color, color)?,
+        command @ Command::Permissions(..) => sync_commands(command, use_color, color)?,
         command @ Command::Prune(..) => sync_commands(command, use_color, color)?,
         command @ Command::ReadOnce { .. } => data_commands(command, use_color, color)?,
         command @ Command::Memory { .. } => data_commands(command, use_color, color)?,
@@ -204,6 +205,7 @@ fn sync_commands(command: Command, use_color: bool, _color: ColorMode) -> anyhow
         Command::Clean(args) => clean::run_clean(&args, use_color),
         Command::Prune(args) => clean::run_prune_alias(&args, use_color),
         Command::Prefill(args) => prefill::run_prefill(&args),
+        Command::Permissions(args) => permissions::run_permissions(&args),
         _ => return Ok(Pass),
     };
     result.map(|()| Done)

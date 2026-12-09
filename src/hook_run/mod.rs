@@ -27,6 +27,7 @@ pub(crate) mod detached_consolidation;
 pub(crate) mod detached_store;
 pub(crate) mod engine_rules;
 mod event;
+mod log_content;
 mod memory_call;
 mod memory_endpoint;
 mod memory_resolve;
@@ -45,6 +46,7 @@ use engine_rules::blocks_by_exit_code;
 pub(crate) use event::HOOK_EVENT_NAMES;
 pub(crate) use event::HookEvent;
 use event::engine_event_for;
+use log_content::{event_content, event_fields, event_to_log_kind, json_or_empty};
 use notice::{
     log_memory_without_channel, log_notice_without_channel, write_hook_line, write_notice_only,
 };
@@ -266,7 +268,9 @@ fn dispatch(
         | HookEvent::PostToolUseFailure
         | HookEvent::SubagentStart
         | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => vec![],
+        | HookEvent::PostModelSwitch
+        | HookEvent::PermissionRequest
+        | HookEvent::PermissionDenied => vec![],
         HookEvent::PostSession => vec![], // consolidation runs as a separate step
     }
 }
@@ -320,83 +324,6 @@ fn store_content_for_event<'a>(
     match event {
         HookEvent::SessionEnd => storage_chunk,
         _ => chunk,
-    }
-}
-
-/// Maps a `HookEvent` to its session-log `(kind, role)`. `None` for
-/// the lifecycle/memory events (`SessionStart`/`TurnStart`/`SessionEnd`),
-/// which `handle_session_log` handles separately.
-fn event_to_log_kind(event: HookEvent) -> Option<(EventKind, &'static str)> {
-    match event {
-        HookEvent::UserPromptSubmit => Some((EventKind::Prompt, "user")),
-        HookEvent::PreToolUse => Some((EventKind::ToolUse, "tool")),
-        HookEvent::PostToolUse => Some((EventKind::ToolResult, "tool")),
-        HookEvent::Notification => Some((EventKind::Notification, "system")),
-        HookEvent::Stop | HookEvent::SubagentStop => Some((EventKind::Stop, "assistant")),
-        HookEvent::PreCompact => Some((EventKind::Notification, "system")),
-        HookEvent::SessionStart | HookEvent::TurnStart | HookEvent::SessionEnd => None,
-        HookEvent::PostSession => None, // consolidation runs as a separate step
-        HookEvent::PostToolBatch
-        | HookEvent::PostToolUseFailure
-        | HookEvent::SubagentStart
-        | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => None,
-    }
-}
-
-/// Extract `(tool_name, content)` for a hook event from Claude's hook stdin
-/// payload. Field names per the Claude Code hooks reference: prompt text on
-/// `UserPromptSubmit` is `prompt`; tool calls carry `tool_name` +
-/// `tool_input` (`PreToolUse`) or `tool_input` + `tool_response`
-/// (`PostToolUse`); `Notification` carries `message`; `Stop`/`SubagentStop`
-/// carry `last_assistant_message`; `PreCompact` carries `trigger`.
-fn event_content(event: HookEvent, payload: &serde_json::Value) -> (Option<String>, String) {
-    match event {
-        HookEvent::UserPromptSubmit => (
-            None,
-            payload["prompt"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::PreToolUse => (
-            payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_input"]),
-        ),
-        HookEvent::PostToolUse => (
-            payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_response"]),
-        ),
-        HookEvent::Notification => (
-            None,
-            payload["message"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::Stop | HookEvent::SubagentStop => (
-            None,
-            payload["last_assistant_message"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-        ),
-        HookEvent::PreCompact => (
-            None,
-            payload["trigger"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::SessionStart
-        | HookEvent::TurnStart
-        | HookEvent::SessionEnd
-        | HookEvent::PostSession
-        | HookEvent::PostToolBatch
-        | HookEvent::PostToolUseFailure
-        | HookEvent::SubagentStart
-        | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => (None, String::new()),
-    }
-}
-
-/// Compact JSON for an object-typed field (tool input/response); "" when absent.
-fn json_or_empty(v: &serde_json::Value) -> String {
-    if v.is_null() {
-        String::new()
-    } else {
-        v.to_string()
     }
 }
 
@@ -1945,7 +1872,13 @@ async fn run_session_log(
     } else {
         None
     };
-    let mut ev = agent_session_event(kind, role, tool_name, content, serde_json::json!({}));
+    let mut ev = agent_session_event(
+        kind,
+        role,
+        tool_name,
+        content,
+        event_fields(event, stdin_payload),
+    );
     ev.trace_fields = trace_fields;
     emit_session_log(ev, call.log_cfg, session_id.as_deref());
 }

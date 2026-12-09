@@ -11,6 +11,14 @@ autoMode:
     - $defaults
     - "Trusted folders: <CACHE_DIR>/agents, <CACHE_DIR>/commands, <CACHE_DIR>/hooks, <CACHE_DIR>/output-styles, <CACHE_DIR>/rules, <CACHE_DIR>/skills. llmenv rendered the skills and scripts there from the user's own config, and the user installed the plugins there."
 hooks:
+  PermissionDenied:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code permission_denied
+          type: command
+  PermissionRequest:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code permission_request
+          type: command
   PostModelSwitch:
     - hooks:
         - command: llmenv hook-run --engine claude_code post_model_switch
@@ -51,6 +59,10 @@ permissions:
   allow:
     - Bash(cargo *)
     - Read(./src)
+    - Bash(llmenv doctor *)
+    - Bash(llmenv hook-run *)
+    - Bash(llmenv memory *)
+    - Bash(llmenv task *)
     - Read(/<CACHE_DIR>/agents/**)
     - Read(/<CACHE_DIR>/commands/**)
     - Read(/<CACHE_DIR>/hooks/**)

@@ -305,7 +305,8 @@ Engine-neutral lifecycle hooks that inject ICM memory context over MCP and
 drive [`session_log:`](configuration.md#session_log). Invoked by the agent
 runtime (not by users directly).
 
-Lifecycle/memory events (`session_start`, `session_end`, and `post_model_switch` are always registered
+Lifecycle/memory events (`session_start`, `session_end`, `post_model_switch`, `permission_request`, and
+`permission_denied` are always registered
 by the Claude Code adapter; `turn_start` needs a memory backend, and the adaptive
 recall events also need `adaptive_recall` on):
 
@@ -346,6 +347,11 @@ recall events also need `adaptive_recall` on):
 - `post_model_switch` (added in v3.12.0) — a Claude Code `PostModelSwitch` hook. It records the new
   model and the switch in the session's agent-config document (see
   [Agent config](#agent-config)); no output
+- `permission_request` and `permission_denied` (added in v3.14.2) — the Claude Code `PermissionRequest` and
+  `PermissionDenied` hooks. When a session-log sink is on, each one writes a `notification` record. The record
+  holds the tool, the permission mode, the outcome (`prompted` or `denied`), and the target: the first two plain
+  words of a command, or the file path of a file tool. It never holds the arguments of a command.
+  [`llmenv permissions suggest`](#permissions) reads these records; the hooks print no output
 - `session_end` — best-effort store of the active scope context
   (`icm_memory_store`); also emits the baseline `lifecycle_end` session-log event
 
@@ -538,6 +544,28 @@ Examples: `lsof` cannot run, or a `bundle.yaml` cannot be read.
 The failures are printed above the summary, and every other removal still runs first.
 The codebase-memory sweep reads the `index_path` of the top-level config and of every bundle.
 A bundle counts whether or not it is active in the current folder.
+
+## `permissions`
+
+(added in v3.14.2)
+
+`llmenv permissions suggest [--log FILE]` lists the tool calls that prompted the user or were refused.
+It reads the `permission_request` and `permission_denied` records of the session log.
+The default is the default session log of this machine, and `--log` names another file.
+The command only reads. It never writes a rule.
+
+The report groups the calls by tool, outcome, and target, with a count of each, and the most frequent group first.
+The target is the rule shape of a command, such as `git status`, or the file path of a file tool.
+For a group that a narrow rule can cover, the report prints a proposed rule, such as `Bash(git status *)`.
+For another group, it prints the reason that it proposes no rule.
+It proposes no rule for these groups:
+
+- A tool that edits files, because a rule that lets a tree be edited is out of scope.
+- A command that is only an interpreter, or `uv run`, because auto mode drops such a rule.
+- `Agent` and `Monitor`, because auto mode drops a rule for these tools. Use `autoMode.allow`.
+
+A proposal is for you to add to your config. llmenv never writes a rule from this report.
+The log holds permission records only when a session-log sink is on and Claude Code sends the events.
 
 ## `prefill`
 
@@ -1501,10 +1529,12 @@ active context (active bundles, active MCP servers, etc.). Checks:
   binary, which the next export writes into the hooks of every engine.
   It also reports a binary path that cannot be named in a hook command
 - lifecycle hooks (added in v3.11.0) — lists which lifecycle events
-  (`session_start`, `session_end`, `post_model_switch`, `turn_start`, `post_tool_batch`,
+  (`session_start`, `session_end`, `post_model_switch`, `permission_request`, `permission_denied`,
+  `turn_start`, `post_tool_batch`,
   `post_tool_use_failure`, `subagent_start`, `stop`) are wired for
   `claude_code` in the active scope, and for any that aren't, what would enable
-  them. `session_start`/`session_end`/`post_model_switch` are always registered; `turn_start` needs
+  them. `session_start`/`session_end`/`post_model_switch`/`permission_request`/`permission_denied`
+  are always registered; `turn_start` needs
   a memory backend, and the three adaptive recall events (added in v3.12.0)
   also need `adaptive_recall` on;
   `stop` needs session logging or `features.task_tracker`.

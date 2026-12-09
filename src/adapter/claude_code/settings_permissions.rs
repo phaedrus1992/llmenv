@@ -302,8 +302,12 @@ mod tests {
     fn nothing_set_renders_only_the_read_rules_of_the_rendered_folders() {
         let object = rendered(Permissions::default()).expect("the managed rule is rendered");
         let allow = object["allow"].as_array().expect("allow is a list");
+        let reads: Vec<&serde_json::Value> = allow
+            .iter()
+            .filter(|r| r.as_str().is_some_and(|r| r.starts_with("Read(")))
+            .collect();
         assert!(
-            allow
+            reads
                 .iter()
                 .all(|r| r.as_str().is_some_and(|r| r.starts_with("Read(//cfg/")))
         );
