@@ -220,3 +220,27 @@ fn a_cache_from_the_future_is_noticed_and_fetched_again() {
     assert!(notices.contains("future-3314.json"), "{notices}");
     assert!(notices.contains("in the future"), "{notices}");
 }
+
+/// #4227: a stamp a year ahead gives way to the change time, so a cache that was just written is
+/// used and no skew notice is raised.
+#[test]
+fn a_cache_with_a_far_future_mtime_is_judged_by_its_change_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache_file = dir.path().join("far-4227.json");
+    let snap = UsageSnapshot {
+        remaining: Some(7),
+        limit: Some(200),
+        resets_at: None,
+        penalized: false,
+    };
+    std::fs::write(&cache_file, serde_json::to_vec(&snap).unwrap()).unwrap();
+    let far = SystemTime::now() + Duration::from_secs(365 * 86_400);
+    filetime::set_file_mtime(&cache_file, filetime::FileTime::from_system_time(far)).unwrap();
+
+    assert_eq!(
+        try_read_cache_at(&cache_file, 300, SystemTime::now()),
+        Some(snap)
+    );
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(!notices.contains("far-4227.json"), "{notices}");
+}

@@ -2,6 +2,8 @@ use super::Config;
 #[cfg(test)]
 use super::PermissionRule;
 
+#[cfg(test)]
+mod arb_cache;
 mod cache;
 mod hooks;
 pub use hooks::validate_hooks;
@@ -49,6 +51,8 @@ pub enum ValidateError {
     CacheRetentionInvalid,
     #[error("tmp_retention_hours must be > 0")]
     TmpRetentionInvalid,
+    #[error("cache.task_retention.{0} must be > 0, or null to turn the limit off")]
+    TaskRetentionInvalid(&'static str),
     #[error("transcript.retention_days must be >= 1")]
     RetentionDaysInvalid,
     #[error("duplicate mcp name: {0}")]

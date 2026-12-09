@@ -185,6 +185,10 @@ When the job that holds the lock has run past its time limit, the stopped job gi
 A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
 A store job or a record job removes its lock file when it finishes.
 llmenv removes the lock files that no job has taken for 7 days.
+(added in v3.14.2) To run the jobs that gave up again, run `llmenv doctor --replay-jobs`.
+It sets the attempt count of each such job back to zero and writes its file again, so the 7 days start over.
+Then each session start resumes up to 20 jobs, and each job runs up to 3 more times.
+Fix the cause first, such as a stuck memory server, or the jobs give up again.
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
 
@@ -196,6 +200,12 @@ The error never prints a value from the file.
 It also prints what `claude auth status` reports for that folder: `loggedIn` and `configDirectory`.
 A `configDirectory` that is not the temporary folder means that Claude Code wrote the login somewhere else.
 Report the full error in the issue for this failure (#3997), with the output of `claude --version`.
+(changed in v3.14.2) Claude Code 2.1.339 names the account id `accountUuid` in `oauthAccount`.
+Older builds named it `id`.
+llmenv reads both, and the new name wins when a file holds both.
+Before this change, `llmenv login` failed with this error on Claude Code 2.1.339.
+The file held an `oauthAccount`, but llmenv looked for `id` only.
+When the block holds neither key, the error now says so and lists the keys of the block, not its values.
 As a workaround, run `claude auth login` directly.
 
 ## settings.json.corrupt appears in the config folder

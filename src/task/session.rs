@@ -1784,16 +1784,20 @@ mod tests {
         .expect("test");
 
         let reloaded_open = load_task(dir.path(), &open_task.slug).expect("test");
-        assert!(reloaded_open.session.is_none());
+        assert!(reloaded_open.abandoned_at.is_some());
+        assert!(
+            reloaded_open.session.is_some(),
+            "an abandoned task keeps its session"
+        );
         assert!(reloaded_open.notes[0].text.contains("Orphaned"));
 
         let reloaded_done = load_task(dir.path(), &done_task_.slug).expect("test");
         assert_eq!(reloaded_done.session, Some(first.id));
     }
 
-    /// #3759: when the session save fails after the untag, the error holds the untagged tasks.
+    /// #3759: when the session save fails after the abandon, the error holds the abandoned tasks.
     #[test]
-    fn a_failed_session_save_after_the_untag_names_the_untagged_tasks() {
+    fn a_failed_session_save_after_the_abandon_names_the_abandoned_tasks() {
         let dir = TempDir::new().expect("test");
         let session = match start_session(
             dir.path(),
@@ -1822,8 +1826,8 @@ mod tests {
         assert!(
             load_task(dir.path(), &task.slug)
                 .expect("test")
-                .session
-                .is_none()
+                .abandoned_at
+                .is_some()
         );
     }
 
@@ -1885,7 +1889,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains(&format!("untagged from 'second': [{}]", task.slug)),
+            text.contains(&format!("abandoned in 'second': [{}]", task.slug)),
             "{text}"
         );
         assert!(text.contains("Fix: run"), "{text}");
@@ -1932,7 +1936,8 @@ mod tests {
         assert_eq!(abandoned.len(), 2);
         for slug in [&a, &b] {
             let task = load_task(dir.path(), slug).expect("test");
-            assert!(task.session.is_none(), "{slug} kept its tag");
+            assert!(task.abandoned_at.is_some(), "{slug} was not abandoned");
+            assert!(task.session.is_some(), "{slug} lost its session");
             assert!(task.notes[0].text.contains("Orphaned"), "{slug}");
         }
         let kept = load_task(dir.path(), &c).expect("test");
@@ -2242,7 +2247,8 @@ mod tests {
         assert_eq!(outcome.abandoned.len(), 3);
         for dropped in &outcome.abandoned {
             let stored = crate::task::load_task(dir.path(), &dropped.slug).expect("test");
-            assert!(stored.session.is_none());
+            assert!(stored.abandoned_at.is_some());
+            assert!(stored.session.is_some());
             let note = &stored.notes.last().expect("note added").text;
             assert!(
                 note.contains(&session.id) && note.contains("finished"),
@@ -2752,6 +2758,7 @@ mod tests {
                     session,
                     created_at: now_rfc3339(),
                     updated_at: now_rfc3339(),
+                    abandoned_at: None,
                     relation: crate::task::relation::Relation::Queued,
                     parallel: false,
                 };

@@ -58,6 +58,8 @@ mod statusline_config_error;
 mod statusline_pr_refresh;
 mod statusline_smoke;
 mod sync;
+mod task_abandon_cli;
+mod task_batch_cli;
 mod task_cli;
 mod task_cli_ownership;
 mod task_ls_cli;

@@ -35,8 +35,19 @@ fn describe_claude_json(config_dir: &Path) -> String {
         Ok(serde_json::Value::Object(map)) => {
             let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
             keys.sort_unstable();
+            let account = match map.get(crate::auth::OAUTH_ACCOUNT_KEY) {
+                Some(serde_json::Value::Object(a)) => {
+                    let mut names: Vec<&str> = a.keys().map(String::as_str).collect();
+                    names.sort_unstable();
+                    format!(
+                        "has an oauthAccount with no accountUuid or id; its keys are [{}]",
+                        names.join(", ")
+                    )
+                }
+                _ => "has no oauthAccount".to_owned(),
+            };
             format!(
-                "{} exists and has no oauthAccount; its top-level keys are [{}]",
+                "{} exists and {account}; its top-level keys are [{}]",
                 path.display(),
                 keys.join(", ")
             )
@@ -91,8 +102,8 @@ mod tests {
     fn a_missing_file_is_named_as_missing() {
         let dir = tempfile::tempdir().unwrap();
         let text = describe_claude_json(dir.path());
-        assert!(text.contains("does not exist"), "{text}");
-        assert!(text.contains(".claude.json"), "{text}");
+        assert!(text.contains("does not exist"));
+        assert!(text.contains(".claude.json"));
     }
 
     #[test]
@@ -104,9 +115,24 @@ mod tests {
         )
         .unwrap();
         let text = describe_claude_json(dir.path());
-        assert!(text.contains("has no oauthAccount"), "{text}");
-        assert!(text.contains("[numStartups, projects, userID]"), "{text}");
-        assert!(!text.contains("secret"), "no value may appear: {text}");
+        assert!(text.contains("has no oauthAccount"));
+        assert!(text.contains("[numStartups, projects, userID]"));
+        assert!(!text.contains("secret"));
+    }
+
+    /// #3997: an oauthAccount block that holds no id is named as such, with its keys and no values.
+    #[test]
+    fn an_account_without_an_id_lists_its_keys_and_no_values() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"oauthAccount": {"emailAddress": "secret@example.com", "displayName": "x"}}"#,
+        )
+        .unwrap();
+        let text = describe_claude_json(dir.path());
+        assert!(text.contains("has an oauthAccount with no accountUuid or id"));
+        assert!(text.contains("[displayName, emailAddress]"));
+        assert!(!text.contains("secret"));
     }
 
     #[test]
@@ -114,7 +140,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".claude.json"), "[1, 2]").unwrap();
         let text = describe_claude_json(dir.path());
-        assert!(text.contains("is not a JSON object"), "{text}");
+        assert!(text.contains("is not a JSON object"));
     }
 
     proptest::proptest! {
@@ -128,9 +154,11 @@ mod tests {
             std::fs::write(dir.path().join(".claude.json"), json).unwrap();
             let text = describe_claude_json(dir.path());
             let keys: Vec<&str> = entries.keys().map(String::as_str).collect();
-            proptest::prop_assert!(text.contains(&format!("[{}]", keys.join(", "))), "{}", text);
+            let listed = text.contains(&format!("[{}]", keys.join(", ")));
+            proptest::prop_assert!(listed);
             for value in entries.values() {
-                proptest::prop_assert!(!text.contains(value.as_str()), "{}", text);
+                let leaked = text.contains(value.as_str());
+                proptest::prop_assert!(!leaked);
             }
         }
     }
@@ -140,28 +168,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".claude.json"), "not json").unwrap();
         let text = describe_claude_json(dir.path());
-        assert!(text.contains("is not valid JSON"), "{text}");
+        assert!(text.contains("is not valid JSON"));
     }
 
     #[test]
     fn a_status_that_cannot_run_is_text_in_the_message() {
         let dir = tempfile::tempdir().unwrap();
         let text = status_summary(Path::new("/nonexistent/claude"), dir.path());
-        assert!(text.contains("did not run"), "{text}");
+        assert!(text.contains("did not run"));
     }
 
     #[test]
     fn the_message_keeps_the_fix_and_joins_both_parts() {
         let dir = tempfile::tempdir().unwrap();
         let text = no_account_message(Path::new("/nonexistent/claude"), dir.path());
-        assert!(
-            text.contains("no oauthAccount found in the result"),
-            "{text}"
-        );
-        assert!(text.contains("does not exist"), "{text}");
-        assert!(
-            text.contains("Try running `claude auth login` directly"),
-            "{text}"
-        );
+        assert!(text.contains("no oauthAccount found in the result"));
+        assert!(text.contains("does not exist"));
+        assert!(text.contains("Try running `claude auth login` directly"));
     }
 }

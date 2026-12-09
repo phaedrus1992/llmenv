@@ -98,6 +98,12 @@ pub(super) fn checkpoint_error(
              on each line says why. Pass --resume <id> to continue the one you want.",
         );
     }
+    if owned.contains(&Ownership::UnknownLastActivity) {
+        hint.push_str(
+            "\nFix for an unreadable last_activity: --resume <id> writes a new last_activity \
+             for that session.",
+        );
+    }
     format!(
         "session(s) already open for this project:\n{}\n\
          pass one of --resume <id>, {replace}, or --new{hint}",
@@ -287,6 +293,21 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Every listed session is yours"), "{text}");
+    }
+
+    /// The refusal names the command that writes a new `last_activity` (#4230).
+    #[test]
+    fn an_unreadable_last_activity_refusal_names_the_resume_fix() {
+        let mut s = session(1, None, Some(1));
+        s.last_activity = "garbage-4230".into();
+        let text = checkpoint_error(&[s], &caller(), Some(SystemTime::UNIX_EPOCH));
+        assert!(
+            text.contains("--resume <id> writes a new last_activity"),
+            "{text}"
+        );
+        let own = [session(1, None, Some(1))];
+        let text = checkpoint_error(&own, &caller(), None);
+        assert!(!text.contains("writes a new last_activity"), "{text}");
     }
 
     /// A `last_activity` in the future would count as active after any engine start, so it is also

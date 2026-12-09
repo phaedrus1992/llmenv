@@ -92,8 +92,12 @@ fn env_vars_set_claude_config_dir() {
     // 2–5 — Temp vars, all pointing at <state_dir>/tmp/. The state dir, not the
     // per-hash cache dir: prune and a config edit both delete the latter out
     // from under running shells (#1379).
+    // CLAUDE_CODE_TMPDIR names the engine folder. TMPDIR, TMP and TEMP name the folder that every
+    // engine shares (#4260).
     let tmp_dir = state_tmp.path().join("tmp");
+    let shared_dir = llmenv::paths::state_dir().expect("state dir").join("tmp");
     assert!(tmp_dir.is_dir(), "tmp/ dir must exist");
+    assert!(shared_dir.is_dir(), "the shared tmp/ dir must exist");
     assert!(
         !tmp.path().join("tmp").exists(),
         "tmp/ must not be created in the prunable per-hash cache dir"
@@ -101,12 +105,13 @@ fn env_vars_set_claude_config_dir() {
     let tmp_str = tmp_dir.to_str().expect("tempdir utf-8").to_owned();
     assert_eq!(vars[1].0, "CLAUDE_CODE_TMPDIR");
     assert_eq!(vars[1].1, tmp_str);
+    let shared_str = shared_dir.to_str().expect("utf-8").to_owned();
     assert_eq!(vars[2].0, "TMPDIR");
-    assert_eq!(vars[2].1, tmp_str);
+    assert_eq!(vars[2].1, shared_str);
     assert_eq!(vars[3].0, "TMP");
-    assert_eq!(vars[3].1, tmp_str);
+    assert_eq!(vars[3].1, shared_str);
     assert_eq!(vars[4].0, "TEMP");
-    assert_eq!(vars[4].1, tmp_str);
+    assert_eq!(vars[4].1, shared_str);
 
     // 6 — Durable plugin cache dir (points to <state_dir>/plugins/)
     assert_eq!(vars[5].0, "CLAUDE_CODE_PLUGIN_CACHE_DIR");

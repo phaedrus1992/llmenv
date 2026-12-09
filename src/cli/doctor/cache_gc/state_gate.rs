@@ -59,7 +59,13 @@ fn cbm_may_have_stale_units(
     source: crate::materialize::cache::AgeSource,
     now: SystemTime,
 ) -> bool {
-    match scan_units_with(dir, retention, source, now) {
+    match scan_units_with(
+        dir,
+        retention,
+        source,
+        now,
+        crate::materialize::cache::Heal::Report,
+    ) {
         Ok(None) => false,
         Ok(Some(units)) => !units.iter().all(Unit::is_fresh),
         Err(e) => {
@@ -170,11 +176,11 @@ mod tests {
         assert!(!gate(state.path(), false));
     }
 
-    /// #4225: an index folder that llmenv owns and cannot read is set to 0700 and listed, so the gate
-    /// sees what is in it. An empty one has nothing to remove.
+    /// #4238: the gate only reads. An index folder that cannot be read keeps its mode, and it
+    /// counts as possibly stale, so lsof runs and the real sweep decides.
     #[cfg(unix)]
     #[test]
-    fn an_unreadable_codebase_memory_folder_is_healed_and_judged() {
+    fn an_unreadable_codebase_memory_folder_is_not_healed_by_the_gate() {
         use std::os::unix::fs::PermissionsExt as _;
         let state = tempfile::tempdir().unwrap();
         let dir = state.path().join("codebase-memory");
@@ -184,8 +190,9 @@ mod tests {
         let needs_lsof = gate(state.path(), false);
 
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
-        assert!(!needs_lsof, "an empty folder has nothing to remove");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode, 0, "the gate must not change the mode: {mode:o}");
+        assert!(needs_lsof, "an unreadable folder counts as possibly stale");
     }
 
     /// A folder that cannot be healed still counts as possibly stale, so lsof runs. A link is never

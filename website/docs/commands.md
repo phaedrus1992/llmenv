@@ -179,6 +179,21 @@ and name the key. For `host`, `user`, `network`, and `content`, the warning says
 Before, a block such as a top-level `user:` was dropped without a message, and `validate` reported the config as valid.
 This is a warning only: it never changes the exit status.
 
+Unknown nested keys (added in v3.14.2): `validate` and `doctor` also warn about a key inside a section
+that llmenv does not read, and name its path, such as `mcp[0].timeoutt` or `cache.task_retention.wip_hour`.
+A misspelled key inside a section was dropped without a message, the same as a top-level key.
+llmenv finds these keys by parsing the file and writing the value out again.
+It lists each key of the file that the written value lacks.
+A key that holds `null`, `false`, an empty list, or an empty map is not reported, because it has no effect either way.
+This is a warning only in 3.x. A later major release may turn it into an error.
+
+Dropped MCP keys (added in v3.14.2): `validate` and `doctor` also warn about an MCP server
+that sets a key its transport drops.
+A remote server (`type: http` or `sse`) reads `url` and `headers`.
+So `command`, `args`, and `env` never reach the engine config.
+A stdio server reads `command`, `args`, and `env`, so `url` and `headers` are dropped.
+The warning names the server and the keys.
+
 ## `edit`
 
 ```text
@@ -451,6 +466,11 @@ The age-based sweeps remove:
   `--dry-run` lists the clones it would remove.
 - If `cache_dir` is itself a symlink, `clean` skips the cache sweep and names the real folder to set (added in v3.14.0).
   It does not follow the link, so it never removes entries under a link target.
+- (added in v3.14.2) Stale tasks and sessions, by the limits of `cache.task_retention`.
+  A stale task is abandoned and keeps its file, and a stale session is finished.
+  `--dry-run` lists each item with the rule that made it stale.
+  A task with no session is stale at once.
+  `task ls --abandoned` lists what the step closed.
 - Old entries in the state temp folder, `state/tmp`, which `TMPDIR` points at.
   (changed in v3.14.2) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
   An entry that a process holds open is kept.
@@ -463,8 +483,8 @@ The age-based sweeps remove:
   This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
   (added in v3.14.2) It also covers the code index folder and a `claude-<uid>` folder in `state/tmp`.
   The session log folder is not changed, because `session_log.file.path` can name a folder that llmenv does not own.
-  A dry run and the check that decides whether to ask which files are open set such a folder to `0700` too.
-  They list it the same way.
+  (changed in v3.14.2) A dry run and the check that decides whether to ask which files are open change nothing.
+  They report such a folder as unreadable, and only a real clean sets it to `0700`.
   A link is never changed, and a folder that another user owns is reported once and kept.
   (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
   It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.
@@ -472,6 +492,9 @@ The age-based sweeps remove:
   (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
   This holds when its modification time is that far ahead.
   The same holds for each file of a code index unit and for a staging folder of the cache.
+  The same holds for a rotated session log, a state file of the hooks, and the cache file of the throttle.
+  A far-future time alone does not remove a session log or a state file.
+  It ages from its change time and goes after the usual retention.
   When the change time is that far ahead too, as after a clock that was set ahead and then corrected, the file is kept.
   Each build in `cargo-hawk-target` is judged alone, the same as each entry in `claude-<uid>`.
   When a removal stops part-way, the report names the path that another user owns, with the fix.
@@ -561,10 +584,10 @@ re-ingestion on the next turn.
 ## `task`
 
 ```text
-llmenv task add <title> [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]
+llmenv task add <title>... [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]
   [--detail <text> | --detail-file <path>] [--other-session <owner-id>]
-llmenv task start <id> [--force] [--reopen] [--other-session <owner-id>]
-llmenv task done <id> [--force] [--other-session <owner-id>]
+llmenv task start <id>... [--force] [--reopen] [--other-session <owner-id>]
+llmenv task done [<id>...] [--next] [--force] [--other-session <owner-id>]
 llmenv task reopen <id>...
 llmenv task wait <id> [reason] [--other-session <owner-id>]
 llmenv task ls [--format json] (--session <id> | --all) [--current-project]
@@ -594,7 +617,17 @@ An exact slug wins in any session, so a finished session's task is reachable by 
 Otherwise the caller's open session is searched first, so its prefix matches win over finished tasks.
 Only when the open session has no match does the search cover the whole project.
 
-- `task add <title> [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]` — create
+- **Batch forms** (added in v3.15.0): `task add`, `task start`, and `task done` take several arguments in one call.
+  `task add "a" "b" "c"` adds three tasks in that order, with the same flags for each.
+  `task start a b` and `task done a b` act on each task in order.
+  The first failure stops the run, and the error says how many tasks finished, which one failed, and which did not run.
+  The tasks that finished stay saved, so do not run them again.
+  (changed in v3.14.2) A close whose `--other-session` audit note could not be saved counts as done.
+  The batch goes on and `--next` still starts, and then the error names each audit failure, also when a later close fails.
+  `task done --next` closes the task and then starts the next queued task of its session.
+  With no id, `--next` closes the current task of the session of this conversation.
+  When no task follows, it prints `No next task to start.` and exits with success.
+- `task add <title>... [--child-of SLUG | --parallel] [--after SLUG] [--parent SLUG] [--session <id>]` — create
   a task (`open` state). (changed in v3.12.0) A new task joins the **queue** of its session (tasks run in creation
   order): it cannot start
   until the task ahead of it is `done` or `waiting`, and until no other queued task is in progress.
@@ -618,7 +651,7 @@ Only when the open session has no match does the search cover the whole project.
   `--detail-file <path>` (added in v3.12.0) stores what a cold reader needs to do
   the task: files, acceptance criteria, and gotchas. The two flags conflict.
   An unreadable `--detail-file` fails before llmenv adds the task.
-- `task start <id> [--force] [--reopen]` — claim a task, moving it to `wip`. Also the
+- `task start <id>... [--force] [--reopen]` — claim a task, moving it to `wip`. Also the
   resume action for a `waiting` task — it accepts any non-`done` state as its
   starting point. An undone **`blocked_on`** reference (`task block`,
   below) refuses to start, since that's an explicit dependency. A child whose
@@ -658,12 +691,15 @@ Only when the open session has no match does the search cover the whole project.
   The pick of a session with no id and this check use the same rule as the `session start` checkpoint.
   A caller with no conversation id is still refused, whatever its engine process id says.
   A bare `--force` does not override this check.
-- `task done <id> [--force]` — mark a task complete. (changed in v3.12.0) Refuses a parent whose sub-tasks are
+- `task done [<id>...] [--next] [--force]` — mark a task complete.
+  (changed in v3.12.0) Refuses a parent whose sub-tasks are
   not all `done`, and lists them; `--force` closes it anyway and prints a note.
-  Refuses a task that was never started (`open` straight to `done`) and exits
-  non-zero, because that jump means no work was tracked. Run `task start`
-  first. Pass `--force` when the work is done without tracking; it prints a
-  note that the start was skipped. `--force` on an `open`, `wip`, or `waiting`
+  (changed in v3.14.2) A task that was never started (`open` straight to `done`) closes when `task start`
+  would be accepted, because the work happened. The output notes that the start was skipped.
+  When another task is in the way, such as an earlier task of the queue, the call exits non-zero.
+  The error names that task and the call to run again, and `--force` closes the task anyway.
+  Before this change, every `open` task was refused unless `--force` was given.
+  `--force` on an `open`, `wip`, or `waiting`
   task also appends a note to the task. The note names the prior state, the
   time, and the caller. A task in `wip` or `waiting` completes as before, and
   `done` on a `done` task stays a no-op. It changes nothing, including `updated_at`. The native-tool
@@ -685,7 +721,7 @@ Only when the open session has no match does the search cover the whole project.
   re-injecting the FYI every turn would just nag about a state meant to be
   quiet).
 - `task ls [--format json] (--session <id> | --all) [--state <s>]...
-  [--hide-done] [--current-project]` — list tasks. **Requires `--session <id>`
+  [--hide-done] [--abandoned] [--current-project]` — list tasks. **Requires `--session <id>`
   or `--all`** (added in v3.8.0) — no silent default to every session's
   tasks; pass `--all` to deliberately see everything. `task list` is an alias
   of `task ls` (added in v3.13.0). The human output groups
@@ -705,7 +741,8 @@ Only when the open session has no match does the search cover the whole project.
   A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
   Only a hook run makes a marker, so a status line render cannot use up the notice.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
-  (alias `--active`) drops completed tasks; `--current-project` (added in
+  (alias `--active`) drops completed tasks; (added in v3.14.2) an abandoned task is hidden unless `--abandoned` is
+  given, and then only abandoned tasks are listed; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current
   project — any session ever tagged to it, open or closed, so a finished
   session's tasks still show — but doesn't substitute for `--session`/`--all`,
@@ -789,9 +826,9 @@ project's hook.
   - `--resume <id>` — adopt an existing open session instead of creating a
     new one (e.g. after a context compaction wiped the agent's memory of it);
     no new id is generated.
-  - `--replace` — abandon every open session for this project (untagging
-    their still-incomplete tasks with an orphan note; already-`done` tasks
-    keep their tag as a historical record), then start fresh.
+  - `--replace` — abandon every open session for this project (marking
+    their still-incomplete tasks abandoned with an orphan note; the tasks keep
+    their state and their session, and `ls` hides them), then start fresh.
     (changed in v3.14.0) A session that another conversation started is refused, and
     nothing is changed. Repeat `--other-session <id>` with that session's id to abandon it
     anyway. A session with no owner, and your own sessions, need no flag. `--resume` stays
@@ -821,6 +858,9 @@ project's hook.
   tell if such a session is yours. The checkpoint marks it "may be yours", and the `--replace` refusal marks it
   "cannot tell if it is yours". The cause of the `ps` failure shows as a notice.
   A session whose `last_activity` is in the future, or does not parse, is treated the same way.
+  (changed in v3.14.2) llmenv does not heal `last_activity` from the file time, because ownership and staleness read it.
+  A wrong guess could mark a live session as stale.
+  The refusal names the fix: `llmenv task session start --resume <id>` writes a new `last_activity` for that session.
   (changed in v3.14.2) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
   clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
@@ -832,11 +872,13 @@ project's hook.
   this conversation owns, otherwise pass an id. (changed in v3.12.0) Refuses
   and exits non-zero while any task in the session is `open`, `wip`, or
   `waiting`, and lists each one. Finish those tasks, drop one with `task
-  clear`, or pass `--abandon-open` to untag them (each gets a note) and finish
-  anyway; the output lists what it dropped. A task that is `done` keeps its
-  session tag as a historical record.
+  clear`, or pass `--abandon-open` to mark them abandoned (each gets a note) and finish
+  anyway; the output lists what it dropped.
+  (changed in v3.14.2) An abandoned task keeps its state and its session and gets an `abandoned_at` time,
+  so it no longer turns into a task with no session. `task ls` hides it unless `--abandoned` is given.
+  Before this change, the abandon removed the session tag, and the task stayed in `ls --all` for good.
   (changed in v3.14.0) When a save fails part way, the error names the tasks that
-  were already untagged, and the `--other-session` audit note is still recorded.
+  were already abandoned, and the `--other-session` audit note is still recorded.
 - `task session show [<id>]` — print a session's progress; auto-resolves
   like `finish`.
 - `task session summary [<id>] [--format json]` — (added in v3.10.0) roll up
@@ -1293,6 +1335,8 @@ llmenv tmp-guard
 
 (added in v3.14.2) Deny a tool call that writes under `/tmp`, and name `$TMPDIR` as the fix.
 llmenv sets `TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
+(changed in v3.14.2) Every engine gets the same `TMPDIR`, `TMP`, and `TEMP`, so two engines in one shell cannot disagree.
+`CLAUDE_CODE_TMPDIR` still names the folder of Claude Code.
 Nothing cleans `/tmp`, so a scratch file written there stays for good.
 The auto-registered `PreToolUse` hook runs this command in every session.
 It covers the `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit` tools.
@@ -1415,13 +1459,17 @@ Supported platforms: macOS (aarch64, x86_64), Linux (aarch64, x86_64).
 ## `doctor`
 
 ```text
-llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy]
+llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy] [--replay-jobs]
 ```
 
 (added in v3.12.0) `--restart-memory-proxy` skips the checks. It stops the local memory proxy that the
 pidfile names and starts it again; see [Troubleshooting](troubleshooting.md#memory-backend-issues).
-It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the proxy does
-not stop within 5 seconds, when the pid belongs to another program, or when the new proxy does not start.
+It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the pid belongs
+to another program, when the proxy survives SIGKILL, or when the new proxy does not start.
+(changed in v3.14.2) The command waits 30 seconds for the proxy to exit after SIGTERM.
+When the proxy is still running, it checks the pid again and sends SIGKILL to the proxy and its process group, so the
+`icm serve` child ends too.
+The output says that the proxy ended with SIGKILL, and a detached run writes a log line that says it escalated.
 On a host that does not serve memory it prints an info line and does nothing.
 It cannot be combined with `--gc`, `--all`, or `--probe-mcp`: `llmenv doctor` refuses the call and names the conflict
 (changed in v3.14.2).
@@ -1600,6 +1648,9 @@ active context (active bundles, active MCP servers, etc.). Checks:
 - `--probe-mcp` (added in v3.12.0) also starts the stdio MCP servers, to measure their text for the
   MCP text limits check. Starting a server can have side effects, so doctor does it only on request.
 - `--restart-memory-proxy` (added in v3.12.0) replaces the checks; see above.
+- `--replay-jobs` (added in v3.14.2) replaces the checks.
+  It sets the attempt count of each background job that gave up back to zero, so the next session starts run it again.
+  See [Troubleshooting](troubleshooting.md#background-work-that-did-not-finish).
 
 ## Deprecated commands
 

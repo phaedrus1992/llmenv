@@ -15,6 +15,7 @@ fn task(slug: &str, state: TaskState, relation: Relation, parent: Option<&str>, 
         session: Some("s".to_string()),
         created_at: format!("2026-01-01T00:00:{n:02}Z"),
         updated_at: "2026-01-01T00:00:00Z".to_string(),
+        abandoned_at: None,
     }
 }
 

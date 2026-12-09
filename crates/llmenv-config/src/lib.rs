@@ -1,5 +1,6 @@
 mod advisor;
 mod effort;
+mod nested_keys;
 mod schema;
 mod template;
 mod unknown_keys;
@@ -28,6 +29,7 @@ pub const CONTEXT_MODE_STATE_SUBDIR: &str = "context-mode";
 
 pub use advisor::validate_advisor;
 pub use effort::validate_effort;
+pub use nested_keys::{unknown_nested_key_message, unknown_nested_keys};
 pub use schema::{
     Bundle, Cache, Capabilities, CdGuard, CodebaseMemory, Config, ConsolidationBackend,
     ConsolidationConfig, ContentMatch, ContentScope, ContextMode, EnvVar, Features, FileSinkConfig,
@@ -39,9 +41,9 @@ pub use schema::{
     PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection,
     RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode, RepeatDetect, Scopes, SessionLog,
     SkillSource, SlippageControl, StateConfig, StateTool, StatuslineConfig, StatuslineStyle,
-    TaskTracker, Throttle, TranscriptSinkConfig, UpgradeConfig, UpgradeTrack, UserMatch, UserScope,
-    WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks, github_owner_repo,
-    is_reserved_official_marketplace, split_plugin_ref,
+    TaskRetention, TaskTracker, Throttle, TranscriptSinkConfig, UpgradeConfig, UpgradeTrack,
+    UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks,
+    github_owner_repo, is_reserved_official_marketplace, split_plugin_ref,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};

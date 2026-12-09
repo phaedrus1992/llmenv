@@ -5,7 +5,7 @@ use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{AgeSource, newest_file_mtime_or_record};
+use super::{AgeSource, Heal, newest_file_mtime_or_record};
 
 fn set(path: &Path, secs: u64) -> SystemTime {
     let when = UNIX_EPOCH + Duration::from_secs(secs);
@@ -29,9 +29,10 @@ fn an_unreadable_folder_inside_the_tree_is_healed_and_scanned() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let mut recorded = Vec::new();
-    let got = newest_file_mtime_or_record(dir.path(), AgeSource::MtimeOnly, |path, _| {
-        recorded.push(path);
-    });
+    let got =
+        newest_file_mtime_or_record(dir.path(), AgeSource::MtimeOnly, Heal::Fix, |path, _| {
+            recorded.push(path);
+        });
 
     let mode = std::fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
@@ -54,9 +55,10 @@ fn a_folder_that_lists_but_cannot_be_searched_is_healed_and_scanned() {
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     let mut recorded = Vec::new();
-    let got = newest_file_mtime_or_record(dir.path(), AgeSource::MtimeOnly, |path, _| {
-        recorded.push(path);
-    });
+    let got =
+        newest_file_mtime_or_record(dir.path(), AgeSource::MtimeOnly, Heal::Fix, |path, _| {
+            recorded.push(path);
+        });
 
     let mode = std::fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
@@ -78,7 +80,7 @@ fn a_link_to_an_unreadable_folder_is_recorded_once_and_its_target_keeps_its_mode
     std::os::unix::fs::symlink(&target, &link).unwrap();
 
     let mut recorded = Vec::new();
-    let got = newest_file_mtime_or_record(&link, AgeSource::MtimeOrCtime, |path, _| {
+    let got = newest_file_mtime_or_record(&link, AgeSource::MtimeOrCtime, Heal::Fix, |path, _| {
         recorded.push(path);
     });
 
@@ -97,9 +99,14 @@ fn a_path_that_is_not_a_folder_is_recorded() {
     let not_a_folder = dir.path().join("plain");
     std::fs::write(&not_a_folder, b"x").unwrap();
     let mut recorded = Vec::new();
-    let got = newest_file_mtime_or_record(&not_a_folder, AgeSource::MtimeOrCtime, |path, _| {
-        recorded.push(path);
-    });
+    let got = newest_file_mtime_or_record(
+        &not_a_folder,
+        AgeSource::MtimeOrCtime,
+        Heal::Fix,
+        |path, _| {
+            recorded.push(path);
+        },
+    );
     assert_eq!(got, None);
     assert_eq!(recorded, vec![not_a_folder]);
 }
@@ -124,7 +131,7 @@ fn a_far_future_file_is_left_out_of_the_newest_stamp() {
     std::fs::write(&fresh, b"y").unwrap();
     let stamp = set(&fresh, 1_000_000);
 
-    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
     assert_eq!(got, stamp, "the far file is left out");
 }
@@ -142,7 +149,7 @@ fn a_far_future_root_stamp_does_not_decide_the_verdict() {
         .set_modified(far_future())
         .unwrap();
 
-    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
     assert_eq!(got, stamp, "the file decides, not the far root");
 }
@@ -163,7 +170,30 @@ fn a_tree_of_only_far_future_stamps_reads_as_the_oldest() {
         .set_modified(far_future())
         .unwrap();
 
-    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+    let got = super::newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
     assert_eq!(got, UNIX_EPOCH);
+}
+
+/// #4238: a folder that lists but cannot be searched is healed by a real walk. A read-only walk
+/// fails on it and keeps its mode.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_searched_is_healed_only_with_the_fix_mode() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (heal, expect_ok, expected_mode) in [(Heal::Report, false, 0o600), (Heal::Fix, true, 0o700)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("listable");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("f"), b"x").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let got = super::newest_file_mtime(&folder, AgeSource::MtimeOnly, heal);
+
+        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(got.is_ok(), expect_ok, "{heal:?}");
+        assert_eq!(mode, expected_mode, "{heal:?}: {mode:o}");
+    }
 }

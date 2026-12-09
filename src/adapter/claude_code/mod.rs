@@ -33,6 +33,7 @@ mod guard_hooks;
 mod hook_json;
 mod lsp_plugin;
 mod settings_hooks;
+mod settings_managed;
 mod settings_permissions;
 pub(crate) use seed::{apply_seeded_settings, seed_install_method, seed_status_line};
 pub(crate) use skill_copy::copy_dir_owner_only;
@@ -1149,9 +1150,7 @@ const DIAGNOSE_SKILL_CONTENT: &str = concat!(
 fn generate_settings_json(out: &Path, manifest: &MergedManifest) -> anyhow::Result<()> {
     let mut settings = serde_json::Map::new();
     settings.insert("hooks".into(), settings_hooks::render_hooks(out, manifest)?);
-    if let Some(permissions) = settings_permissions::render_permissions(manifest) {
-        settings.insert("permissions".into(), permissions);
-    }
+    settings_permissions::insert_permission_settings(&mut settings, out, manifest);
     insert_scalar_settings(&mut settings, manifest);
     // Plugins (#59): the marketplaces and the enabled plugins. llmenv owns the clone of each
     // marketplace in its cache, so Claude Code reads that checkout through a `directory` source.
@@ -2540,8 +2539,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // generate_settings_json takes a directory and writes settings.json inside it.
         generate_settings_json(tmp.path(), manifest).unwrap();
-        let bytes = std::fs::read(tmp.path().join("settings.json")).unwrap();
-        serde_json::from_slice(&bytes).unwrap()
+        // The rules name the rendered folder, so the temp path is replaced and two runs compare.
+        let text = std::fs::read_to_string(tmp.path().join("settings.json")).unwrap();
+        serde_json::from_str(&text.replace(tmp.path().to_str().unwrap(), "<out>")).unwrap()
     }
 
     fn read_json(path: &std::path::Path) -> serde_json::Value {
@@ -4494,11 +4494,9 @@ mod tests {
                 )| crate::merge::MergedManifest {
                     capabilities: crate::config::Capabilities {
                         permissions: crate::config::Permissions {
-                            default_mode: None,
-                            preset: None,
                             allow,
-                            ask: Vec::new(),
                             deny,
+                            ..Default::default()
                         },
                         hooks,
                         auto_memory_enabled,
@@ -4535,7 +4533,10 @@ mod tests {
     fn write_settings_bytes(manifest: &crate::merge::MergedManifest) -> Vec<u8> {
         let tmp = tempfile::tempdir().unwrap();
         generate_settings_json(tmp.path(), manifest).unwrap();
-        std::fs::read(tmp.path().join("settings.json")).unwrap()
+        // The rules name the rendered folder, so the temp path is replaced and two runs compare.
+        let text = std::fs::read_to_string(tmp.path().join("settings.json")).unwrap();
+        text.replace(tmp.path().to_str().unwrap(), "<out>")
+            .into_bytes()
     }
 
     proptest! {

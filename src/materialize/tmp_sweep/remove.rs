@@ -1,5 +1,6 @@
 //! Removal of the entries that the walk marked stale. The walk itself changes nothing.
 
+use crate::materialize::cache::Heal;
 use std::path::{Path, PathBuf};
 
 use crate::materialize::cache::{GcReport, gc_remove_dir, gc_remove_link};
@@ -25,7 +26,7 @@ pub fn sweep(
     dry_run: bool,
     now: std::time::SystemTime,
 ) -> anyhow::Result<GcReport> {
-    let scan = scan(tmp_root, rule, in_use, now)?;
+    let scan = scan(tmp_root, rule, in_use, now, Heal::for_dry_run(dry_run))?;
     let mut report = GcReport {
         kept: scan.kept,
         failed: scan.failed,

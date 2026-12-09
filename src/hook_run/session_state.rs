@@ -6,12 +6,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::materialize::cache::{AgeSource, file_stamp};
+use crate::materialize::cache::{AgeSource, file_stamp_trusted};
+use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
-/// A hook must not stall the agent on a busy state file, so a lock gives up after
-/// `LOCK_ATTEMPTS` polls, about 200 ms.
-pub(crate) const LOCK_ATTEMPTS: u32 = 20;
+/// A hook must not stall the agent on a busy state file, so a lock gives up after about 200 ms.
 const LOCK_POLL: Duration = Duration::from_millis(10);
+const LOCK_WAIT: Duration = Duration::from_millis(200);
 
 /// Lock `dir/<key>.lock`, creating the owner-only directory and the file. `label` names the
 /// state in log lines. `None` for an unsafe `key`, an I/O error, or a lock that stays busy.
@@ -79,35 +79,34 @@ pub(crate) fn lock_state_file_timed(
         Err(why) => return not_taken(why, timing),
     };
     let start = std::time::Instant::now();
-    for _ in 0..LOCK_ATTEMPTS {
-        timing.attempts += 1;
-        match file.try_lock() {
-            Ok(()) => {
-                timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-                // Without a fresh age, the orphan prune can remove this live lock.
-                if let Err(why) = refresh_lock_age(&file, &path) {
-                    return not_taken(why, timing);
-                }
-                return (Ok(file), timing);
-            }
-            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
-            Err(e) => {
-                timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-                let why = format!(
-                    "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
-                    path.display()
-                );
+    let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
+    timing.attempts = polls;
+    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    match outcome {
+        Ok(()) => {
+            // Without a fresh age, the orphan prune can remove this live lock.
+            if let Err(why) = refresh_lock_age(&file, &path) {
                 return not_taken(why, timing);
             }
+            (Ok(file), timing)
+        }
+        Err(LockWaitError::Io(e)) => {
+            let why = format!(
+                "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
+                path.display()
+            );
+            not_taken(why, timing)
+        }
+        Err(LockWaitError::StillHeld) => {
+            let why = format!(
+                "llmenv: the {label} lock {} stays held by another hook of this session, so this \
+                 hook used its fallback. Fix: wait for that hook to finish, or end the session \
+                 that holds it.",
+                path.display()
+            );
+            not_taken(why, timing)
         }
     }
-    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let why = format!(
-        "llmenv: the {label} lock {} stays held by another hook of this session, so this hook used \
-         its fallback. Fix: wait for that hook to finish, or end the session that holds it.",
-        path.display()
-    );
-    not_taken(why, timing)
 }
 
 /// Lock `dir/<key>.lock` only when it is free, without polling: a caller that starts one
@@ -234,17 +233,27 @@ fn is_stale(age: Duration, max_age: Duration) -> bool {
 }
 
 /// The age of `path`. `None` for a file that is gone, which is the normal outcome of a race.
-/// An mtime in the future counts as age zero, so the file is kept.
+/// An mtime a little in the future counts as age zero, so the file is kept. An mtime far in the
+/// future gives way to the change time (#4227).
 /// The age is the entry's own, not its target's: the caller removes the entry itself, so a
 /// symlink must be judged by its own mtime (#3094, #3108).
 fn file_age(path: &Path, source: AgeSource) -> std::io::Result<Option<Duration>> {
+    file_age_at(path, source, std::time::SystemTime::now())
+}
+
+/// [`file_age`] against the clock `now` that the caller holds.
+fn file_age_at(
+    path: &Path,
+    source: AgeSource,
+    now: std::time::SystemTime,
+) -> std::io::Result<Option<Duration>> {
     let stamp = match std::fs::symlink_metadata(path) {
-        Ok(meta) => file_stamp(&meta, source)?,
+        Ok(meta) => file_stamp_trusted(&meta, source, now)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
     // Hooks keep only ERROR-level logs, so the skew is logged at that level.
-    let age = stamp.elapsed().unwrap_or_else(|_| {
+    let age = now.duration_since(stamp).unwrap_or_else(|_| {
         tracing::error!(
             path = %path.display(),
             "modified time is in the future (clock skew); the file is kept"

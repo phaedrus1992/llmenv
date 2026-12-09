@@ -72,6 +72,7 @@ pub(super) fn add_task_for_session_with(
             session: Some(session_id.to_string()),
             created_at: now.clone(),
             updated_at: now,
+            abandoned_at: None,
         };
         save_task(state_dir, &task)?;
         Ok(task)

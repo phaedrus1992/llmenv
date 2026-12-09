@@ -68,7 +68,7 @@ pub(super) fn queue_block(task: &Task, session_tasks: &[Task]) -> Option<String>
     }
     let pos = queued.iter().position(|t| t.slug == task.slug)?;
     let ahead = queued.get(pos.checked_sub(1)?)?;
-    (!matches!(ahead.state, TaskState::Done | TaskState::Waiting))
+    (!(ahead.is_settled() || ahead.state == TaskState::Waiting))
         .then(|| blocked_message(task, ahead, ahead.state.as_str()))
 }
 
@@ -112,7 +112,7 @@ pub(super) fn undone_descendants_in<'a>(slug: &str, all: &'a [Task]) -> Vec<&'a 
             }
             seen.push(child.slug.as_str());
             frontier.push(child.slug.as_str());
-            if child.state != TaskState::Done {
+            if !child.is_settled() {
                 found.push(child);
             }
         }

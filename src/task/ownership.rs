@@ -8,7 +8,7 @@ use super::note_not_saved;
 use super::pending_note::Pending;
 use super::resolve::{check_identifier, resolve_in};
 use super::session::{self, EngineIdentity, Session};
-use super::{StrictTasks, Task, TaskState};
+use super::{StrictTasks, Task};
 
 /// Which session the calling conversation works in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,9 +509,9 @@ pub(crate) fn ensure_parent_in_session(
 
 /// A sub-task needs an unfinished parent in its own session.
 pub(super) fn check_child_parent(parent: &Task, session_id: &str) -> anyhow::Result<()> {
-    if parent.state == TaskState::Done {
+    if parent.is_settled() {
         anyhow::bail!(
-            "task '{}' is done, so it cannot take a sub-task. Reopen it with `llmenv task start \
+            "task '{}' is done or abandoned, so it cannot take a sub-task. Reopen it with `llmenv task start \
              --reopen {}`.",
             parent.slug,
             parent.slug
