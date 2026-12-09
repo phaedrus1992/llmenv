@@ -78,7 +78,7 @@ pub(super) fn dispatch(
         command @ Command::Login { .. } => shell_commands(command, use_color, color)?,
         command @ Command::Clean(..) => sync_commands(command, use_color, color)?,
         command @ Command::Prefill(..) => sync_commands(command, use_color, color)?,
-        command @ Command::Permissions(..) => sync_commands(command, use_color, color)?,
+        command @ Command::Permissions { .. } => sync_commands(command, use_color, color)?,
         command @ Command::Prune(..) => sync_commands(command, use_color, color)?,
         command @ Command::ReadOnce { .. } => data_commands(command, use_color, color)?,
         command @ Command::Memory { .. } => data_commands(command, use_color, color)?,
@@ -205,7 +205,7 @@ fn sync_commands(command: Command, use_color: bool, _color: ColorMode) -> anyhow
         Command::Clean(args) => clean::run_clean(&args, use_color),
         Command::Prune(args) => clean::run_prune_alias(&args, use_color),
         Command::Prefill(args) => prefill::run_prefill(&args),
-        Command::Permissions(args) => permissions::run_permissions(&args),
+        Command::Permissions { command } => permissions::run_permissions(&command),
         _ => return Ok(Pass),
     };
     result.map(|()| Done)

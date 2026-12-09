@@ -396,7 +396,10 @@ enum Command {
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
     /// List the calls that prompted or were refused, with a proposed rule for each
-    Permissions(permissions::PermissionsArgs),
+    Permissions {
+        #[command(subcommand)]
+        command: permissions::PermissionsCommand,
+    },
     /// Deprecated: use `llmenv clean`
     Prune(clean::CleanArgs),
     /// Manage the read-once file dedup cache (#318).

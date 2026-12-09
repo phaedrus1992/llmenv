@@ -27,7 +27,7 @@ pub(crate) mod detached_consolidation;
 pub(crate) mod detached_store;
 pub(crate) mod engine_rules;
 mod event;
-mod log_content;
+pub(crate) mod log_content;
 mod memory_call;
 mod memory_endpoint;
 mod memory_resolve;

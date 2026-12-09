@@ -175,6 +175,39 @@ mod tests {
     fn events_without_a_native_name_return_none() {
         assert_eq!(HookEvent::PostSession.engine_name(), None);
     }
+
+    /// Every event name that `hook-run` accepts has a row, so a new event fails here until its
+    /// native name is stated.
+    #[test]
+    fn each_event_maps_to_its_native_name() {
+        use super::HOOK_EVENT_NAMES;
+        use std::str::FromStr as _;
+        let table: [(&str, Option<&str>); 18] = [
+            ("session_start", Some("SessionStart")),
+            ("turn_start", Some("UserPromptSubmit")),
+            ("session_end", Some("SessionEnd")),
+            ("user_prompt_submit", Some("UserPromptSubmit")),
+            ("post_session", None),
+            ("pre_tool_use", Some("PreToolUse")),
+            ("post_tool_use", Some("PostToolUse")),
+            ("notification", Some("Notification")),
+            ("stop", Some("Stop")),
+            ("subagent_stop", Some("SubagentStop")),
+            ("pre_compact", Some("PreCompact")),
+            ("post_tool_batch", None),
+            ("post_tool_use_failure", Some("PostToolUseFailure")),
+            ("subagent_start", Some("SubagentStart")),
+            ("subagent_task", None),
+            ("post_model_switch", Some("PostModelSwitch")),
+            ("permission_request", Some("PermissionRequest")),
+            ("permission_denied", Some("PermissionDenied")),
+        ];
+        for name in HOOK_EVENT_NAMES {
+            let want = table.iter().find(|(n, _)| *n == name).map(|(_, w)| *w);
+            let event = HookEvent::from_str(name).ok();
+            assert_eq!(event.map(HookEvent::engine_name), want, "{name}");
+        }
+    }
 }
 
 /// The engine's event name: the stdin payload's name when it has one, else the native name of the

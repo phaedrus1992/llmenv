@@ -10,28 +10,21 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde_json::Value;
 
+use crate::hook_run::log_content::is_known_shape;
 use crate::util::strip_unsafe_chars;
 
 #[cfg(test)]
 mod tests;
 
-/// The interpreters that auto mode drops when a rule has a wildcard in place of the script path.
-const INTERPRETERS: [&str; 8] = [
-    "bash", "sh", "zsh", "python", "python3", "node", "ruby", "perl",
-];
-
 /// The text that every permission record holds. A line without it cannot be one, so the reader
 /// skips the JSON parse for it.
 const RECORD_MARK: &str = "\"permission\"";
 
-#[derive(Debug, clap::Args)]
-pub(crate) struct PermissionsArgs {
-    #[command(subcommand)]
-    command: PermissionsCommand,
-}
+/// What the report prints for a value that the record lacks.
+const MISSING: &str = "<none>";
 
 #[derive(Debug, clap::Subcommand)]
-enum PermissionsCommand {
+pub(crate) enum PermissionsCommand {
     /// List the calls that prompted or were refused, grouped by rule shape, with a count of each
     Suggest {
         /// The session log file. Default: the default session log of this machine.
@@ -52,93 +45,130 @@ struct Group {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Summary {
     groups: BTreeMap<Group, u64>,
-    /// Lines that held a permission record mark and were not valid JSON.
+    /// Lines that held a permission record mark and were not a valid record.
     unreadable: u64,
+    /// The first such line, as `(line number, reason)`, so the user can find it.
+    first_unreadable: Option<(usize, String)>,
 }
 
 /// Run `llmenv permissions`.
 ///
 /// # Errors
 /// The session log cannot be found or read.
-pub(crate) fn run_permissions(args: &PermissionsArgs) -> anyhow::Result<()> {
-    match &args.command {
-        PermissionsCommand::Suggest { log } => run_suggest(log.as_deref()),
-    }
+pub(crate) fn run_permissions(command: &PermissionsCommand) -> anyhow::Result<()> {
+    let PermissionsCommand::Suggest { log } = command;
+    println!("{}", suggest_report(log.as_deref())?);
+    Ok(())
 }
 
-fn run_suggest(log: Option<&Path>) -> anyhow::Result<()> {
+/// The report text for `log`, or for the default session log.
+fn suggest_report(log: Option<&Path>) -> anyhow::Result<String> {
     let path = match log {
         Some(path) => path.to_path_buf(),
         None => crate::session_log::file_sink::default_file_path()?,
     };
-    let file = crate::paths::bounded::open_regular(&path)
+    let file = open_log(&path)?;
+    let summary = summarize(std::io::BufReader::new(file))
+        .with_context(|| format!("cannot read the session log {}", path.display()))?;
+    Ok(render(&summary, &path))
+}
+
+fn open_log(path: &Path) -> anyhow::Result<std::fs::File> {
+    crate::paths::bounded::open_regular(path)
         .with_context(|| format!("cannot open the session log {}", path.display()))?
         .with_context(|| {
             format!(
                 "no session log at {}. Fix: turn on session_log.file, or pass --log <file>.",
                 path.display()
             )
-        })?;
-    let summary = summarize(std::io::BufReader::new(file))
-        .with_context(|| format!("cannot read the session log {}", path.display()))?;
-    println!("{}", render(&summary, &path));
-    Ok(())
+        })
 }
 
-/// Count the permission events in the lines of `reader`.
+/// Count the permission events in the lines of `reader`. A line with bytes that are not UTF-8 is
+/// read with the bad bytes replaced, so one damaged line does not end the report.
+///
+/// # Errors
+/// A read error, with the number of the line that it stopped at.
 fn summarize(reader: impl std::io::BufRead) -> std::io::Result<Summary> {
     let mut summary = Summary::default();
-    for line in reader.lines() {
-        let line = line?;
+    for (index, bytes) in reader.split(b'\n').enumerate() {
+        let number = index + 1;
+        let bytes =
+            bytes.map_err(|e| std::io::Error::new(e.kind(), format!("line {number}: {e}")))?;
+        let line = String::from_utf8_lossy(&bytes);
         if !line.contains(RECORD_MARK) {
             continue;
         }
-        match group_of(&line) {
+        match classify(&line) {
             Ok(Some(group)) => *summary.groups.entry(group).or_default() += 1,
             Ok(None) => {}
-            Err(_) => summary.unreadable += 1,
+            Err(reason) => {
+                summary.unreadable += 1;
+                summary.first_unreadable.get_or_insert((number, reason));
+            }
         }
     }
     Ok(summary)
 }
 
-/// The group of a log line, or `None` when the line is not a permission event.
-fn group_of(line: &str) -> Result<Option<Group>, serde_json::Error> {
-    let value: Value = serde_json::from_str(line)?;
+/// The group of a log line. `Ok(None)` for a line that is no permission event. `Err` names what
+/// is wrong with a line that holds a permission record mark and is not a valid record.
+fn classify(line: &str) -> Result<Option<Group>, String> {
+    let value: Value = serde_json::from_str(line).map_err(|e| format!("not valid JSON: {e}"))?;
     let record = &value["fields"]["permission"];
-    let Some(outcome) = record["outcome"].as_str() else {
+    if record.is_null() {
         return Ok(None);
+    }
+    let outcome = match record["outcome"].as_str() {
+        Some(outcome @ ("prompted" | "denied")) => outcome,
+        _ => return Err("the permission record has no outcome of prompted or denied".to_owned()),
     };
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let Some(tool) = value["tool_name"].as_str().filter(|t| !t.is_empty()) else {
+        return Err("the permission record has no tool name".to_owned());
+    };
     Ok(Some(Group {
         outcome: outcome.to_owned(),
-        tool: text(&value["tool_name"]),
-        target: text(&record["target"]),
+        tool: tool.to_owned(),
+        target: record["target"].as_str().unwrap_or_default().to_owned(),
     }))
 }
 
 /// The rule to propose for a group, or the reason that none is proposed.
 fn propose_rule(tool: &str, target: &str) -> Result<String, &'static str> {
     match tool {
-        "Bash" => propose_bash(target),
-        "Read" => propose_read(target),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             Err("no rule that lets a tree be edited is proposed")
         }
         "Agent" | "Monitor" => Err("auto mode drops a rule for this tool; use autoMode.allow"),
+        "Bash" | "Read" if target.is_empty() => {
+            Err("the record has no command or path for this tool")
+        }
+        "Bash" => propose_bash(target),
+        "Read" => propose_read(target),
         _ => Err("no rule shape is known for this tool"),
     }
 }
 
+/// Subcommands that run any program that the user names. A rule for one of them allows that
+/// program too.
+const EXECUTING_SUBCOMMANDS: [&str; 4] = ["run", "exec", "x", "dlx"];
+
+/// A proposal needs a program that takes a subcommand, or a script runner with a plain script
+/// path, as the log writer records them. One word covers every use of the program, such as `rm`
+/// or `curl`, which is too wide for a rule.
 fn propose_bash(shape: &str) -> Result<String, &'static str> {
-    let words: Vec<&str> = shape.split_whitespace().collect();
+    let words: Vec<&str> = shape.split(' ').filter(|w| !w.is_empty()).collect();
     match words.as_slice() {
         [] => Err("the call has no plain command shape"),
-        [one] if INTERPRETERS.contains(one) => {
-            Err("auto mode drops an interpreter rule with no script path")
-        }
+        [_] => Err("one word covers every use of the program; write a narrower rule by hand"),
         ["uv", "run"] => Err("auto mode drops `Bash(uv run *)`"),
-        _ => Ok(format!("Bash({} *)", words.join(" "))),
+        [_, sub] if EXECUTING_SUBCOMMANDS.contains(sub) => {
+            Err("the subcommand runs any program that its arguments name")
+        }
+        _ if !is_known_shape(shape) => {
+            Err("the shape is not a known program with a subcommand or a script path")
+        }
+        _ => Ok(format!("Bash({shape} *)")),
     }
 }
 
@@ -153,32 +183,26 @@ fn propose_read(path: &str) -> Result<String, &'static str> {
 
 /// The report text: one entry for each group, the most frequent first.
 fn render(summary: &Summary, path: &Path) -> String {
-    if summary.groups.is_empty() {
-        return format!(
-            "No permission events in {}. The log records them when session logging is on and \
-             the settings were rendered by llmenv 3.14.2 or later.",
+    let mut out = if summary.groups.is_empty() {
+        format!(
+            "No permission events in {}. The log records them when a session-log sink is on, its \
+             level includes info, and the settings were rendered by llmenv 3.14.2 or later.\n",
             path.display()
-        );
-    }
+        )
+    } else {
+        format!("Permission events in {}:\n", path.display())
+    };
     let mut groups: Vec<(&Group, u64)> = summary.groups.iter().map(|(g, n)| (g, *n)).collect();
     groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let mut out = format!("Permission events in {}:\n", path.display());
     for (group, count) in groups {
-        let tool = strip_unsafe_chars(&group.tool);
-        let target = strip_unsafe_chars(&group.target);
-        let proposal = match propose_rule(&group.tool, &group.target) {
-            Ok(rule) => format!("proposed: {}", strip_unsafe_chars(&rule)),
-            Err(reason) => format!("no proposal: {reason}"),
-        };
-        out.push_str(&format!(
-            "{count:>6}  {:<9} {tool} {target}\n        {proposal}\n",
-            group.outcome
-        ));
+        out.push_str(&render_group(group, count));
     }
-    if summary.unreadable > 0 {
+    if let Some((line, reason)) = &summary.first_unreadable {
         out.push_str(&format!(
-            "Skipped {} line(s) that were not valid JSON.\n",
-            summary.unreadable
+            "Skipped {} line(s) that are not valid permission records. The first is line {line}: \
+             {}\n",
+            summary.unreadable,
+            strip_unsafe_chars(reason)
         ));
     }
     out.push_str(
@@ -186,4 +210,24 @@ fn render(summary: &Summary, path: &Path) -> String {
          from this report.",
     );
     out
+}
+
+fn render_group(group: &Group, count: u64) -> String {
+    let shown = |text: &str| {
+        if text.is_empty() {
+            MISSING.to_owned()
+        } else {
+            strip_unsafe_chars(text)
+        }
+    };
+    let proposal = match propose_rule(&group.tool, &group.target) {
+        Ok(rule) => format!("proposed: {}", strip_unsafe_chars(&rule)),
+        Err(reason) => format!("no proposal: {reason}"),
+    };
+    format!(
+        "{count:>6}  {:<9} {} {}\n        {proposal}\n",
+        group.outcome,
+        shown(&group.tool),
+        shown(&group.target)
+    )
 }
