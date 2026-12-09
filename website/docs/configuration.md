@@ -351,8 +351,9 @@ capabilities:
   config folder, such as `Bash(bash <config folder>/skills/dev-sprint/scripts/create-issue.sh *)`.
   The path has no wildcard, and only the arguments do, because auto mode drops a broad rule such as `Bash(uv run *)`.
   A `.py` script gets the `python3` and `uv run python3` forms, and a script with the execute bit also gets a rule by its own path.
-  (added in v3.14.2) Each `llmenv` subcommand that skills call gets one rule, with a wildcard for the arguments only: `Bash(llmenv doctor *)`, `Bash(llmenv hook-run *)`, `Bash(llmenv memory *)`, and `Bash(llmenv task *)`.
-  There is no `Bash(llmenv *)` rule, because it would also allow the commands that change your config.
+  (added in v3.14.2) The `llmenv` commands that an agent runs by itself, because llmenv notices and the task tracker rules tell it to, get one rule for each exact form: `Bash(llmenv task *)`, `Bash(llmenv doctor)`, `Bash(llmenv doctor --replay-jobs)`, `Bash(llmenv regenerate)`, and `Bash(llmenv permissions suggest *)`.
+  Only `task` and `permissions suggest` take a wildcard, for their arguments.
+  `llmenv memory prune` and the flags of `llmenv doctor` that stop a proxy, start MCP servers, or sweep the cache stay behind a prompt.
   The rendered content folders (`skills`, `rules`, `hooks`, `agents`, `commands`, `output-styles`), each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
   These are `Read` rules, not extra working directories, so accept mode cannot edit those folders.
   A deny rule of your config still outranks them.

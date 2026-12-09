@@ -59,9 +59,10 @@ permissions:
   allow:
     - Bash(cargo *)
     - Read(./src)
-    - Bash(llmenv doctor *)
-    - Bash(llmenv hook-run *)
-    - Bash(llmenv memory *)
+    - Bash(llmenv doctor --replay-jobs)
+    - Bash(llmenv doctor)
+    - Bash(llmenv permissions suggest *)
+    - Bash(llmenv regenerate)
     - Bash(llmenv task *)
     - Read(/<CACHE_DIR>/agents/**)
     - Read(/<CACHE_DIR>/commands/**)

@@ -33,14 +33,24 @@ pub(super) fn allow_rules(manifest: &MergedManifest, out: &Path) -> Vec<String> 
     rules.into_iter().collect()
 }
 
-/// The `llmenv` subcommands that the bundle skills and hooks call (#4286).
-const LLMENV_SUBCOMMANDS: [&str; 4] = ["doctor", "hook-run", "memory", "task"];
+/// The `llmenv` commands that an agent runs by itself, because the llmenv notices and the task
+/// tracker rules tell it to (#4286). Each entry is one exact form. A wildcard stands for the
+/// arguments of `task` and `permissions suggest`, which only read or change the task tracker.
+/// Hook commands run in the engine and skill scripts run under their own rules, so neither needs
+/// an entry.
+const LLMENV_COMMANDS: [&str; 5] = [
+    "llmenv task *",
+    "llmenv doctor",
+    "llmenv doctor --replay-jobs",
+    "llmenv regenerate",
+    "llmenv permissions suggest *",
+];
 
-/// One rule for each subcommand in [`LLMENV_SUBCOMMANDS`], with a wildcard for the arguments only.
+/// One `Bash` rule for each entry of [`LLMENV_COMMANDS`].
 fn llmenv_rules() -> Vec<String> {
-    LLMENV_SUBCOMMANDS
+    LLMENV_COMMANDS
         .iter()
-        .map(|sub| format!("Bash(llmenv {sub} *)"))
+        .map(|command| format!("Bash({command})"))
         .collect()
 }
 
@@ -252,9 +262,10 @@ mod tests {
         assert_eq!(
             rules,
             [
-                "Bash(llmenv doctor *)",
-                "Bash(llmenv hook-run *)",
-                "Bash(llmenv memory *)",
+                "Bash(llmenv doctor --replay-jobs)",
+                "Bash(llmenv doctor)",
+                "Bash(llmenv permissions suggest *)",
+                "Bash(llmenv regenerate)",
                 "Bash(llmenv task *)",
                 "Read(//cache/marketplaces/m/**)",
                 "Read(//cache/plugin-payloads/m/p/**)",
@@ -290,22 +301,31 @@ mod tests {
         assert!(is_plain_tree(Path::new("/a/b c")));
     }
 
-    /// One rule per subcommand. A rule for `llmenv *` would also allow the commands that change
-    /// the config, so each subcommand that a skill calls gets its own rule.
+    /// Each rule is one exact form. A rule for `llmenv *`, `llmenv memory *`, or `llmenv doctor *`
+    /// would also allow `memory prune` and the `doctor` flags that stop a proxy, start MCP servers,
+    /// or sweep the cache.
     #[test]
-    fn llmenv_rules_name_one_known_subcommand_each() {
+    fn llmenv_rules_are_exact_forms_and_never_cover_a_destructive_command() {
         let rules = llmenv_rules();
-        assert_eq!(rules.len(), LLMENV_SUBCOMMANDS.len());
+        assert_eq!(rules.len(), LLMENV_COMMANDS.len());
         for rule in &rules {
-            let inner = rule
-                .strip_prefix("Bash(llmenv ")
-                .and_then(|r| r.strip_suffix(" *)"));
-            assert!(
-                inner.is_some_and(|s| LLMENV_SUBCOMMANDS.contains(&s)),
-                "unexpected llmenv rule: {rule}"
-            );
+            let inner = rule.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'));
+            let inner = inner.unwrap_or_default();
+            assert!(inner.starts_with("llmenv "), "{rule}");
+            // A wildcard may close the rule as the argument list, and nowhere else.
+            let without_args = inner.strip_suffix(" *").unwrap_or(inner);
+            assert!(!without_args.contains('*'), "{rule}");
+            for flag in ["--gc", "--probe-mcp", "--restart-memory-proxy", "prune"] {
+                assert!(!inner.contains(flag), "{rule}");
+            }
         }
-        assert!(!rules.iter().any(|r| r == "Bash(llmenv *)"));
+        for broad in [
+            "Bash(llmenv *)",
+            "Bash(llmenv memory *)",
+            "Bash(llmenv doctor *)",
+        ] {
+            assert!(!rules.iter().any(|r| r == broad), "{broad}");
+        }
     }
 
     #[test]
