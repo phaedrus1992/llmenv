@@ -82,7 +82,7 @@ fn tracking_of(visible: &[session::Session], tasks: &[Task], caller: Option<&str
     }
     let unfinished: Vec<&Task> = tasks
         .iter()
-        .filter(|t| t.state != TaskState::Done)
+        .filter(|t| !t.is_settled())
         .filter(|t| t.session.as_ref().is_some_and(|s| ids.contains(s)))
         .collect();
     if unfinished.is_empty() {

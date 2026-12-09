@@ -48,6 +48,7 @@ fn hook(event: &str, matcher: Option<&str>, command: &str) -> crate::config::Hoo
             command: Some(command.into()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     }
@@ -293,6 +294,29 @@ console.log(JSON.stringify({ gate, post, ms: Date.now() - started }));
         "{out}"
     );
     assert!(out["ms"].as_u64().unwrap() < 10_000, "{out}");
+}
+
+/// #3931: the config gives a hook timeout in seconds and the plugin takes milliseconds. A hook
+/// without one gets the default for a user hook.
+#[test]
+fn a_handler_timeout_reaches_the_opencode_table_in_milliseconds() {
+    let mut with_timeout = hook("SessionStart", None, "a.sh");
+    with_timeout.handler.timeout = Some(10);
+    let plain = hook("SessionStart", None, "b.sh");
+
+    let table = hook_table(&[with_timeout, plain], &[], &[], &[]).unwrap();
+
+    let timeout_of = |command: &str| {
+        table["hooks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["command"] == command)
+            .unwrap()["timeout"]
+            .clone()
+    };
+    assert_eq!(timeout_of("a.sh"), 10_000);
+    assert_eq!(timeout_of("b.sh"), USER_HOOK_TIMEOUT_MS);
 }
 
 /// With no hook table, every request says that no llmenv hook runs, and names the fix.

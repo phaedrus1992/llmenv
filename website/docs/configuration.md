@@ -80,6 +80,21 @@ A `null` value turns off the `state/tmp` sweep only, and SessionStart shows no s
 `0` is refused.
 `llmenv clean --tmp-older-than 2d` replaces the setting for one run, even when either setting is `null`.
 
+`task_retention` (added in v3.14.2) sets how long a task or a session may sit without an update before `llmenv clean` closes it.
+The keys are `wip_hours` (default `72`), `waiting_hours` (default `168`), `open_hours` (default `336`), and `session_hours` (default `336`).
+The time counts from the last update of the task, or the last activity of the session.
+A `null` value turns one limit off, and `0` is refused.
+`llmenv clean` abandons a stale task and finishes a stale session, and it never deletes a task.
+A task with no session is abandoned at once, because nothing tracks it.
+`llmenv clean --dry-run` lists each stale item with the rule that made it stale, and `llmenv doctor` warns with the count.
+
+```yaml
+cache:
+  task_retention:
+    wip_hours: 72
+    open_hours: null   # never close an open task by age
+```
+
 (added in v3.13.0)
 
 `llmenv clean` applies the same window to the state temp folder, `state/tmp`, which `TMPDIR` points at, and to session-log rotations (see `session_log` below).
@@ -200,6 +215,10 @@ Each scope has an `id` (used in diagnostics and `LLMENV_ACTIVE_SCOPES`), a
   (added in v3.14.0) When part of the working tree cannot be read, a content scope that did not
   match has an unknown state, not a "no match" state. The scope stays inactive, and a warning
   names it. A scope that did match stays active.
+  (changed in v3.14.2) The warning also names the first three folders that could not be read, with the
+  error of each, and the number of the others. When the error is "Operation not permitted", it says
+  that a sandbox rule or a system protection may have refused the read, and not a file permission.
+  The warning shows once a day for each distinct text, so a new set of folders shows it again.
 
 > There is no `scope.project` block. Project scopes come from `.llmenv.yaml`
 > markers, not `config.yaml`.
@@ -267,6 +286,9 @@ capabilities:
   permissions:
     default_mode: acceptEdits           # default | manual | acceptEdits | plan | auto | dontAsk | bypassPermissions
     preset: safe-readonly               # added in v3.8.0 — see below
+    deny_instead_of_prompting: true     # added in v3.15.0
+    block_writes_outside_working_directories: true  # added in v3.15.0
+    block_reads_outside_working_directories: true   # added in v3.15.0
     allow:
       - { tool: Bash, pattern: "git *" }
       - { tool: Read, paths: ["~/code"] }
@@ -303,6 +325,44 @@ capabilities:
   by precedence); `allow`/`ask`/`deny` are lists (concatenated + deduped).
 - A **permission rule** has a `tool` plus either a glob `pattern` or a list of
   `paths`.
+- `permissions.deny_instead_of_prompting` (added in v3.15.0) renders
+  `permissions.denyInsteadOfPrompting`. A tool call that would wait on a permission
+  prompt is denied, and the turn goes on. Set it to `true` for an unattended run,
+  because a prompt with nobody at the keyboard stops the run. It is a boolean scalar.
+  It needs Claude Code 2.1.319 or later. Claude Code reads a `true` from the user
+  settings file, which is the file that llmenv renders.
+- `permissions.block_writes_outside_working_directories` and
+  `permissions.block_reads_outside_working_directories` (added in v3.15.0) render
+  `permissions.blockWritesOutsideWorkingDirectories` and
+  `permissions.blockReadsOutsideWorkingDirectories`. Claude Code then refuses a
+  path outside the working directories in every permission mode. They are boolean
+  scalars. A bare `native:` key cannot set them, because the `permissions` object
+  is rendered by llmenv. The `tmp-guard` hook tells an agent to write under
+  `$TMPDIR`, and that folder is outside the working directories. With
+  `block_writes_outside_working_directories: true`, a write to `$TMPDIR` is refused.
+  The write key needs Claude Code 2.1.314 or later, and the read key needs 2.1.257 or
+  later.
+- The three booleans are for Claude Code only. opencode and Crush do not render them.
+  When one of those engines is also active, `llmenv doctor`, `llmenv export`, and `llmenv regenerate` warn about each key that
+  is set, because the engine gives no protection from it.
+- (added in v3.14.2) For Claude Code, llmenv renders rules for the files and folders that it puts in place,
+  so accept mode and auto mode do not prompt for them.
+  Each script of a bundle skill (`skills/<skill>/scripts/<file>`) gets a rule by its absolute path in the rendered
+  config folder, such as `Bash(bash <config folder>/skills/dev-sprint/scripts/create-issue.sh *)`.
+  The path has no wildcard, and only the arguments do, because auto mode drops a broad rule such as `Bash(uv run *)`.
+  A `.py` script gets the `python3` and `uv run python3` forms, and a script with the execute bit also gets a rule by its own path.
+  (added in v3.14.2) The `llmenv` commands that an agent runs by itself, because llmenv notices and the task tracker rules tell it to, get one rule for each exact form: `Bash(llmenv task *)`, `Bash(llmenv doctor)`, `Bash(llmenv doctor --replay-jobs)`, `Bash(llmenv regenerate)`, and `Bash(llmenv permissions suggest *)`.
+  Only `task` and `permissions suggest` take a wildcard, for their arguments.
+  `llmenv memory prune` and the flags of `llmenv doctor` that stop a proxy, start MCP servers, or sweep the cache stay behind a prompt.
+  The rendered content folders (`skills`, `rules`, `hooks`, `agents`, `commands`, `output-styles`), each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
+  These are `Read` rules, not extra working directories, so accept mode cannot edit those folders.
+  A deny rule of your config still outranks them.
+  llmenv also renders an `autoMode` object in the user settings.
+  Its `environment` and `allow` lists start with `$defaults`, so the built-in classifier rules stay,
+  and they say in plain English that the rendered scripts and the installed plugins are trusted.
+  That covers what a rule cannot, such as spawning a subagent.
+  llmenv never sets `autoMode.classifyAllShell`, because it turns every Bash allow rule off while auto mode is on.
+  A `native.claude_code.autoMode` key overrides the rendered object.
 - `permissions.preset` (added in v3.8.0) expands, at merge time, into a
   curated set of `allow` rules — `safe-readonly` is the only preset today. It
   covers the read-only CLI tools this project's own bundled rules recommend
@@ -329,6 +389,13 @@ capabilities:
 - A **hook** has an `event`, optional `matcher`, and a `handler` of type
   `command` (with `command:`) or `mcp_tool` (with `tool:`). Hook command paths
   declared in a bundle are bundle-relative and resolved at materialize time.
+- `handler.timeout` (added in v3.14.2) is how long the engine lets the hook run, in seconds.
+  Claude Code, opencode, and Crush read it.
+  An unset value leaves the engine default: 30 seconds on opencode and Crush.
+  A value from 1 to 86400 is valid, and `llmenv validate` refuses any other.
+  When two bundles add the same hook with different timeouts, the first one that sets a timeout wins.
+  A key that llmenv does not know, on a hook or on its handler, is an error that names the key, so a misspelled `timeout` is not lost without a word.
+  A config that has such a key no longer loads until the key is fixed or removed.
 - `handler.on_failure: block` (added in v3.14.0) makes a guard hook fail closed.
   Claude Code then blocks the action when the hook cannot start, times out, or exits with an unexpected code, instead of letting it through.
   Only a `command` hook can set it, and only `block` is a valid value.
@@ -339,7 +406,10 @@ capabilities:
   When two bundles add the same hook and one of them sets `on_failure: block`, the one merged hook blocks.
   llmenv checks the hooks of a bundle when it loads the bundle, so a bundle hook that sets `on_failure` on an `mcp_tool` handler is an error that names the bundle.
   Crush and opencode do not read it: the hook still runs there, and llmenv warns that it fails open.
-  llmenv sets it on none of its own hooks: a broken llmenv binary would then block every matched tool call.
+  llmenv sets it on one of its own hooks, the /tmp guard (#4062), and on none of the others.
+  On Claude Code 2.1.295 and later, a run of the /tmp guard that cannot start blocks every call that its matcher names: `Bash`, `Monitor`, `Write`, `Edit`, `MultiEdit`, and `NotebookEdit`.
+  A broken `llmenv` binary therefore blocks those calls until it is fixed, and `llmenv regenerate` writes the setting again after the fix.
+  The other hooks set it on none of theirs, because a broken `llmenv` binary would then block calls that no guard protects.
   Use it on a deny-only guard, such as a script that refuses a commit on the main branch, where a failure that lets the action through is worse than a blocked action.
 - `plugins` are `<marketplace>:<plugin>` strings.
 - `env` is a map of environment variables that llmenv exports for the session.
@@ -443,6 +513,24 @@ A `native.claude_code.modelSettings` block goes on top of all of this.
 
 The list of models that ignore the top-level key is `PER_MODEL_EFFORT_MODELS` in `src/adapter/model_settings.rs`.
 Each new Claude model that ignores the top-level key must be added to that list when it ships.
+
+#### Effort of subagents
+
+Since Claude Code 2.1.317, a subagent or teammate that runs on a different model from the main conversation does not use the session effort.
+It uses the saved effort level of its own model, or the default of that model.
+So `effort_level` does not reach such a subagent.
+Set `model_effort` for the model of the subagent to control its effort.
+
+For a subagent that has no other source of effort, Claude Code reads the `CLAUDE_CODE_SUBAGENT_EFFORT` environment variable (Claude Code 2.1.315 and later).
+Its values are `low`, `medium`, `high`, `xhigh`, and `max`.
+It does not apply to forks, forked skills, or teammates.
+llmenv has no field for it, because `capabilities.env` already exports it:
+
+```yaml
+capabilities:
+  env:
+    CLAUDE_CODE_SUBAGENT_EFFORT: medium
+```
 
 ### `advisor_model` (Claude Code)
 
@@ -590,6 +678,11 @@ A link to such a file is followed.
 A FIFO, a folder, a link to a missing file, or a larger file fails the merge with an error that names the file.
 The same limit applies to each file under the bundle's `rules/`.
 
+(changed in v3.14.2) A subfolder of the bundle that its permissions make unreadable is skipped. Any other read error fails the merge.
+The agent gets one notice that names the folder and the fix, and the merge keeps the other files.
+The files of the skipped folder are not in the merge, so an agent does not see a rule that the folder holds.
+A bundle folder such as `rules/` or `skills/` that cannot be read fails the merge, as before.
+
 ```yaml
 bundle:
   - name: base
@@ -601,6 +694,14 @@ bundle:
 A bundle entry with only `name` and `when` (no content directory) is valid and
 participates in tag matching. To inject environment variables, declare them in the
 bundle's `bundle.yaml` under `capabilities.env`.
+
+llmenv exports each `capabilities.env` entry into the process environment of the agent.
+To turn Claude Code compaction off, set `DISABLE_COMPACT` to `1`.
+Do not set it to `0` to turn compaction back on.
+Since Claude Code 2.1.311, a settings file or a mod can only turn compaction off with this variable,
+and the Claude Code reference documents the value `1` only.
+Claude Code 2.1.316 deprecated fast mode for Opus 4.8 and set its removal for 2026-11-30.
+llmenv writes no fast-mode key, so no llmenv setting changes.
 
 ## `mcp:`
 
@@ -1391,6 +1492,13 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `level` | no | both | Minimum event level (`info`, `debug`, `trace`); default `info`. `debug` is what adds tool calls — prompts are already captured at the default `info` level, see [What gets logged](#what-gets-logged) |
 | `path` | no | `file` | Override the file sink's path; default `<state_dir>/session-log.jsonl`. A leading `~` is expanded. (changed in v3.14.0) A symbolic link is refused, and the file log stays off with a notice that names the path. A relative path turns the file sink off with an error, because a hook runs in a repository |
 | `retention_days` | no | `transcript` | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
+| `queue` | no | `transcript` | (added in v3.14.2) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+
+(queue added in v3.14.2) The queue keeps the transcript calls off the turn.
+A hook writes the record to a durable local job file and returns, and one drainer records the queued events in order at a bounded rate, so a transcript call does not compete with a recall in the same turn.
+A record that fails stays in the queue, and the next event starts the drainer again; a record that fails three times is dropped with a notice, so one job cannot block the queue.
+An event larger than 64 KiB bypasses the queue and is recorded by one detached job for that event.
+Off by default until the recall-latency measurement on the issue (#4035) is recorded.
 
 (changed in v3.14.0) The file sink opens the file without following a symlink.
 The active path must be a regular file.
@@ -1978,6 +2086,12 @@ by declaration order (first wins).
 (changed in v3.13.0) Each file in a skill folder must be at most 64 MiB.
 A larger file fails the skill copy with an error that names the file.
 A FIFO or another special file in a skill folder is not copied.
+
+(added in v3.14.2) The skill copy leaves out the output folders and files of tools, at every depth: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `.coverage`, and `.tmp`.
+These entries are not in the adapter caches and do not count as files that llmenv owns.
+The match is on the exact name, and the copy prints no notice, so a skill cannot ship a file or folder with one of these names.
+The same names are left out of the bundle file list, so a change to them does not change the cache key.
+The source `.gitignore` is not read.
 
 ## `output_styles:`
 

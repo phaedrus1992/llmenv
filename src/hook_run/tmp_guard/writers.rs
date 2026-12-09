@@ -143,16 +143,9 @@ const CLONE_VALUE_OPTIONS: [&str; 22] = [
     "--separate-git-dir",
 ];
 
-/// The global options of `git` that take a value in the next word, before the subcommand.
-const GIT_GLOBAL_VALUE_OPTIONS: [&str; 7] = [
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--exec-path",
-    "--config-env",
-    "--attr-source",
-];
+/// The global options of `git` that take a value in the next word, before the subcommand. The
+/// splitter reads the same list (#4061 review).
+const GIT_GLOBAL_VALUE_OPTIONS: [&str; 8] = crate::hook_run::shell_split::GIT_GLOBAL_VALUE_OPTIONS;
 
 /// `next` in the folder `base`: an absolute `next` stands alone, and a relative one is joined.
 fn join_dir(base: Option<&str>, next: &str) -> String {

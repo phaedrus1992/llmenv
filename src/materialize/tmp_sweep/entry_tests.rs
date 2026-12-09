@@ -5,13 +5,13 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::materialize::cache::AgeSource;
+use crate::materialize::cache::{AgeSource, Heal};
 use crate::test_log_capture::capture_logs;
 
 #[test]
 fn an_unreadable_entry_is_logged_against_its_folder_and_skipped() {
     let root = Path::new("/state/tmp");
-    let mut scan = Scan::default();
+    let mut scan = Scan::new(Heal::Fix);
     let error = std::io::Error::other("bad directory block");
     let mut entry = None;
     let logs = capture_logs(|| {
@@ -67,7 +67,7 @@ proptest::proptest! {
             older_than: Duration::from_secs(7 * 86_400),
             source: AgeSource::MtimeOnly,
         };
-        let result = scan(dir.path(), rule, &[], SystemTime::now()).unwrap();
+        let result = scan(dir.path(), rule, &[], SystemTime::now(), Heal::Fix).unwrap();
         proptest::prop_assert_eq!(
             result.stale.len() + result.kept + result.failed.len(),
             ages.len()
@@ -108,7 +108,7 @@ proptest::proptest! {
                 None => {}
             }
         }
-        let result = scan(&root, mtime_rule(DAY * 7), &in_use, now).unwrap();
+        let result = scan(&root, mtime_rule(DAY * 7), &in_use, now, Heal::Fix).unwrap();
         let stale: std::collections::BTreeSet<PathBuf> =
             result.stale.into_iter().map(|s| s.path).collect();
         proptest::prop_assert!(result.failed.is_empty(), "{:?}", result.failed);

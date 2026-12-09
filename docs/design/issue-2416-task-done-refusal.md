@@ -35,7 +35,7 @@ The tracker should say so with a non-zero exit, and offer an explicit override f
 | Clap: `TaskCommand::Done { id }` and `TaskSessionCommand::Finish { id }`; handlers `run_task_command` and `run_task_session_command` are thin formatting layers over `crate::task` | `src/cli/mod.rs` |
 | Second caller of `complete_task`: the native-tool redirect. `todowrite` handles status `completed` (and already detects "added and completed in one call"); `update` handles `Some("completed")` | `src/hook_run/task_tools.rs` |
 | `done_task` is a `#[cfg(test)]` wrapper around `complete_task`; many unit tests complete a task straight from `open` to build fixtures | `src/task/mod.rs`, `src/task/session.rs` |
-| Integration tests use `assert_cmd` through `support::isolated_llmenv_cmd`; existing cases `done_without_start_warns_and_reopen_restarts_it`, `session_finish_by_id_closes_it_out`, `session_finish_auto_resolves_when_exactly_one_open` | `tests/task_cli.rs` |
+| Integration tests use `assert_cmd` through `support::isolated_llmenv_cmd`; existing cases `done_without_start_warns_and_reopen_restarts_it`, `session_finish_by_id_closes_it_out`, `session_finish_auto_resolves_when_exactly_one_open` | `tests/it/task_cli.rs` |
 | Docs: `## task` in `website/docs/commands.md` (synopsis block plus per-command bullets, `### Task sessions (#905)`, `### Resume context (added in v3.12.0)`); agent-facing reference `skills/llmenv/references/task-tracker.md` | docs |
 | `Task.detail: Option<String>` and `--detail` / `--detail-file` exist (#2339) | `src/task/mod.rs`, `src/cli/mod.rs` |
 
@@ -121,7 +121,7 @@ Keep each function under the project's 100-line limit; the listing and the error
 2. Unit, `finish_session`: one `Open`, one `Wip`, one `Waiting` task each block the finish and appear in the error; `abandon_open` untags them, adds the note, and returns them in `FinishOutcome`; a session with only `Done` tasks finishes as before.
 3. Unit, `idle_reminder_lines`: with `open_count > 0` the text does not contain `session finish`; with `open_count == 0` it does.
 4. Redirect: `TaskUpdate` to `completed` on an `open` task returns the refusal text and leaves the task `open`; `TodoWrite` add-and-complete in one call still completes.
-5. Integration (`tests/task_cli.rs`): `done` on an open task exits non-zero; `done --force` exits 0; `session finish` with an open task exits non-zero and lists it; `session finish --abandon-open` exits 0 and the task is no longer in the session.
+5. Integration (`tests/it/task_cli.rs`): `done` on an open task exits non-zero; `done --force` exits 0; `session finish` with an open task exits non-zero and lists it; `session finish --abandon-open` exits 0 and the task is no longer in the session.
 6. Property test: for any mix of task states, `finish_session` without `abandon_open` succeeds if and only if every task is `Done`.
 
 ## Acceptance criteria

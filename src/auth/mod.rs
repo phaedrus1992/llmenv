@@ -9,6 +9,8 @@
 //! Each file holds one [`AuthEntry`] serialized as JSON (owner-only, 0o600).
 
 pub mod credentials;
+mod extract;
+pub(crate) use extract::extract_auth_entry;
 pub(crate) mod detect;
 mod entries;
 mod load;
@@ -20,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Top-level key in `.claude.json` that carries OAuth tokens.
-const OAUTH_ACCOUNT_KEY: &str = "oauthAccount";
+pub(crate) const OAUTH_ACCOUNT_KEY: &str = "oauthAccount";
 /// `.claude.json` path relative to `CLAUDE_CONFIG_DIR`.
-const CLAUDE_JSON_FILE: &str = ".claude.json";
+pub(crate) const CLAUDE_JSON_FILE: &str = ".claude.json";
 /// Subdirectory under the adapter's stable state dir for cached auth files.
 const AUTH_SUBDIR: &str = "auth";
 
@@ -92,30 +94,6 @@ fn auth_entry_path(adapter_root: &Path, uuid: &str) -> anyhow::Result<PathBuf> {
         "auth UUID contains unsafe characters and cannot be used as a filename: {uuid}"
     );
     Ok(auth_cache_dir(adapter_root).join(format!("{uuid}.json")))
-}
-
-/// Extract an [`AuthEntry`] from a `.claude.json`-shaped JSON document.
-///
-/// Returns `None` when `oauthAccount` is absent or missing required fields.
-#[must_use]
-pub(crate) fn extract_auth_entry(doc: &serde_json::Value) -> Option<AuthEntry> {
-    let account = doc.get(OAUTH_ACCOUNT_KEY)?;
-    let uuid = account.get("id")?.as_str()?.to_owned();
-    if uuid.is_empty() {
-        return None;
-    }
-    let email = account
-        .get("emailAddress")
-        .or_else(|| account.get("email"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_owned();
-    Some(AuthEntry {
-        uuid,
-        email,
-        last_seen: rfc3339_now(),
-        raw: account.clone(),
-    })
 }
 
 /// Read the auth entry from `config_dir/.claude.json`, if present and parseable.

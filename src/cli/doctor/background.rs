@@ -35,7 +35,11 @@ fn checkpoint_lines(entries: &[Entry], now: u64, log: &Path) -> Vec<(CheckLevel,
         .collect()
 }
 
-pub(super) fn run_doctor_checkpoints(use_color: bool, state_dir: &Path) {
+pub(super) fn run_doctor_checkpoints(
+    use_color: bool,
+    state_dir: &Path,
+    config: &crate::config::Config,
+) {
     let pass = super::super::doctor_pass(use_color);
     let warn = super::super::doctor_warning(use_color);
     let info = super::super::doctor_info(use_color);
@@ -46,6 +50,7 @@ pub(super) fn run_doctor_checkpoints(use_color: bool, state_dir: &Path) {
     for line in checkpoint_lines(&checkpoint::list(state_dir), now, &log) {
         print_check(line, &pass, &warn, &info);
     }
+    crate::cli::task_retention::report(config, state_dir, &warn);
 }
 
 #[cfg(test)]

@@ -5,8 +5,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
+mod batch;
 mod spool;
-pub use spool::{collect as collect_spool, start as start_spool};
+pub use batch::Batch;
+pub use spool::{active as spool_active, collect as collect_spool, start as start_spool};
 
 /// The most characters of one notice. A notice can carry an error chain, so the cap keeps one
 /// failure from filling the agent's context.
@@ -41,6 +43,32 @@ fn clean(text: &str) -> String {
             let kept: String = plain.chars().take(MAX_NOTICE_CHARS - 1).collect();
             format!("{kept}…")
         }
+    }
+}
+
+/// Set once in a process whose notices reach the agent: a hook run. A detached child delivers
+/// through the spool instead.
+static DELIVERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say that this process shows its notices to the agent. A hook run calls it at its start (#4229).
+pub fn mark_delivering() {
+    DELIVERING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether a notice raised in this process reaches the agent: in a hook run, or in a detached child
+/// that spools. The status line and `llmenv task` commands do not, so a notice that they raise is
+/// gone at exit (#4229).
+#[must_use]
+pub fn delivers() -> bool {
+    DELIVERING.load(std::sync::atomic::Ordering::SeqCst) || spool::active()
+}
+
+/// Test helper: every part is in the notices of this process, and the notices name a fix.
+#[cfg(test)]
+pub(crate) fn assert_noticed(parts: &[&str]) {
+    let notices = current().unwrap_or_default();
+    for part in parts.iter().chain(&["Fix:"]) {
+        assert!(notices.contains(part), "{part:?} is missing from {notices}");
     }
 }
 

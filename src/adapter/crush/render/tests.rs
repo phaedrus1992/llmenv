@@ -224,3 +224,28 @@ proptest::proptest! {
         proptest::prop_assert_eq!(decode_crush_escape(&escaped), Some(value));
     }
 }
+
+/// #3931: a handler `timeout` is written in seconds, which is the unit Crush reads. A handler
+/// without one writes no key, so the Crush default of 30 seconds holds.
+#[test]
+fn a_handler_timeout_reaches_the_crush_hook_entry() {
+    let hook_with_command = |command: &str| crate::config::Hook {
+        event: "PreToolUse".into(),
+        matcher: None,
+        handler: crate::config::HookHandler {
+            kind: crate::config::HookHandlerKind::Command,
+            command: Some(command.into()),
+            tool: None,
+            on_failure: None,
+            timeout: None,
+        },
+        bundle_origin: None,
+    };
+    let mut with_timeout = hook_with_command("guard.sh");
+    with_timeout.handler.timeout = Some(10);
+    let plain = hook_with_command("plain.sh");
+    let by_event = super::render_hook_entries(&[&with_timeout, &plain]);
+    let entries = &by_event["PreToolUse"];
+    assert_eq!(entries[0]["timeout"], 10, "{entries:?}");
+    assert!(entries[1].get("timeout").is_none(), "{entries:?}");
+}

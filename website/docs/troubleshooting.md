@@ -161,8 +161,49 @@ A checkpoint that is not yet old enough to be stale shows as info, because its c
 At each new session start, llmenv runs a stale job again, up to 3 attempts, and at most 20 jobs.
 A job runs in the directory of its first run. If that directory is gone, llmenv does not run it.
 After the third attempt the file stays, so doctor keeps showing it.
+Each session start prints one notice with the number of jobs that gave up, not one line for each job (changed in v3.15.0).
+The same holds for the jobs that could not be saved or started again,
+and for the jobs that llmenv removes because they can never run again.
+Each kind gives one notice with the count and the first cause.
+The path and cause of every job are in the llmenv log (changed in v3.14.2).
+The inherit pass gives one notice for all the destinations that are symlinks, with the count and the first path.
+(added in v3.14.2) Each job holds a lock file while it runs, so a second job on the same work stops at once.
+The store job and the transcript record job lock a file beside their checkpoint.
+So a restarted job does not run beside a slow first job.
+The transcript drain takes the lock of a queued record before it sends the record.
+So it leaves a job to a record job that runs the same checkpoint, and records the jobs behind it first.
+The consolidation job locks one file for the project name, the same from a subfolder or a worktree.
+So two sessions that end in one project run one consolidation at a time.
+A job that stops leaves its checkpoint, and a later session starts it again.
+(added in v3.14.2) A resume takes the same lock before it counts an attempt.
+It leaves a job alone that holds the lock.
+It does not write back the checkpoint of a job that finished while the resume ran.
+When the job that holds the lock has run past its time limit, the stopped job gives one notice with the process id to stop.
+A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
+A store job or a record job removes its lock file when it finishes.
+llmenv removes the lock files that no job has taken for 7 days.
+(added in v3.14.2) To run the jobs that gave up again, run `llmenv doctor --replay-jobs`.
+It sets the attempt count of each such job back to zero and writes its file again, so the 7 days start over.
+Then each session start resumes up to 20 jobs, and each job runs up to 3 more times.
+Fix the cause first, such as a stuck memory server, or the jobs give up again.
 To abandon a job, delete its file under `checkpoints/`.
 llmenv deletes checkpoints that are older than 7 days.
+
+## llmenv login says no oauthAccount was found (changed in v3.15.0)
+
+`llmenv login` runs `claude auth login` in a temporary config folder, and then reads `.claude.json` there.
+When the file has no `oauthAccount`, the error names the file, says whether it exists, and lists its top-level keys.
+The error never prints a value from the file.
+It also prints what `claude auth status` reports for that folder: `loggedIn` and `configDirectory`.
+A `configDirectory` that is not the temporary folder means that Claude Code wrote the login somewhere else.
+Report the full error in the issue for this failure (#3997), with the output of `claude --version`.
+(changed in v3.14.2) Claude Code 2.1.339 names the account id `accountUuid` in `oauthAccount`.
+Older builds named it `id`.
+llmenv reads both, and the new name wins when a file holds both.
+Before this change, `llmenv login` failed with this error on Claude Code 2.1.339.
+The file held an `oauthAccount`, but llmenv looked for `id` only.
+When the block holds neither key, the error now says so and lists the keys of the block, not its values.
+As a workaround, run `claude auth login` directly.
 
 ## settings.json.corrupt appears in the config folder
 
@@ -379,6 +420,17 @@ A hook's stderr never reaches the agent, so llmenv puts a short notice in the ho
 it drops something the agent depends on.
 Each notice starts with `llmenv:` and appears once per hook run.
 
+(added in v3.14.2) A pass that works many items gives one notice with the count and the first item.
+It does not give one notice for each item.
+This covers the clean-up of the state folder and the read of the tasks folder.
+It covers the queued transcript files that cannot be read.
+It covers the memory actions of one hook, the global topics of one turn, and the tags that a source drops too.
+The first item is a path, and holds no error text.
+The notice for the memory actions of a hook names the first cause, because that hook is not spooled to another project.
+For the tasks folder it names the kind of file too.
+The notice for the global topics names every topic that failed.
+The llmenv log lists each item with its cause.
+
 - `memory <event> skipped: <reason>` — the memory step of the hook failed, for example a bad tag
   or an MCP error. Read the reason, then run `llmenv doctor` for MCP health.
 - `a memory recall call failed, so its records were not sent.` — one recall call to the memory
@@ -431,9 +483,28 @@ One hook run prints at most 32 of these notices, oldest first, and the rest wait
 A link or a folder in `notice_spool/` is removed unread.
 
 - `a memory was not stored in ICM` — a detached memory store failed. Run `llmenv doctor` to check the memory server.
-- `a session log record was not written` — a detached session log write failed.
-  Run `llmenv doctor` to check `session_log.file.path`.
-- `memory consolidation failed` — the consolidation job at session end failed. Run `llmenv doctor`.
+- `a session log record was not written` — a detached session log write to the ICM transcript failed.
+  Run `llmenv doctor` to check the memory server.
+  The notice names the installation, the config, and the state folder instead when the record job
+  cannot start, cannot read its input, or cannot load the config.
+  The file sink is not involved in any of these cases.
+- `memory consolidation failed`, `memory consolidation cannot start`, `memory consolidation cannot take its lock`,
+  and `memory consolidation cannot start its runtime` — the consolidation job at session end failed.
+  (changed in v3.14.2) Each notice names the part that failed and the fix for that part, and holds no error text.
+  The cause is in the llmenv log.
+  A step that only touches the checkpoint file, such as `consolidation cannot update its checkpoint`, names the state folder.
+  (changed in v3.14.2) The recall, the recall reply, and the model call of a run each have their own notice.
+- `the transcript queue drain did not start`, `a job checkpoint is not written`, `the code index job failed`,
+  and the notices for the code index result file and for a checkpoint that stays.
+  (changed in v3.14.2) A detached job writes a fixed text that names the part that failed.
+  It holds no error text, because another project can read it.
+  The cause is in the llmenv log.
+  The code index job names its lock or checkpoint file when it cannot use one.
+  It names `codebase-memory-mcp` when the indexer fails.
+  The notice for jobs that gave up names the kinds of job.
+- `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
+  llmenv removed it, and its work is lost.
+  (added in v3.14.2) Run `llmenv doctor` to check the memory server and the state folder.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —
   a file in `notice_spool/` is broken. Remove the file.

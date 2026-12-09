@@ -35,7 +35,9 @@ pub fn gc(
 ) -> anyhow::Result<GcReport> {
     let mut report = GcReport::new(dry_run);
     // #918: a missing cache dir → nothing to gc; a permission error propagates.
-    let Some(entries) = crate::paths::read_dir_optional(cache_root)? else {
+    let Some(entries) =
+        super::write_bits::read_dir_healing(cache_root, super::Heal::for_dry_run(dry_run))?
+    else {
         return Ok(report);
     };
     let now = SystemTime::now();
@@ -121,8 +123,13 @@ fn staging_is_orphan(p: &Path, now: SystemTime) -> bool {
     let owner_gone = writer.is_some_and(|(_, any_user, own_user)| {
         writer_gone(any_user, own_user, owned_by_another_user(p))
     });
-    // A folder with a time in the future is kept, and the skew is reported with its path.
-    let old = match std::fs::symlink_metadata(p).and_then(|m| m.modified()) {
+    // A staging folder is rebuilt on demand, so a modification time far in the future gives way
+    // to the change time and the folder ages from the day it was stamped (#4227). A time a
+    // little ahead is kept, and the skew is reported with its path.
+    let stamp = std::fs::symlink_metadata(p).and_then(|m| {
+        super::mtime::file_stamp_trusted(&m, super::mtime::AgeSource::MtimeOrCtime, now)
+    });
+    let old = match stamp {
         Ok(mtime) => crate::materialize::expiry::is_expired(now, mtime, STAGING_GRACE, p),
         Err(e) => {
             // A folder that cannot be examined is kept, so the reason must show (#3509).
@@ -192,7 +199,8 @@ fn collect_if_expired(
         report.kept += 1;
         return;
     }
-    let Some(m) = newest_file_mtime_or_record(p, rule.source, |path, cause| {
+    let heal = super::Heal::for_dry_run(report.dry_run);
+    let Some(m) = newest_file_mtime_or_record(p, rule.source, heal, |path, cause| {
         report.record_failure(path, cause)
     }) else {
         return;
@@ -257,6 +265,29 @@ mod tests {
     use super::*;
     use crate::materialize::expiry::AgeRule;
     use std::time::Duration;
+
+    /// #4238: a dry run reports an unreadable cache root and keeps its mode. A real run heals it.
+    #[cfg(unix)]
+    #[test]
+    fn a_dry_run_does_not_heal_the_cache_root_and_a_real_run_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        for (dry_run, expect_err, expected_mode) in [(true, true, 0o000), (false, false, 0o700)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("cache");
+            std::fs::create_dir_all(root.join("entry")).unwrap();
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let result = gc(
+                &root,
+                AgeRule::new(Duration::from_secs(3600)),
+                HashingMode::Strict,
+                dry_run,
+            );
+            let mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(result.is_err(), expect_err, "dry_run={dry_run}");
+            assert_eq!(mode, expected_mode, "dry_run={dry_run}: {mode:o}");
+        }
+    }
 
     // #3277: every entry of a generation is in the report, a file or a link as kept.
     #[test]
@@ -364,6 +395,29 @@ mod tests {
             .unwrap();
         assert!(!staging_is_orphan(&staging, SystemTime::now()));
         assert!(crate::materialize::expiry::skew_was_reported(&staging));
+    }
+
+    /// #4227: a staging folder stamped far in the future ages from its change time, so it is an
+    /// orphan once the grace passes, and the skew is not reported.
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_folder_stamped_far_ahead_ages_from_its_change_time() {
+        let root = tempfile::TempDir::new().unwrap();
+        let staging = root
+            .path()
+            .join(format!("far.{}.1.tmp", std::process::id()));
+        std::fs::create_dir(&staging).unwrap();
+        let far = SystemTime::now() + std::time::Duration::from_secs(90 * 86_400);
+        std::fs::File::open(&staging)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+
+        let now = SystemTime::now();
+        assert!(!staging_is_orphan(&staging, now), "inside the grace");
+        let later = now + STAGING_GRACE + std::time::Duration::from_secs(60);
+        assert!(staging_is_orphan(&staging, later), "past the grace");
+        assert!(!crate::materialize::expiry::skew_was_reported(&staging));
     }
 
     /// A staging folder that cannot be examined is kept, and the cause is logged (#3509).

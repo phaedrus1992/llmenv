@@ -1,5 +1,6 @@
 mod advisor;
 mod effort;
+mod nested_keys;
 mod proxy_path;
 mod schema;
 mod template;
@@ -29,22 +30,23 @@ pub const CONTEXT_MODE_STATE_SUBDIR: &str = "context-mode";
 
 pub use advisor::validate_advisor;
 pub use effort::validate_effort;
+pub use nested_keys::{unknown_nested_key_message, unknown_nested_keys};
 pub use proxy_path::{PathParseError, PathSegment, get_path, parse_path, remove_path, set_path};
 pub use schema::{
     Bundle, Cache, Capabilities, CdGuard, CodebaseMemory, Config, ConsolidationBackend,
     ConsolidationConfig, ContentMatch, ContentScope, ContextMode, EnvVar, Features, FileSinkConfig,
     HashingMode, Hook, HookHandler, HookHandlerKind, HookOnFailure, HostEntry, HostMatch,
-    HostScope, IconSet, ImportanceLevel, InitConfig, LaunchProxy, LogLevel, LspServer, Marketplace,
-    MarketplaceSource, McpPermissionAction, McpPermissions, McpServer, McpTransport, Memory,
-    MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef, ModelSource,
-    NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER, OutputStyle,
-    PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection, ProxyCheck,
-    ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule, ProxyTarget,
+    HostScope, IconSet, ImportanceLevel, InitConfig, LaunchProxy, LogLevel, LspServer,
+    MAX_HOOK_TIMEOUT_SECS, Marketplace, MarketplaceSource, McpPermissionAction, McpPermissions,
+    McpServer, McpTransport, Memory, MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef,
+    ModelSource, NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER,
+    OutputStyle, PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection,
+    ProxyCheck, ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule, ProxyTarget,
     RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode, RepeatDetect, Sandbox, SandboxRuntime,
     Scopes, SessionLog, SkillSource, SlippageControl, StateConfig, StateTool, StatuslineConfig,
-    StatuslineStyle, TaskTracker, Throttle, TranscriptSinkConfig, UpgradeConfig, UpgradeTrack,
-    UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks,
-    github_owner_repo, is_reserved_official_marketplace, split_plugin_ref,
+    StatuslineStyle, TaskRetention, TaskTracker, Throttle, TranscriptSinkConfig, UpgradeConfig,
+    UpgradeTrack, UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source,
+    dedup_hooks, github_owner_repo, is_reserved_official_marketplace, split_plugin_ref,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};

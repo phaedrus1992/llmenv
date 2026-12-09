@@ -13,6 +13,7 @@ fn user_hook(command: &str) -> Hook {
             command: Some(command.into()),
             tool: None,
             on_failure: None,
+            timeout: None,
         },
         bundle_origin: None,
     }

@@ -4,6 +4,7 @@ pub(crate) mod cbm_sweep;
 pub(crate) mod cbm_units;
 mod dir_size;
 pub(crate) mod expiry;
+pub(crate) mod ghost;
 pub(crate) mod inherit;
 pub mod manifest;
 pub(crate) mod merge_cache;

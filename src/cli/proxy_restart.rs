@@ -5,11 +5,16 @@ use std::time::Duration;
 
 use crate::cli::{ProxyStart, ensure_local_memory_proxy};
 use crate::{paths, scope};
+use llmenv_mcp::proxy_kill::kill_proxy;
 use llmenv_mcp::proxy_ops::{SpawnSource, StopOutcome, stop_proxy};
 
-/// How long the proxy has to exit after SIGTERM. A proxy with a request in flight can take a
-/// moment to finish it; five seconds matches the bind wait.
-const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long the proxy has to exit after SIGTERM. A machine under load can need far more than the
+/// five seconds of the bind wait to finish the requests in flight (#4265).
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the proxy has to exit after SIGKILL. The system ends the process at once, so only a
+/// process that is stuck in the kernel needs this wait.
+const KILL_WAIT: Duration = Duration::from_secs(5);
 
 /// Stop the proxy that the pidfile names, then start it again.
 pub(super) fn run(use_color: bool) -> anyhow::Result<()> {
@@ -19,14 +24,26 @@ pub(super) fn run(use_color: bool) -> anyhow::Result<()> {
     let config_dir = paths::config_dir()?;
     let active = scope::evaluate(&config, &scope::matcher::Env::detect_for_config(&config)?);
     let pid_path = crate::mcp::proxy::default_pid_path()?;
-    emit(
-        report_stop(stop_proxy(&pid_path, STOP_WAIT)?, &pid_path)?,
-        &pass,
-        &info,
-    );
+    let (outcome, escalated) = stop_or_kill(&pid_path)?;
+    emit(report_stop(outcome, &pid_path, escalated)?, &pass, &info);
     let start = ensure_local_memory_proxy(&config, &config_dir, &active, SpawnSource::Restart);
     emit(report_start(start)?, &pass, &info);
     Ok(())
+}
+
+/// Stop the proxy with SIGTERM. A proxy that ignores SIGTERM for [`STOP_WAIT`] gets SIGKILL, and the
+/// flag says that the run escalated (#4265).
+fn stop_or_kill(pid_path: &Path) -> anyhow::Result<(StopOutcome, bool)> {
+    match stop_proxy(pid_path, STOP_WAIT)? {
+        StopOutcome::StillRunning => {
+            tracing::info!(
+                wait_secs = STOP_WAIT.as_secs(),
+                "memory proxy ignored SIGTERM; sending SIGKILL to it and its process group"
+            );
+            Ok((kill_proxy(pid_path, KILL_WAIT)?, true))
+        }
+        other => Ok((other, false)),
+    }
 }
 
 /// One line of progress for the user: a step that worked, or a step that had nothing to do.
@@ -34,23 +51,30 @@ pub(super) fn run(use_color: bool) -> anyhow::Result<()> {
 enum Note {
     Pass(&'static str),
     Info(&'static str),
+    /// The proxy ignored SIGTERM and SIGKILL stopped it.
+    Killed,
 }
 
 fn emit(note: Note, pass: &str, info: &str) {
     match note {
         Note::Pass(text) => eprintln!("{pass} {text}"),
         Note::Info(text) => eprintln!("{info} {text}"),
+        Note::Killed => eprintln!(
+            "{pass} Stopped the memory proxy with SIGKILL, because it ignored SIGTERM for {} seconds",
+            STOP_WAIT.as_secs()
+        ),
     }
 }
 
-/// What the stop step tells the user. An outcome that blocks the restart is an error.
-fn report_stop(outcome: StopOutcome, pid_path: &Path) -> anyhow::Result<Note> {
+/// What the stop step tells the user. An outcome that blocks the restart is an error. `escalated`
+/// says that SIGKILL ran after SIGTERM failed.
+fn report_stop(outcome: StopOutcome, pid_path: &Path, escalated: bool) -> anyhow::Result<Note> {
     match outcome {
         StopOutcome::StillRunning => anyhow::bail!(
-            "mcp-proxy did not exit within {} seconds of SIGTERM. Stop it by hand: find its \
-             pid in {}, check that `ps -o command= -p <pid>` shows `mcp-proxy`, then run \
-             `kill -9 <pid>`.",
-            STOP_WAIT.as_secs(),
+            "mcp-proxy did not exit within {} seconds of SIGKILL. It may be stuck in the \
+             kernel. Find its pid in {}, check that `ps -o command= -p <pid>` shows \
+             `mcp-proxy`, and restart the machine if it stays.",
+            KILL_WAIT.as_secs(),
             pid_path.display()
         ),
         StopOutcome::NotProxy(command) => anyhow::bail!(
@@ -59,6 +83,7 @@ fn report_stop(outcome: StopOutcome, pid_path: &Path) -> anyhow::Result<Note> {
             pid_path.display(),
             crate::util::display_safe(&command)
         ),
+        StopOutcome::Stopped if escalated => Ok(Note::Killed),
         StopOutcome::Stopped => Ok(Note::Pass("Stopped the memory proxy")),
         StopOutcome::Gone => Ok(Note::Info(
             "The memory proxy in the pidfile was not running",
@@ -90,7 +115,7 @@ mod tests {
     use super::*;
 
     fn stop(outcome: StopOutcome) -> anyhow::Result<Note> {
-        report_stop(outcome, Path::new("/state/mcp-proxy.pid"))
+        report_stop(outcome, Path::new("/state/mcp-proxy.pid"), false)
     }
 
     #[test]
@@ -107,10 +132,20 @@ mod tests {
     }
 
     #[test]
-    fn a_proxy_that_ignores_sigterm_is_an_error_with_the_manual_fix() {
+    fn a_proxy_that_survives_sigkill_is_an_error_with_the_manual_fix() {
         let err = stop(StopOutcome::StillRunning).unwrap_err().to_string();
         assert!(err.contains("/state/mcp-proxy.pid"), "{err}");
-        assert!(err.contains("kill -9"), "{err}");
+        assert!(err.contains("SIGKILL"), "{err}");
+    }
+
+    #[test]
+    fn a_stop_after_sigkill_says_so() {
+        let note = report_stop(
+            StopOutcome::Stopped,
+            Path::new("/state/mcp-proxy.pid"),
+            true,
+        );
+        assert_eq!(note.unwrap(), Note::Killed);
     }
 
     #[test]

@@ -94,7 +94,13 @@ fn store_login_saves_the_account_from_the_login_dir() {
         login.path(),
         &format!(r#"{{"oauthAccount":{{"id":"{UUID}","emailAddress":"user@example.com"}}}}"#),
     );
-    super::store_login(root.path(), login.path(), None).unwrap();
+    super::store_login(
+        root.path(),
+        login.path(),
+        None,
+        std::path::Path::new("claude"),
+    )
+    .unwrap();
     assert!(any_file_contains(root.path(), UUID));
 }
 
@@ -102,8 +108,13 @@ fn store_login_saves_the_account_from_the_login_dir() {
 fn store_login_names_the_fix_when_the_login_left_no_account() {
     let login = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let err = super::store_login(root.path(), login.path(), None)
-        .expect_err("a login with no account must fail");
+    let err = super::store_login(
+        root.path(),
+        login.path(),
+        None,
+        std::path::Path::new("claude"),
+    )
+    .expect_err("a login with no account must fail");
     let text = format!("{err:#}");
     assert!(text.contains("no oauthAccount found"), "{text}");
     assert!(text.contains("claude auth login"), "{text}");
@@ -118,6 +129,12 @@ fn store_login_writes_the_account_into_the_current_folder() {
         login.path(),
         &format!(r#"{{"oauthAccount":{{"id":"{UUID}","emailAddress":"user@example.com"}}}}"#),
     );
-    super::store_login(root.path(), login.path(), Some(folder.path())).unwrap();
+    super::store_login(
+        root.path(),
+        login.path(),
+        Some(folder.path()),
+        std::path::Path::new("claude"),
+    )
+    .unwrap();
     assert!(any_file_contains(folder.path(), UUID));
 }

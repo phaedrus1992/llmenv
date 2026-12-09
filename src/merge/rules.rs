@@ -105,7 +105,7 @@ pub(crate) fn collect_from_bundle(
     // #918: walk() tolerates a missing `rules/` (NotFound → empty) but
     // propagates other read errors, so an unreadable rules dir surfaces
     // instead of an exists() stat masking it as absent.
-    walk(bundle_root, &dir, bundle_name, &mut out)?;
+    walk(bundle_root, &dir, bundle_name, &mut out, false)?;
     // Sort by relative path so order is deterministic across filesystems.
     out.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(out)
@@ -116,10 +116,9 @@ fn walk(
     dir: &Path,
     bundle_name: &str,
     out: &mut Vec<RuleFile>,
+    nested: bool,
 ) -> anyhow::Result<()> {
-    // #918: NotFound (missing dir, incl. a `rules/` that isn't there) → skip;
-    // other errors (e.g. permission denied) propagate.
-    let Some(entries) = crate::paths::read_dir_optional(dir)? else {
+    let Some(entries) = super::subdir::open_walk_dir(dir, nested)? else {
         return Ok(());
     };
     for entry in entries {
@@ -130,7 +129,7 @@ fn walk(
             continue;
         }
         if file_type.is_dir() {
-            walk(bundle_root, &p, bundle_name, out)?;
+            walk(bundle_root, &p, bundle_name, out, true)?;
             continue;
         }
         if !file_type.is_file() {

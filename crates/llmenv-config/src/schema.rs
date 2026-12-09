@@ -3,12 +3,18 @@ use serde::{Deserialize, Deserializer, Serialize};
 mod cache;
 mod hooks;
 mod memory_defaults;
+mod permissions;
 mod task_tracker;
 mod throttle;
 
-pub use cache::{Cache, HashingMode};
-pub use hooks::{Hook, HookHandler, HookHandlerKind, HookOnFailure, dedup_hooks};
+pub use cache::{Cache, HashingMode, TaskRetention};
+pub use hooks::{
+    Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
+};
 use memory_defaults::{default_adaptive_recall, default_failure_recall, default_global_topics};
+pub use permissions::{
+    NativePermissionRules, PermissionMode, PermissionPreset, PermissionRule, Permissions,
+};
 pub use task_tracker::TaskTracker;
 pub use throttle::Throttle;
 
@@ -270,6 +276,11 @@ pub struct TranscriptSinkConfig {
     /// (default) means no reaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
+    /// Queue transcript records in the local state folder and drain them with one
+    /// detached job, instead of one detached job for each event (#4035). Off by
+    /// default until the recall-latency measurement on the issue is recorded.
+    #[serde(default)]
+    pub queue: bool,
 }
 
 impl Default for TranscriptSinkConfig {
@@ -278,6 +289,7 @@ impl Default for TranscriptSinkConfig {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }
     }
 }
@@ -335,6 +347,12 @@ impl SessionLog {
         self.transcript
             .as_ref()
             .is_some_and(|t| t.enabled && level <= t.level)
+    }
+
+    /// Whether transcript records go through the local queue (#4035).
+    #[must_use]
+    pub fn transcript_queue(&self) -> bool {
+        self.transcript.as_ref().is_some_and(|t| t.queue)
     }
 
     #[must_use]
@@ -617,100 +635,6 @@ impl Features {
             && self.launch_proxy.is_none()
             && self.sandbox.is_none()
     }
-}
-
-/// Neutral permission rules over tools and paths. `default_mode` is a scalar
-/// (resolved by scope precedence); `allow`/`ask`/`deny` are lists (concatenated).
-/// The per-engine raw rule override lives in the sibling `native_permissions`
-/// map on [`Capabilities`], not here — matching every other feature's
-/// `native_*` override shape.
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
-pub struct Permissions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_mode: Option<PermissionMode>,
-    /// Named bundle of `allow` rules to expand at merge time (#975). A scalar
-    /// — resolves by scope precedence like `default_mode`. Expansion happens
-    /// in `merge_capabilities`, before the `allow` list is deduped, so a
-    /// preset rule already present explicitly doesn't produce a duplicate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<PermissionPreset>,
-    #[serde(default)]
-    pub allow: Vec<PermissionRule>,
-    #[serde(default)]
-    pub ask: Vec<PermissionRule>,
-    #[serde(default)]
-    pub deny: Vec<PermissionRule>,
-}
-
-impl Permissions {
-    fn is_empty(&self) -> bool {
-        self.default_mode.is_none()
-            && self.preset.is_none()
-            && self.allow.is_empty()
-            && self.ask.is_empty()
-            && self.deny.is_empty()
-    }
-}
-
-/// A curated, core-shipped bundle of `allow` rules, expanded at merge time.
-///
-/// `SafeReadonly` covers the read-only CLI tools this project's own bundled
-/// rules (`AGENTS.md`'s "CLI Tools" table) tell the agent to prefer —
-/// `rg`, `fd`, `ast-grep`, `shellcheck`, `shfmt` — plus the read-only `git`
-/// subcommands and `ls` named directly in #975. See `safe_readonly_rules` in
-/// the main crate's `src/merge/capabilities.rs` for the exact list.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum PermissionPreset {
-    SafeReadonly,
-}
-
-/// Per-engine raw permission rule strings, in the engine's own grammar (e.g.
-/// Claude's `WebFetch(domain:...)`). Appended verbatim — never translated,
-/// except for the Claude Code adapter's `Write` -> `Edit` deprecation rewrite
-/// (anthropics/claude-code#78817; see `normalize_deprecated_tool`).
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
-pub struct NativePermissionRules {
-    #[serde(default)]
-    pub allow: Vec<String>,
-    #[serde(default)]
-    pub ask: Vec<String>,
-    #[serde(default)]
-    pub deny: Vec<String>,
-}
-
-/// Neutral default permission mode. Adopts Claude Code's vocabulary as the
-/// engine-neutral set (open question O2 resolved in favor of reuse).
-///
-/// `Auto` — Claude Code only honors this from user-scope settings. With
-/// llmenv's single-config model (`CLAUDE_CONFIG_DIR`) it always applies.
-/// The restriction only matters for Claude Code's own multi-source config
-/// discovery when running without llmenv.
-///
-/// `Manual` — maps to the string `"manual"`, which Claude Code treats
-/// equivalently to `default`. Prefer `Default` unless you specifically need
-/// the `manual` identity for Claude Code compatibility.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum PermissionMode {
-    AcceptEdits,
-    Plan,
-    Default,
-    BypassPermissions,
-    Auto,
-    DontAsk,
-    Manual,
-}
-
-/// A neutral permission rule: a tool plus either a glob `pattern` or a list of
-/// path roots. The adapter renders this to the engine's string grammar.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub struct PermissionRule {
-    pub tool: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paths: Vec<String>,
 }
 
 /// An environment variable to inject into agent context. `name` is the variable
@@ -2038,6 +1962,7 @@ force_for_plugin: true
                 enabled: false,
                 level: LogLevel::Trace,
                 retention_days: None,
+                queue: false,
             }),
             max_content_bytes: Some(1024),
         };
@@ -2055,7 +1980,7 @@ force_for_plugin: true
         ) {
             let original = SessionLog {
                 file: file.map(|(enabled, level, path)| FileSinkConfig { enabled, level, path }),
-                transcript: Some(TranscriptSinkConfig { enabled: transcript_enabled, level: transcript_level, retention_days: None }),
+                transcript: Some(TranscriptSinkConfig { enabled: transcript_enabled, level: transcript_level, retention_days: None, queue: false }),
                 max_content_bytes,
             };
             let yaml = serde_yaml::to_string(&original).expect("serialize");

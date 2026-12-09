@@ -27,7 +27,7 @@ mod marketplace_pins;
 mod mcp_text;
 mod network;
 mod opencode;
-pub(super) use opencode::claude_only_colon_permission_patterns;
+pub(super) mod permission_hits;
 mod task_text;
 mod token_env;
 use token_env::{bash_output_check, effective_token_efficiency_var, prompt_cache_check};
@@ -752,7 +752,7 @@ impl UnknownToolRule {
 ///
 /// Takes merged `capabilities` so a bad rule contributed by a `bundle.yaml` is
 /// covered too.
-pub(super) fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
+fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
     let perms = &capabilities.permissions;
     let mut seen = std::collections::BTreeSet::new();
     [&perms.allow, &perms.ask, &perms.deny]
@@ -1078,7 +1078,7 @@ pub(super) fn run_doctor(
     // Check that config parses
     eprintln!("{pass} Config is valid YAML");
 
-    super::warn_unknown_config_keys(&config_path, &warn);
+    super::warn_unknown_config_keys(&config_path, &config, &warn);
 
     // Structural validation: bundle directories, marketplace references, permission grants
     let config_dir = paths::config_dir()?;
@@ -1671,7 +1671,7 @@ pub(super) fn run_doctor(
     session_log_path::run_doctor_session_log_path(use_color, &config);
     match crate::paths::state_dir() {
         Ok(state_dir) => {
-            background::run_doctor_checkpoints(use_color, &state_dir);
+            background::run_doctor_checkpoints(use_color, &state_dir, &config);
             recall_health::run_doctor_recall_health(use_color, &state_dir);
         }
         Err(e) => eprintln!(
@@ -1738,6 +1738,7 @@ fn engine_lifecycle_hooks(
     let mut hooks = crate::adapter::lifecycle_hook_registrations(manifest);
     if engine == "claude_code" {
         hooks.extend(crate::adapter::model_switch_hook_registrations());
+        hooks.extend(crate::adapter::permission_hook_registrations());
         hooks.extend(crate::adapter::adaptive_recall_hook_registrations(manifest));
     }
     hooks
@@ -1751,7 +1752,7 @@ fn engine_lifecycle_hooks(
     clippy::unreachable
 )]
 mod tests {
-    use super::opencode::ColonPrefixRule;
+    use super::opencode::{ColonPrefixRule, claude_only_colon_permission_patterns};
     use super::*;
     use crate::config::{
         Bundle, Capabilities, Features, Hook, Marketplace, Memory, NativePermissionRules,
@@ -2944,6 +2945,7 @@ mod tests {
                 command: Some("echo hi".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

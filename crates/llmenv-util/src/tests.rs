@@ -6,6 +6,23 @@ fn strip_unsafe_chars_removes_control_bidi_and_zero_width_characters() {
     assert_eq!(strip_unsafe_chars(spoof), "safetxt.exe[31mend");
 }
 
+/// A tag character hides ASCII text from a reader while a model still reads it (#3910).
+#[test]
+fn strip_unsafe_chars_removes_tag_characters_separators_and_the_soft_hyphen() {
+    let hidden = "a\u{E0049}\u{E0067}\u{E006E}b\u{2028}c\u{2029}d\u{00AD}e\u{E0100}f";
+    assert_eq!(strip_unsafe_chars(hidden), "abcdef");
+}
+
+/// A byte can hide in a variation selector or an invisible filler (#4233 review). The emoji
+/// selectors U+FE0E and U+FE0F stay, because an emoji needs them.
+#[test]
+fn strip_unsafe_chars_removes_the_bmp_selectors_and_fillers_but_keeps_emoji_selectors() {
+    let hidden = "a\u{FE00}b\u{FE0D}c\u{034F}d\u{115F}e\u{1160}f\u{180E}g\u{3164}h\u{FFA0}i";
+    assert_eq!(strip_unsafe_chars(hidden), "abcdefghi");
+    let emoji = "\u{2764}\u{FE0F} \u{2600}\u{FE0E}";
+    assert_eq!(strip_unsafe_chars(emoji), emoji);
+}
+
 #[test]
 fn strip_unsafe_chars_keeps_ordinary_unicode() {
     let text = "café 日本語 📄 — naïve";

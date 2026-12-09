@@ -53,6 +53,12 @@ mcp:
     url: "https://weather.example.com/mcp"
 ```
 
+(changed in v3.14.2) A server key that the transport does not use is an error.
+A `stdio` server cannot have a `url`.
+An `http` or `sse` server cannot have a `command`, `args`, or `env`.
+Before, the adapters dropped these keys without a word.
+`llmenv validate` names the server and the key, and the config does not load until you remove it or change the type.
+
 ## Memory backend (`memory:`)
 
 (added in v1.0.0)

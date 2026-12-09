@@ -444,6 +444,10 @@ pub(super) fn render_hook_entries(
         if let Some(command) = &resolved_command {
             entry.insert("command".into(), json!(command));
         }
+        // Crush reads `timeout` in seconds, as the config gives it (#3931).
+        if let Some(seconds) = hook.handler.timeout {
+            entry.insert("timeout".into(), json!(seconds));
+        }
         hooks_by_event
             .entry(hook.event.clone())
             .or_default()

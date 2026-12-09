@@ -3,6 +3,7 @@ pub mod codex;
 pub(crate) mod context_cap;
 pub mod crush;
 pub(crate) mod hook_command;
+pub(crate) mod hook_identity;
 pub(crate) mod hook_program;
 pub(crate) mod hook_support;
 mod json_nulls;
@@ -90,6 +91,15 @@ pub(crate) fn lifecycle_hook_registrations(
 /// Claude Code adapter registers it, so it stays out of that engine-neutral list.
 pub(crate) fn model_switch_hook_registrations() -> Vec<(&'static str, bool, &'static str)> {
     vec![("post_model_switch", true, "always registered")]
+}
+
+/// The permission hooks (#4286), in the shape of [`lifecycle_hook_registrations`]. Only the Claude
+/// Code adapter registers them, so they stay out of that engine-neutral list.
+pub(crate) fn permission_hook_registrations() -> Vec<(&'static str, bool, &'static str)> {
+    vec![
+        ("permission_request", true, "always registered"),
+        ("permission_denied", true, "always registered"),
+    ]
 }
 
 /// The adaptive ICM recall hooks (#2249), in the shape of

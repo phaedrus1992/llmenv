@@ -96,7 +96,7 @@ consistency with that sibling is the requirement.
   decision-forcing message (sub-task it or finish first) — CLI-side beats
   transcript heuristics; the Stop hook repeats it if unresolved.
 - All handlers: degrade to one-line stderr warning + exit 0 on any
-  internal failure (extend `tests/hook_run_failsoft.rs` coverage).
+  internal failure (extend `tests/it/hook_run_failsoft.rs` coverage).
 
 ### Phase 4 — docs + changelog
 

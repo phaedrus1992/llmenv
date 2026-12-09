@@ -2,9 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The longest `handler.timeout`, in seconds: one day. A timer of the opencode plugin counts
+/// milliseconds and runs at once when the count passes 2^31, about 24 days, so a larger value
+/// would kill the hook at the start. No hook needs a day, and a value near it is a mistake.
+pub const MAX_HOOK_TIMEOUT_SECS: u32 = 86_400;
+
 /// A hook registration. `command` paths in `handler` are bundle-relative when
 /// declared in a `bundle.yaml`, resolved at materialize time.
+///
+/// A key that the generator does not carry is an error, as for the handler (#3931).
 #[derive(Debug, Clone, Deserialize, Serialize, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Hook {
     pub event: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,7 +30,11 @@ impl PartialEq for Hook {
 
 /// A hook handler. `type` selects the mechanism; `command` is set for
 /// `command`-type handlers, `tool` for `mcp_tool`-type.
+///
+/// A key that the generator does not carry is an error, not a silent loss: `llmenv validate`
+/// names it (#3931).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HookHandler {
     #[serde(rename = "type")]
     pub kind: HookHandlerKind,
@@ -34,6 +46,10 @@ pub struct HookHandler {
     /// code. Unset means the engine default, which lets the action through (#3101).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_failure: Option<HookOnFailure>,
+    /// How long the engine lets the hook run, in seconds. Unset means the engine default. Claude
+    /// Code, opencode, and Crush read it (#3931).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
 }
 
 /// The engine action when a hook fails to run. Only Claude Code 2.1.295 and later read it (#3101).
@@ -57,7 +73,10 @@ pub fn dedup_hooks(hooks: &mut Vec<Hook>) {
     let mut kept: Vec<Hook> = Vec::with_capacity(hooks.len());
     for hook in hooks.drain(..) {
         match kept.iter_mut().find(|k| k.same_guard(&hook)) {
-            Some(k) => k.handler.on_failure = k.handler.on_failure.or(hook.handler.on_failure),
+            Some(k) => {
+                k.handler.on_failure = k.handler.on_failure.or(hook.handler.on_failure);
+                k.handler.timeout = k.handler.timeout.or(hook.handler.timeout);
+            }
             None => kept.push(hook),
         }
     }
@@ -93,6 +112,7 @@ mod tests {
                 command: Some(command.into()),
                 tool: None,
                 on_failure,
+                timeout: None,
             },
             bundle_origin: None,
         }
@@ -170,18 +190,49 @@ mod tests {
             }
         }
 
-        /// A hook with any `on_failure` survives a YAML round trip.
+        /// A hook with any `on_failure` and any `timeout` survives a YAML round trip.
         #[test]
         fn a_hook_round_trips_through_yaml(
             command in "[a-z]{1,8}\\.sh",
             matcher in proptest::option::of("[A-Za-z|]{1,8}"),
             block in any::<bool>(),
+            timeout in proptest::option::of(any::<u32>()),
         ) {
             let mut original = hook(&command, block.then_some(HookOnFailure::Block));
             original.matcher = matcher;
+            original.handler.timeout = timeout;
             let text = serde_yaml::to_string(&original).unwrap();
             let back: Hook = serde_yaml::from_str(&text).unwrap();
             prop_assert_eq!(back, original);
         }
+    }
+
+    /// #3931: a handler key that the generator does not carry is an error that names the key,
+    /// not a silent loss.
+    #[test]
+    fn an_unknown_handler_key_is_an_error_that_names_it() {
+        let yaml = "event: PreToolUse\nhandler:\n  type: command\n  command: g.sh\n  retries: 3\n";
+        let err = serde_yaml::from_str::<Hook>(yaml).unwrap_err().to_string();
+        assert!(err.contains("retries"), "{err}");
+    }
+
+    /// #3931: `timeout` is a key of a handler, in seconds.
+    #[test]
+    fn a_handler_timeout_is_read_in_seconds() {
+        let yaml =
+            "event: SessionStart\nhandler:\n  type: command\n  command: g.sh\n  timeout: 10\n";
+        let hook: Hook = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(hook.handler.timeout, Some(10));
+    }
+
+    /// #3931: two copies of one hook keep a timeout that either sets, as `on_failure` does.
+    #[test]
+    fn dedup_keeps_a_timeout_that_a_later_copy_sets() {
+        let mut with_timeout = hook("g.sh", None);
+        with_timeout.handler.timeout = Some(12);
+        let mut hooks = vec![hook("g.sh", None), with_timeout];
+        dedup_hooks(&mut hooks);
+        assert_eq!(hooks.len(), 1);
+        assert_eq!(hooks[0].handler.timeout, Some(12));
     }
 }
