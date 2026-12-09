@@ -349,8 +349,10 @@ recall events also need `adaptive_recall` on):
   [Agent config](#agent-config)); no output
 - `permission_request` and `permission_denied` (added in v3.14.2) — the Claude Code `PermissionRequest` and
   `PermissionDenied` hooks. When a session-log sink is on, each one writes a `notification` record. The record
-  holds the tool, the permission mode, the outcome (`prompted` or `denied`), and the target: the first two plain
-  words of a command, or the file path of a file tool. It never holds the arguments of a command.
+  holds the tool, the permission mode, the outcome (`prompted` or `denied`), and the target. The target of a
+  command is its program name. For `git`, `gh`, `cargo`, `llmenv`, and a few other programs it also holds the
+  subcommand, and for `bash` or `python3` it also holds the absolute script path. The target of a file tool is
+  its file path. The record never holds another argument of a command.
   [`llmenv permissions suggest`](#permissions) reads these records; the hooks print no output
 - `session_end` — best-effort store of the active scope context
   (`icm_memory_store`); also emits the baseline `lifecycle_end` session-log event
@@ -561,11 +563,15 @@ For another group, it prints the reason that it proposes no rule.
 It proposes no rule for these groups:
 
 - A tool that edits files, because a rule that lets a tree be edited is out of scope.
-- A command that is only an interpreter, or `uv run`, because auto mode drops such a rule.
+- A command with one word, such as `curl` or `rm`, because the rule would cover every use of the program.
+- A subcommand that runs any program that its arguments name, such as `npm run`, `cargo run`, or `docker exec`.
+- `uv run`, because auto mode drops `Bash(uv run *)`.
 - `Agent` and `Monitor`, because auto mode drops a rule for these tools. Use `autoMode.allow`.
 
 A proposal is for you to add to your config. llmenv never writes a rule from this report.
-The log holds permission records only when a session-log sink is on and Claude Code sends the events.
+The log holds permission records only when a session-log sink is on and its level includes info.
+Claude Code must also send the events.
+A line of the log that holds a permission record in a wrong shape is counted, and the report names the first such line.
 
 ## `prefill`
 
