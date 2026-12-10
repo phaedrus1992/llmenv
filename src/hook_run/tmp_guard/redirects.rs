@@ -1,0 +1,74 @@
+//! Redirect parsing for the tmp guard: where a `>` write goes, and which `>&` forms copy a
+//! descriptor instead of writing a file (#4305).
+
+use super::UNCHECKABLE;
+
+/// `command` with a space on each side of every unquoted `>`, so `echo hi>/tmp/x` reads
+/// as `echo hi > /tmp/x`. The splitter keeps `hi>/tmp/x` as one word, and a redirect is then not
+/// seen. A `>` inside quotes stays as it is.
+pub(super) fn space_redirects(command: &str) -> String {
+    let mut out = String::with_capacity(command.len() + 8);
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => {
+                quote = None;
+                out.push(c);
+            }
+            (Some('\''), c) => out.push(c),
+            (_, '\\') => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            (Some(_), c) => out.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                out.push(c);
+            }
+            // `>&` stays one word. A space after `>` would leave `&` as a segment break, so the
+            // descriptor number would read as a file name (#4305).
+            (None, '>') if chars.as_str().starts_with('&') => out.push_str(" >"),
+            (None, '>') => out.push_str(" > "),
+            (None, c) => out.push(c),
+        }
+    }
+    out
+}
+
+/// The target of the redirect that starts at `words[i]`: `>x`, `2>x`, `>>x`, `&>x` (the `&` has
+/// split the segment already), `>|x`, or a `>` word with the target in the next word.
+pub(super) fn redirect_target<'a>(
+    words: &'a [String],
+    i: usize,
+    next: Option<&'a str>,
+) -> Option<&'a str> {
+    let word = words
+        .get(i)?
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = word.strip_prefix('>')?;
+    // `>&2` and `2>&-` copy a descriptor and write no file (#4305).
+    if rest.strip_prefix('&').is_some_and(is_fd_number) {
+        return None;
+    }
+    let rest = rest.strip_prefix(['>', '|', '&']).unwrap_or(rest);
+    if rest.is_empty() {
+        let target = words.get(i + 1).map(String::as_str).or(next);
+        // The spaced form `2 > &1` keeps the descriptor in the next word (#4305).
+        if target
+            .and_then(|t| t.strip_prefix('&'))
+            .is_some_and(is_fd_number)
+        {
+            return None;
+        }
+        // A `>` with no target word writes to a target that the splitter hoisted out, such as a
+        // command substitution, or the command is not valid. Either way it cannot be checked.
+        return Some(target.unwrap_or(UNCHECKABLE));
+    }
+    Some(rest)
+}
+
+/// A descriptor number, or `-` for a closed descriptor, as in `>&2` and `>&-`.
+fn is_fd_number(text: &str) -> bool {
+    text == "-" || (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+}

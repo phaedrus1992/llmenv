@@ -55,6 +55,15 @@ fi
 first=true
 while IFS= read -r -d '' f; do
   f="${f#./}"
+  # The version heading and the numeric sort both need a number after the prefix. Any other name
+  # would give a wrong heading, so it stops the run (#4320).
+  case "$f" in
+    CHANGELOG-[0-9]*.md) ;;
+    *)
+      echo "::error::$f does not start with a number after CHANGELOG-, as in CHANGELOG-3.md. Rename it, or remove it." >&2
+      exit 1
+      ;;
+  esac
   # Skip placeholder files with no actual changelog sections
   if ! grep -q '^## \[' "$f" 2>/dev/null; then
     continue
