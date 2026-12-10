@@ -4,11 +4,11 @@
 use super::LLM_TIMEOUT;
 
 /// Default model for the `anthropic-api` backend.
-pub(super) const DEFAULT_MODEL: &str = "claude-sonnet-5";
+const DEFAULT_MODEL: &str = "claude-sonnet-5";
 
 /// Output cap sent with each Messages API request. A longer answer is cut off, and
 /// `answer_text` refuses the cut answer.
-pub(super) const ANSWER_MAX_TOKENS: u64 = 4096;
+const ANSWER_MAX_TOKENS: u64 = 4096;
 
 /// Messages API endpoint for the `anthropic-api` backend.
 pub(super) const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -39,7 +39,7 @@ pub(super) fn resolve_api_model(env_value: Option<&str>) -> anyhow::Result<Strin
 /// Only a normal stop is accepted. A `max_tokens` stop means the answer was cut off, and the last
 /// bullet can then be a partial rule. Any other stop, such as `refusal`, does not carry rules.
 /// The text blocks are joined with a newline, so two blocks never merge into one bullet.
-pub(super) fn answer_text(json: &serde_json::Value) -> anyhow::Result<String> {
+fn answer_text(json: &serde_json::Value) -> anyhow::Result<String> {
     match json["stop_reason"].as_str() {
         Some("end_turn" | "stop_sequence") => {}
         Some("max_tokens") => anyhow::bail!(
@@ -122,7 +122,7 @@ pub(crate) fn model_problem(value: Result<String, std::env::VarError>) -> Option
 }
 
 /// Post one Messages API request to `url`. `url` is a parameter so tests can use a mock server.
-pub(super) async fn post_messages(
+async fn post_messages(
     url: &str,
     api_key: &str,
     model: &str,
