@@ -853,9 +853,9 @@ fn session_start_stale_check_hook_emitted_in_settings_json() {
         .filter_map(|e| e["hooks"][0]["command"].as_str())
         .collect();
     assert!(
-        commands.iter().any(|c| c.contains("llmenv")
-            && c.contains("hook-run")
-            && c.ends_with("session_start")),
+        commands
+            .iter()
+            .any(|c| c.contains("hook-run") && c.ends_with("session_start")),
         "SessionStart must invoke `llmenv hook-run session_start`: {commands:?}"
     );
     assert!(

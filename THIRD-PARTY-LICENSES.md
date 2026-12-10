@@ -1626,10 +1626,11 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [schannel 0.1.30](https://github.com/steffengy/schannel-rs)
+- [schannel 0.1.31](https://github.com/steffengy/schannel-rs)
 
 ```
 Copyright (c) 2015 steffengy
+Portions of `src/link.rs` copyright (c) Microsoft Corporation.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -3126,7 +3127,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 - [const-oid 0.10.3](https://github.com/RustCrypto/formats)
-- [cpufeatures 0.3.1](https://github.com/RustCrypto/utils)
+- [cpufeatures 0.3.2](https://github.com/RustCrypto/utils)
 
 ```
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -3195,7 +3196,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 - [cmov 0.5.4](https://github.com/RustCrypto/utils)
-- [hybrid-array 0.4.15](https://github.com/RustCrypto/hybrid-array)
+- [hybrid-array 0.4.16](https://github.com/RustCrypto/hybrid-array)
 
 ```
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -3538,7 +3539,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## MIT License (MIT)
 
 Used by:
-- [rand 0.10.4](https://github.com/rust-random/rand)
+- [rand 0.10.5](https://github.com/rust-random/rand)
 - [rand_xorshift 0.5.0](https://github.com/rust-random/rngs)
 
 ```
@@ -4288,7 +4289,7 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [combine 4.6.9](https://github.com/Marwes/combine)
+- [combine 4.6.10](https://github.com/Marwes/combine)
 
 ```
 The MIT License (MIT)

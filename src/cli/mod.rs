@@ -40,6 +40,7 @@ use sync_cmd::run_sync;
 mod export_print;
 mod plugin_check;
 use plugin_check::check_selected_plugins;
+mod consolidate;
 mod dispatch;
 mod hook_event;
 mod init_cmd;
@@ -408,6 +409,28 @@ enum Command {
         /// Checkpoint file the job updates and deletes when it succeeds (#2396).
         #[arg(long)]
         checkpoint: Option<PathBuf>,
+    },
+    /// Run memory consolidation on fixed summaries for an eval, with no ICM recall or store.
+    ///
+    /// Reads one JSON object per line from `--input`: `{"id": "...", "summaries": ["...", ...]}`.
+    /// A case needs at least 3 summaries. Prints one JSON object per case on stdout: `id`,
+    /// `rules`, `raw_reply`, `backend`, `model`, `stop_reason`, `usage`, `latency_s`, `status`
+    /// (`ok`, `truncated`, `refused`, `error`) and `error`. `rules` is what production would
+    /// store, so it is empty unless `status` is `ok`. A value that the backend does not give is
+    /// `null`. Diagnostics go to stderr. A failed case does not stop the run, and the exit code
+    /// is non-zero only when no case could run.
+    ///
+    /// The backend and `max_rules_per_session` come from the active memory entry. With the
+    /// `claude-cli` backend the dry run adds `--output-format json` to the `claude -p` call, so
+    /// the result carries the model, the stop reason and the token usage. The production call
+    /// does not add this flag, and the dry run differs from it in this one flag only.
+    Consolidate {
+        /// Required. Without it the command would run a real consolidation, which it does not do.
+        #[arg(long, required = true)]
+        dry_run: bool,
+        /// The cases file, one JSON object per line.
+        #[arg(long)]
+        input: PathBuf,
     },
     /// Run the codebase-memory index as a detached child and report its exit status.
     ///
