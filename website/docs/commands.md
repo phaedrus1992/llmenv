@@ -479,9 +479,16 @@ The command prints one JSON object for each case on stdout:
 | `status` | `ok`, `truncated` (a `max_tokens` stop), `refused` (a `refusal` stop) or `error`. |
 | `error` | The reason for an `error` status. Otherwise `null`. |
 
-Diagnostics go to stderr.
+A count that the backend omits is `null`, so it never reads as a real zero.
+For `claude-cli`, `model` is the model with the most output.
+An API reply with no `stop_reason` has status `error`, as in production.
+
+Diagnostics go to stderr, one line for each case that needs attention:
+an error, a cut or refused reply, a reply with no rule bullets, and a repeated id.
+A case needs a non-empty `id` and summaries that hold text.
 A case that fails does not stop the run.
 The exit code is non-zero only when no case could run, or when the input holds no case.
+A cut or refused reply counts as a case that ran.
 
 The `claude-cli` backend runs the same `claude -p` call as production, with one more flag: `--output-format json`.
 The flag makes the result carry the model, the stop reason and the token usage.

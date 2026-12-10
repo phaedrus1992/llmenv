@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Name the cause when `claude -p` fails during consolidation and prints nothing on stderr, and name the cause when its output is not UTF-8 or its input cannot be written. Before, the notice held an empty reason. [fix:consolidation] [#4306]
 - Move `serde` from the yanked 1.0.229 to 1.0.230, so `cargo install --locked` no longer warns about a yanked crate. [fix:deps] [#4301]
 - Close a task that was never started with `task done` when its start would be accepted, instead of refusing it, so an agent that did the work does not need `--force`. A task behind another task is still refused, and the error names that task and the call to run again. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
 - Mark the unfinished tasks of an abandoned session with `abandoned_at` and keep their session, instead of removing the session tag, so `session finish --abandon-open` and `session start --replace` no longer leave tasks with no session. `task ls` hides an abandoned task, and `task ls --abandoned` lists it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]

@@ -12,6 +12,10 @@ use wiremock::MockServer;
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
 printf '%s\n' "$@" > "$FAKE_CLAUDE_ARGS"
 cat > /dev/null
+if [ "${FAKE_CLAUDE_MODE:-}" = error ]; then
+  echo '{"is_error":true,"result":"credit balance too low"}'
+  exit 1
+fi
 cat <<'JSON'
 {"is_error":false,"result":"- Keep rules short\n- Run the tests","stop_reason":"end_turn","usage":{"input_tokens":9,"output_tokens":4,"cache_read_input_tokens":1,"cache_creation_input_tokens":2},"modelUsage":{"claude-fake-1":{}}}
 JSON
@@ -77,6 +81,10 @@ impl Setup {
     }
 
     fn dry_run(&self, input: &str) -> std::process::Output {
+        self.dry_run_in_mode(input, "ok")
+    }
+
+    fn dry_run_in_mode(&self, input: &str, mode: &str) -> std::process::Output {
         let cases = self.dir.path().join("cases.jsonl");
         std::fs::write(&cases, input).unwrap();
         let path = format!(
@@ -88,6 +96,7 @@ impl Setup {
             .env("LLMENV_CONFIG", self.dir.path().join("config.yaml"))
             .env("PATH", path)
             .env("FAKE_CLAUDE_ARGS", self.dir.path().join("args.txt"))
+            .env("FAKE_CLAUDE_MODE", mode)
             .current_dir(self.dir.path())
             .args(["consolidate", "--dry-run", "--input"])
             .arg(&cases)
@@ -165,4 +174,18 @@ fn the_dry_run_flag_is_required() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--dry-run"));
+}
+
+#[test]
+fn a_claude_error_on_stdout_reaches_the_case_error() {
+    let setup = Setup::new();
+    let out = setup.dry_run_in_mode(
+        &format!("{}\n", r#"{"id":"c","summaries":["a","b","c"]}"#),
+        "error",
+    );
+    assert!(!out.status.success(), "no case could run: {out:?}");
+    let rows = lines(&out);
+    assert_eq!(rows[0]["status"], "error");
+    let error = rows[0]["error"].as_str().unwrap();
+    assert!(error.contains("credit balance too low"), "{error}");
 }

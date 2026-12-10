@@ -4,9 +4,9 @@ use serde_json::{Value, json};
 
 use super::*;
 
-const THREE: &str = r#"{"id":"c1","summaries":["a","b","c"]}"#;
+pub(super) const THREE: &str = r#"{"id":"c1","summaries":["a","b","c"]}"#;
 
-fn config(max_rules: u32) -> crate::config::ConsolidationConfig {
+pub(super) fn config(max_rules: u32) -> crate::config::ConsolidationConfig {
     crate::config::ConsolidationConfig {
         enabled: false,
         backend: crate::config::ConsolidationBackend::AnthropicApi,
@@ -14,7 +14,7 @@ fn config(max_rules: u32) -> crate::config::ConsolidationConfig {
     }
 }
 
-fn api_backend(url: &str) -> Backend {
+pub(super) fn api_backend(url: &str) -> Backend {
     Backend::Api(Ok(ApiEndpoint {
         url: url.to_string(),
         key: "sk-test".to_string(),
@@ -22,7 +22,7 @@ fn api_backend(url: &str) -> Backend {
     }))
 }
 
-fn reply_body(stop: &str, text: &str) -> Value {
+pub(super) fn reply_body(stop: &str, text: &str) -> Value {
     json!({
         "model": "claude-test-1",
         "stop_reason": stop,
@@ -36,7 +36,7 @@ fn reply_body(stop: &str, text: &str) -> Value {
     })
 }
 
-async fn mock_api(body: Value) -> wiremock::MockServer {
+pub(super) async fn mock_api(body: Value) -> wiremock::MockServer {
     let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body))
@@ -45,7 +45,7 @@ async fn mock_api(body: Value) -> wiremock::MockServer {
     server
 }
 
-async fn run_lines(
+pub(super) async fn run_lines(
     max_rules: u32,
     input: &str,
     backend: Backend,
@@ -126,10 +126,10 @@ fn cli_reply_reads_result_model_stop_reason_and_usage() {
     assert_eq!(
         reply.usage,
         Some(Usage {
-            input_tokens: 2,
-            output_tokens: 5,
-            cache_read_input_tokens: 649,
-            cache_creation_input_tokens: 22829,
+            input_tokens: Some(2),
+            output_tokens: Some(5),
+            cache_read_input_tokens: Some(649),
+            cache_creation_input_tokens: Some(22829),
         })
     );
 }

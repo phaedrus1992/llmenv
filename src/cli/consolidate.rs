@@ -18,15 +18,29 @@ fn dry_run_config(config_path: &Path) -> anyhow::Result<ConsolidationConfig> {
         .parent()
         .ok_or_else(|| anyhow::anyhow!("config path {} has no parent", config_path.display()))?;
     let merged = crate::hook_run::merged_memory(&config, config_dir, &active)?;
-    crate::memory::auto_prune::single_active(&merged.memory, &active.tags)
-        .and_then(|entry| entry.consolidation.clone())
-        .ok_or_else(|| {
+    let entries: Vec<&crate::config::Memory> = merged
+        .memory
+        .iter()
+        .filter(|m| crate::mcp::resolve::memory_is_tag_active(m, &active.tags))
+        .collect();
+    match entries.as_slice() {
+        [] => anyhow::bail!(
+            "no memory entry is active here, so there are no consolidation settings. Activate \
+             one `memory:` entry in {}.",
+            config_path.display()
+        ),
+        [entry] => entry.consolidation.clone().ok_or_else(|| {
             anyhow::anyhow!(
-                "no active memory entry sets \"consolidation\" in {}. Add a \"consolidation\" \
-                 block with a \"backend\" to the memory entry that is active here.",
+                "the active memory entry has no \"consolidation\" block. Add one with a \
+                 \"backend\" to that entry in {}.",
                 config_path.display()
             )
-        })
+        }),
+        many => anyhow::bail!(
+            "{} memory entries are active, so no entry's settings apply. Leave one entry active.",
+            many.len()
+        ),
+    }
 }
 
 /// Run the cases in `input` and print one JSON line for each on stdout.
@@ -42,8 +56,8 @@ pub(super) fn run(input: &Path) -> anyhow::Result<()> {
         .build()
         .context("cannot start the async runtime for the dry run")?;
     let tally = rt.block_on(dry_run::run(&cc, &text, &mut std::io::stdout().lock()))?;
-    for error in &tally.errors {
-        eprintln!("consolidate --dry-run: {error}");
+    for issue in &tally.issues {
+        eprintln!("consolidate --dry-run: {issue}");
     }
     eprintln!(
         "consolidate --dry-run: {} of {} cases ran",
