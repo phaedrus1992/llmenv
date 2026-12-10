@@ -156,6 +156,7 @@ Everything shipping on the 3.x line is inherited; those entries live in `CHANGEL
 
 ### Added
 
+- Add `llmenv consolidate --dry-run --input <file.jsonl>`, which runs the consolidation prompt and backend on fixed summaries and prints one JSON result for each case, with no ICM recall or store. It lets an eval measure the model, the output cap and the timeout. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#consolidate). [feat:cli] [#4306]
 - Warn in `llmenv validate` and `llmenv doctor` about an MCP server that sets a key its transport drops: `command`, `args`, or `env` on an `http` or `sse` server, and `url` or `headers` on a stdio server. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#validate). [feat:config] [#4228]
 - Warn in `llmenv validate` and `llmenv doctor` about a key inside a config section that llmenv does not read, with its path, such as `mcp[0].timeoutt`. Before, only a top-level typo was reported. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#validate). [feat:config] [#4228]
 - Add `cache.task_retention` and a task step in `llmenv clean`. A task or a session with no update past its limit (`wip_hours` 72, `waiting_hours` 168, `open_hours` 336, `session_hours` 336, each `null` for never) is closed: a task is abandoned and keeps its file, and a session is finished. A task with no session is abandoned at once. `--dry-run` lists each item with its rule, and `llmenv doctor` warns with the count. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#cache). [feat:task] [#4253]
@@ -187,6 +188,7 @@ Everything shipping on the 3.x line is inherited; those entries live in `CHANGEL
 
 ### Fixed
 
+- Name the cause when `claude -p` fails during consolidation and prints nothing on stderr, and name the cause when its output is not UTF-8 or its input cannot be written. Before, the notice held an empty reason. [fix:consolidation] [#4306]
 - Move `serde` from the yanked 1.0.229 to 1.0.230, so `cargo install --locked` no longer warns about a yanked crate. [fix:deps] [#4301]
 - Close a task that was never started with `task done` when its start would be accepted, instead of refusing it, so an agent that did the work does not need `--force`. A task behind another task is still refused, and the error names that task and the call to run again. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
 - Mark the unfinished tasks of an abandoned session with `abandoned_at` and keep their session, instead of removing the session tag, so `session finish --abandon-open` and `session start --replace` no longer leave tasks with no session. `task ls` hides an abandoned task, and `task ls --abandoned` lists it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
