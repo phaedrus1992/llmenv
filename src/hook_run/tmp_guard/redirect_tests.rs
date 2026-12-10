@@ -1,6 +1,9 @@
 //! Redirect tests for the tmp guard: a `>` joined to its target, a quoted or relative `>`, and the
 //! descriptor copies such as `2>&1` and `>&2` (#4305).
 
+use proptest::prelude::*;
+
+use super::redirect_target;
 use super::tests::{RULE, bash, bash_in_session};
 
 #[test]
@@ -51,12 +54,24 @@ fn a_descriptor_copy_under_a_tmp_directory_is_allowed() {
         "cd /tmp/work && make >&-",
     ];
     for command in allowed {
-        assert_eq!(
-            bash(command),
-            None,
-            "denied: {command}: {:?}",
-            bash(command)
-        );
+        let reason = bash(command);
+        assert_eq!(reason, None, "denied: {command}");
+    }
+}
+
+/// An escaped or quoted `>` is text, not a redirect. The `&` after it ends the command, so the
+/// next command still runs and the guard must read it (#4305).
+#[test]
+fn a_literal_gt_before_an_ampersand_does_not_hide_the_next_command() {
+    let denied = [
+        "echo \\>& touch /tmp/x",
+        "echo \\>&touch /tmp/x",
+        "echo \">\"&tee /tmp/x",
+        "echo '>'& tee /tmp/x",
+        "echo a\\>&cp f /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command}");
     }
 }
 
@@ -70,5 +85,58 @@ fn a_redirect_to_a_file_after_the_ampersand_is_still_denied() {
     ];
     for command in denied {
         assert!(bash(command).is_some(), "allowed: {command}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn a_redirect_gives_its_target_joined_or_in_the_next_word(
+        fd in "[0-9]{0,2}",
+        op in prop_oneof![Just(">"), Just(">>"), Just(">|"), Just(">&")],
+        target in "[a-z/][a-z/._]{0,10}",
+    ) {
+        let joined = [format!("{fd}{op}{target}")];
+        prop_assert_eq!(redirect_target(&joined, 0, None), Some(target.as_str()));
+        let split = [format!("{fd}{op}"), target.clone()];
+        prop_assert_eq!(redirect_target(&split, 0, None), Some(target.as_str()));
+        let next_segment = [format!("{fd}{op}")];
+        prop_assert_eq!(
+            redirect_target(&next_segment, 0, Some(target.as_str())),
+            Some(target.as_str())
+        );
+    }
+
+    /// `>&N` and `>&-` copy or close a descriptor and write no file, so they give no target
+    /// (#4305).
+    #[test]
+    fn a_descriptor_copy_gives_no_target(
+        fd in "[0-9]{0,2}",
+        target in prop_oneof!["[0-9]{1,3}", Just("-".to_string())],
+    ) {
+        let word = [format!("{fd}>&{target}")];
+        prop_assert_eq!(redirect_target(&word, 0, Some("/tmp/x")), None);
+    }
+
+    /// `>&` followed by text that is neither a number nor `-` names a file, so it is a write.
+    #[test]
+    fn a_redirect_to_a_name_after_the_ampersand_is_a_target(
+        target in "[a-z/][a-z/._]{0,10}",
+    ) {
+        let word = [format!(">&{target}")];
+        prop_assert_eq!(redirect_target(&word, 0, None), Some(target.as_str()));
+    }
+
+    #[test]
+    fn a_word_that_does_not_start_with_a_redirect_gives_no_target(
+        word in "[a-zA-Z_./-][ -~]{0,20}",
+    ) {
+        let words = [word];
+        prop_assert_eq!(redirect_target(&words, 0, Some("/tmp/x")), None);
+    }
+
+    #[test]
+    fn the_redirect_parser_never_panics(word in "\\PC{0,24}", next in "\\PC{0,8}") {
+        let words = [word];
+        let _ = redirect_target(&words, 0, Some(next.as_str()));
     }
 }
