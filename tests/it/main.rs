@@ -18,6 +18,7 @@ mod closed_stdout;
 mod completions_install;
 mod config_context;
 mod config_parse;
+mod consolidate_dry_run;
 mod context_command;
 mod docs_sync;
 mod doctor_cache_dir_owner_only;

@@ -442,6 +442,51 @@ Inspect ICM memory state for the active scope.
   The `auto_prune` pass prints no summary, because the shell evaluates the output of `llmenv export`.
   It prints a warning when it keeps such records, or when two active entries stop it from running.
 
+## `consolidate`
+
+(added in v3.15.0)
+
+```bash
+llmenv consolidate --dry-run --input cases.jsonl
+```
+
+Runs the post-session consolidation prompt and backend on fixed summaries, so an eval can measure them.
+It makes no ICM recall and no ICM store.
+`--dry-run` is required, because the command does not run a real consolidation.
+The backend and `max_rules_per_session` come from the active `memory:` entry, as for [post-session consolidation](configuration.md#post-session-consolidation).
+The `enabled` flag of that entry is not checked.
+
+`--input` names a file with one JSON object on each line.
+A blank line is skipped.
+A case needs at least 3 summaries, as in the real flow.
+
+```json
+{"id": "case-1", "summaries": ["Use rg, not grep.", "Run cargo fmt before a commit.", "CI needs a signed commit."]}
+```
+
+The command prints one JSON object for each case on stdout:
+
+| Field | Meaning |
+| ------- | ------- |
+| `id` | The case id. `null` when the line is not a valid case. |
+| `rules` | The rules that production would store, cut to `max_rules_per_session`. Empty unless `status` is `ok`. |
+| `raw_reply` | The text of the reply. `null` when the backend gave no reply. |
+| `backend` | `claude-cli` or `anthropic-api`. |
+| `model` | The model that the backend reports. `null` when the backend gives none. |
+| `stop_reason` | The stop reason that the backend reports. `null` when the backend gives none. |
+| `usage` | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`. |
+| `latency_s` | The seconds that the backend call took. |
+| `status` | `ok`, `truncated` (a `max_tokens` stop), `refused` (a `refusal` stop) or `error`. |
+| `error` | The reason for an `error` status. Otherwise `null`. |
+
+Diagnostics go to stderr.
+A case that fails does not stop the run.
+The exit code is non-zero only when no case could run, or when the input holds no case.
+
+The `claude-cli` backend runs the same `claude -p` call as production, with one more flag: `--output-format json`.
+The flag makes the result carry the model, the stop reason and the token usage.
+The production call reads plain text and does not set the flag.
+
 ## `clean`
 
 (added in v3.13.0)

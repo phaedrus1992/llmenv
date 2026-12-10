@@ -927,6 +927,9 @@ does not read this setting.
 The session-end run writes its failure to its own log only. `llmenv doctor` shows the same problem
 as a warning when an enabled memory entry uses the `anthropic-api` backend (added in v3.12.2).
 
+To measure the prompt, the backend and the model on fixed summaries, run
+[`llmenv consolidate --dry-run`](commands.md#consolidate) (added in v3.15.0).
+
 See [MCP & Memory](mcp.md) for the topology, security model, and `mcp-proxy`
 requirements.
 

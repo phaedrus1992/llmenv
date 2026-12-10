@@ -99,9 +99,9 @@ fn build_prompt(max_rules: u32, summaries: &[String]) -> String {
 /// # Errors
 /// Returns `anyhow::Error` if the process fails to start, times out, or exits
 /// with a non-zero status.
-async fn call_claude(prompt: &str) -> anyhow::Result<String> {
+async fn call_claude(prompt: &str, output: CliOutput) -> anyhow::Result<String> {
     let started = std::time::Instant::now();
-    let waited = run_claude(prompt).await;
+    let waited = run_claude(prompt, output).await;
     crate::trace::emit_spawn_trace(
         "consolidation:claude",
         started.elapsed(),
@@ -128,9 +128,9 @@ async fn call_claude(prompt: &str) -> anyhow::Result<String> {
 }
 
 /// Start `claude -p`, send it `prompt`, and wait for its output.
-async fn run_claude(prompt: &str) -> anyhow::Result<std::process::Output> {
+async fn run_claude(prompt: &str, output: CliOutput) -> anyhow::Result<std::process::Output> {
     let program = crate::path_lookup::resolve_program("claude")?;
-    let mut child = spawn_with_kill_on_drop(claude_command(&program))?;
+    let mut child = spawn_with_kill_on_drop(claude_command(&program, output))?;
 
     // Write prompt to stdin and close it
     if let Some(mut stdin) = child.stdin.take() {
@@ -149,8 +149,9 @@ pub(crate) const CHILD_GUARD_ENV: &str = "LLMENV_CONSOLIDATION_CHILD";
 
 mod child_process;
 mod claude_cli;
+pub(crate) mod dry_run;
 use child_process::{WaitTimedOut, spawn_with_kill_on_drop, wait_with_timeout_or_kill_group};
-use claude_cli::claude_command;
+use claude_cli::{CliOutput, claude_command};
 
 /// The consolidation settings of the active memory entry: the one entry in `memory` (top-level
 /// plus bundle-contributed) whose `when` has an active tag, when its consolidation is enabled.
@@ -202,6 +203,11 @@ fn answer_text(json: &serde_json::Value) -> anyhow::Result<String> {
             "Anthropic API stopped with {other:?}, not a normal end. No rules were stored."
         ),
     }
+    text_blocks(json)
+}
+
+/// The text blocks of a Messages API response, joined with a newline.
+fn text_blocks(json: &serde_json::Value) -> anyhow::Result<String> {
     let blocks = json["content"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("unexpected Anthropic API response shape"))?;
@@ -273,6 +279,16 @@ async fn post_messages(
     model: &str,
     prompt: &str,
 ) -> anyhow::Result<String> {
+    answer_text(&post_messages_json(url, api_key, model, prompt).await?)
+}
+
+/// Post one Messages API request to `url` and return the decoded response body.
+async fn post_messages_json(
+    url: &str,
+    api_key: &str,
+    model: &str,
+    prompt: &str,
+) -> anyhow::Result<serde_json::Value> {
     // The API key travels in `x-api-key`, which reqwest does not strip on a cross-host redirect.
     // The endpoint is fixed, so a redirect is never expected and is refused.
     let client = reqwest::Client::builder()
@@ -320,11 +336,9 @@ async fn post_messages(
         anyhow::bail!("Anthropic API returned {status}: {text}");
     }
 
-    let json: serde_json::Value = resp
-        .json()
+    resp.json()
         .await
-        .map_err(|e| anyhow::anyhow!("failed to decode the Anthropic API response: {e}"))?;
-    answer_text(&json)
+        .map_err(|e| anyhow::anyhow!("failed to decode the Anthropic API response: {e}"))
 }
 
 /// What names one consolidation run: the project, and the id of the run that started it.
@@ -464,7 +478,7 @@ async fn distill(
         .in_scope(|| async {
             use crate::config::ConsolidationBackend;
             match cc.backend {
-                ConsolidationBackend::ClaudeCli => call_claude(&prompt).await,
+                ConsolidationBackend::ClaudeCli => call_claude(&prompt, CliOutput::Text).await,
                 ConsolidationBackend::AnthropicApi => call_anthropic_api(&prompt).await,
             }
         })
@@ -839,7 +853,7 @@ mod tests {
 
     #[test]
     fn claude_command_isolates_the_child_and_sets_the_guard() {
-        let cmd = claude_command(std::path::Path::new("claude"));
+        let cmd = claude_command(std::path::Path::new("claude"), CliOutput::Text);
         let std_cmd = cmd.as_std();
         let args: Vec<&std::ffi::OsStr> = std_cmd.get_args().collect();
         let has_pair = |flag: &str, value: &str| {
