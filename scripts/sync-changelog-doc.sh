@@ -60,7 +60,7 @@ while IFS= read -r -d '' f; do
   case "$f" in
     CHANGELOG-[0-9]*.md) ;;
     *)
-      echo "::error::$f does not match CHANGELOG-<number>.md. Rename it, or remove it." >&2
+      echo "::error::$f does not start with a number after CHANGELOG-, as in CHANGELOG-3.md. Rename it, or remove it." >&2
       exit 1
       ;;
   esac
