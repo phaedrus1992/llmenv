@@ -82,6 +82,7 @@ pub(super) fn dispatch(
         command @ Command::Prune(..) => sync_commands(command, use_color, color)?,
         command @ Command::ReadOnce { .. } => data_commands(command, use_color, color)?,
         command @ Command::Memory { .. } => data_commands(command, use_color, color)?,
+        command @ Command::Consolidate { .. } => data_commands(command, use_color, color)?,
         command @ Command::Upgrade { .. } => sync_commands(command, use_color, color)?,
         command @ Command::Task { .. } => data_commands(command, use_color, color)?,
     };
@@ -301,6 +302,7 @@ fn data_commands(command: Command, _use_color: bool, color: ColorMode) -> anyhow
     let result = match command {
         Command::ReadOnce { command } => run_read_once(command),
         Command::Memory { command } => run_memory(command),
+        Command::Consolidate { input, .. } => super::consolidate::run(&input),
         Command::Task { command } => run_task_command(*command, color),
         _ => return Ok(Pass),
     };
