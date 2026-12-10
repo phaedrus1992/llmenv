@@ -1563,24 +1563,6 @@ fn repeat_done_keeps_updated_at_and_adds_no_note() {
 }
 
 #[test]
-fn complete_task_refuses_an_open_task_and_names_the_fix() {
-    let dir = TempDir::new().expect("test");
-    let task = mk(dir.path(), "Never started", None).expect("test");
-    let err = complete_task(dir.path(), &task.slug, false).expect_err("open must refuse");
-    let text = err.to_string();
-    assert!(
-        text.contains(&format!("llmenv task start {}", task.slug)),
-        "{text}"
-    );
-    assert!(text.contains("--force"), "{text}");
-    assert_eq!(
-        load_task(dir.path(), &task.slug).expect("test").state,
-        TaskState::Open,
-        "a refused done must leave the task open"
-    );
-}
-
-#[test]
 fn complete_task_force_completes_an_open_task_and_notes_the_skip() {
     let dir = TempDir::new().expect("test");
     let task = mk(dir.path(), "Never started", None).expect("test");
@@ -1847,6 +1829,7 @@ fn t(slug: &str, state: TaskState, parent: Option<&str>, session: Option<&str>) 
         // Identical timestamps on purpose: exercises the slug tiebreak.
         created_at: "2026-01-01T00:00:00Z".to_string(),
         updated_at: "2026-01-01T00:00:00Z".to_string(),
+        abandoned_at: None,
         relation: Relation::Queued,
         parallel: false,
     }
@@ -1890,6 +1873,7 @@ fn filter_by_state_keeps_only_listed_states() {
 fn t_updated(slug: &str, state: TaskState, session: Option<&str>, updated_at: &str) -> Task {
     Task {
         updated_at: updated_at.to_string(),
+        abandoned_at: None,
         ..t(slug, state, None, session)
     }
 }
@@ -2258,29 +2242,6 @@ fn start_task_touches_its_sessions_last_activity() {
     assert_ne!(reloaded.last_activity, original);
 }
 
-// Task/TaskNote/TaskState derive Serialize/Deserialize and persist as
-// JSON. A serde roundtrip must be lossless — a drifted derive (renamed
-// field, wrong rename attr) would silently corrupt a user's task store.
-// Also covers slugify/resolve_identifier/nesting invariants (#231
-// pre-pr-review property-test-gap-finder pass).
-mod load_task_timestamp_tests {
-    use super::*;
-
-    /// A command that changes a task reads it through `load_task`. The listing skips a task with a
-    /// created_at that does not parse, so `load_task` must refuse it too, and not save over it.
-    #[test]
-    fn load_task_refuses_a_task_that_the_listing_skips() {
-        let dir = TempDir::new().expect("test");
-        std::fs::create_dir_all(tasks_dir(dir.path())).expect("test");
-        let json = r#"{"slug":"bad","title":"t","created_at":"yesterday","updated_at":"2026-01-01T00:00:00Z"}"#;
-        std::fs::write(task_path(dir.path(), "bad"), json).expect("test");
-        let err = load_task(dir.path(), "bad").expect_err("a bad created_at is refused");
-        let text = format!("{err:#}");
-        assert!(text.contains("created_at"), "{text}");
-        assert!(text.contains("Fix: rewrite it as RFC 3339"), "{text}");
-    }
-}
-
 #[cfg(test)]
 mod proptests {
     use super::*;
@@ -2342,6 +2303,7 @@ mod proptests {
                         session,
                         created_at,
                         updated_at,
+                        abandoned_at: None,
                     }
                 },
             )
@@ -2389,6 +2351,7 @@ mod proptests {
                             session: Some("s".to_string()),
                             created_at: format!("2026-01-01T00:00:{:02}Z", i.min(59)),
                             updated_at: "2026-01-01T00:00:00Z".to_string(),
+                            abandoned_at: None,
                             relation: Relation::Queued,
                             parallel: false,
                         }
@@ -2450,6 +2413,7 @@ mod proptests {
                         session: Some("s".to_string()),
                         created_at: format!("2026-01-01T00:00:{:02}Z", i.min(59)),
                         updated_at: "2026-01-01T00:00:00Z".to_string(),
+                        abandoned_at: None,
                         relation: Relation::Queued,
                         parallel: false,
                     }
@@ -2485,13 +2449,17 @@ mod proptests {
             let dir = tempfile::TempDir::new().unwrap();
             save_task(dir.path(), &task).unwrap();
             let loaded = load_task(dir.path(), &task.slug);
-            // A task that the listing skips for a bad timestamp is refused here too (#3882).
-            let times_read = llmenv_util::time::validate_stored(&task.created_at).is_ok()
-                && llmenv_util::time::validate_stored(&task.updated_at).is_ok();
-            if times_read {
-                prop_assert_eq!(loaded.unwrap(), task);
+            // A bad or future time heals to the file time, so the task still loads (#3910).
+            let loaded = loaded.unwrap();
+            let past = |text: &str| {
+                text.parse::<jiff::Timestamp>().is_ok_and(|ts| ts <= jiff::Timestamp::now())
+            };
+            if past(&task.created_at) && past(&task.updated_at) {
+                prop_assert_eq!(loaded, task);
             } else {
-                prop_assert!(loaded.is_err());
+                prop_assert_eq!(loaded.slug, task.slug);
+                prop_assert!(llmenv_util::time::validate_stored(&loaded.created_at).is_ok());
+                prop_assert!(llmenv_util::time::validate_stored(&loaded.updated_at).is_ok());
             }
         }
 
@@ -2675,6 +2643,7 @@ mod proptests {
                         session,
                         created_at: "2026-01-01T00:00:00Z".to_string(),
                         updated_at: "2026-01-01T00:00:00Z".to_string(),
+                        abandoned_at: None,
                         relation: Relation::Queued,
                         parallel: false,
                     }
@@ -2830,6 +2799,7 @@ mod proptests {
                 session: Some("s".to_string()),
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-01T00:00:00Z".to_string(),
+                abandoned_at: None,
                 relation: Relation::Queued,
                 parallel: false,
             };

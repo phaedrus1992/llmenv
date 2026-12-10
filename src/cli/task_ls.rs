@@ -8,6 +8,17 @@ use super::{
 };
 use crate::task::{self, Task, TaskState};
 
+/// The flags that hide or pick tasks by whether they are finished.
+#[derive(clap::Args, Debug, Clone, Copy)]
+pub(super) struct Hiding {
+    /// Hide completed (`done`) tasks. Alias: `--active`.
+    #[arg(long, visible_alias = "active")]
+    hide_done: bool,
+    /// Show only the abandoned tasks. `ls` hides them otherwise (#4253).
+    #[arg(long)]
+    abandoned: bool,
+}
+
 /// List the tasks of the store, filtered by the flags of the command.
 pub(super) fn run(state_dir: &Path, command: TaskCommand, color: ColorMode) -> anyhow::Result<()> {
     let TaskCommand::Ls {
@@ -15,7 +26,7 @@ pub(super) fn run(state_dir: &Path, command: TaskCommand, color: ColorMode) -> a
         session,
         all,
         state,
-        hide_done,
+        hiding,
         current_project,
     } = command
     else {
@@ -35,7 +46,9 @@ pub(super) fn run(state_dir: &Path, command: TaskCommand, color: ColorMode) -> a
     let (mut tasks, sessions) = ls_scoped(state_dir, session.as_deref(), current_project)?;
     let states: Vec<TaskState> = state.iter().copied().map(Into::into).collect();
     tasks = task::filter_by_state(tasks, &states);
-    if hide_done {
+    // An abandoned task is history, so `ls` hides it. `--abandoned` lists it (#4253).
+    tasks.retain(|t| t.abandoned_at.is_some() == hiding.abandoned);
+    if hiding.hide_done {
         tasks.retain(|t| t.state != TaskState::Done);
     }
     ls_print(state_dir, tasks, sessions, format.as_ref(), color)

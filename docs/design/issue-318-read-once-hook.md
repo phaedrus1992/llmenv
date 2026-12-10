@@ -84,7 +84,7 @@ New handler wired into the `pre_tool_use` dispatch path, gated on
 
 Fail-soft everywhere: any cache/IO error → pass the read through silently
 (a broken optimizer must never block real work — match the existing
-`hook_run` fail-soft policy exercised by `tests/hook_run_failsoft.rs`).
+`hook_run` fail-soft policy exercised by `tests/it/hook_run_failsoft.rs`).
 
 ### PostCompact
 
@@ -121,7 +121,7 @@ issue rather than stalling.
    envelope, partial-read bypass, changed-mtime bypass, TTL expiry,
    missing-file pass-through, corrupt cache file → fail-soft pass-through.
 3. Integration: extend the hook_run test pattern
-   (`tests/hook_run_failsoft.rs`) — invoke the binary with a synthetic
+   (`tests/it/hook_run_failsoft.rs`) — invoke the binary with a synthetic
    PreToolUse stdin payload twice for the same path; assert second call
    emits the advisory (warn) / deny envelope (deny).
 4. Stats: seed a cache file, assert `llmenv status` output section.

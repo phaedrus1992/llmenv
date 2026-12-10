@@ -31,6 +31,8 @@ rustix = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+# `forget_containing` keeps the notices of one test apart from those of another.
+llmenv-util = { path = "../llmenv-util", version = "5.0.0-alpha.1", features = ["test-util"] }
 tempfile = { workspace = true }
 # Same pin as the root crate; only the matcher's log-level test captures logs.
 tracing-subscriber = "=0.3.23"

@@ -199,6 +199,9 @@ jobs:
       - name: Get crates.io token (trusted publishing)
         id: crates-io-auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9  # v1.0.6
+      # Stops the release before the first upload when a crate cannot publish (#3937).
+      - name: Check that every crate can publish
+        run: bash scripts/publish-check.sh
       - name: Publish
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -269,14 +272,16 @@ jobs:
             done
           }
 
-          # Publish the three independent sub-crates first (no internal deps between them).
+          # llmenv-util and llmenv-paths have no internal dependencies.
           publish_crate "llmenv-util"   "${VERSION}"
           publish_crate "llmenv-paths"  "${VERSION}"
+
+          # llmenv-git depends on llmenv-paths, so crates.io must index it first.
+          wait_for_crate "llmenv-paths"  "${VERSION}"
           publish_crate "llmenv-git"    "${VERSION}"
 
-          # Wait for crates.io to index them before publishing dependents.
+          # Wait for crates.io to index the rest before publishing dependents.
           wait_for_crate "llmenv-util"   "${VERSION}"
-          wait_for_crate "llmenv-paths"  "${VERSION}"
           wait_for_crate "llmenv-git"    "${VERSION}"
 
           # llmenv-config depends on llmenv-paths.

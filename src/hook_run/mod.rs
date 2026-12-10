@@ -14,6 +14,7 @@ pub(crate) mod agent_config;
 mod bundle_names;
 mod bundle_notice;
 mod dedup_snapshot;
+pub(crate) mod job_lock;
 use dedup_snapshot::{dedup_snapshot_path, dedup_write_target, read_dedup_snapshot};
 pub(crate) mod cbm_index_guard;
 pub(crate) mod cd_guard;
@@ -23,6 +24,7 @@ pub(crate) mod detached_consolidation;
 pub(crate) mod detached_store;
 pub(crate) mod engine_rules;
 mod event;
+pub(crate) mod log_content;
 mod memory_call;
 mod memory_client;
 use memory_call::MemoryCallContext;
@@ -33,6 +35,7 @@ use engine_rules::blocks_by_exit_code;
 pub(crate) use event::HOOK_EVENT_NAMES;
 pub(crate) use event::HookEvent;
 use event::engine_event_for;
+use log_content::{event_content, event_fields, event_to_log_kind, json_or_empty};
 use memory_client::resolve_memory_client;
 use notice::{
     log_memory_without_channel, log_notice_without_channel, write_hook_line, write_notice_only,
@@ -49,7 +52,7 @@ pub(crate) mod read_once;
 use consolidation_spawn::post_session_consolidation_in;
 use consolidation_spawn::{consolidation_run_command, post_session_consolidation};
 mod recall;
-mod recall_breaker;
+pub(crate) mod recall_breaker;
 mod recall_deadline;
 pub(crate) mod recall_health;
 mod record_hash;
@@ -253,7 +256,9 @@ fn dispatch(
         | HookEvent::PostToolUseFailure
         | HookEvent::SubagentStart
         | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => vec![],
+        | HookEvent::PostModelSwitch
+        | HookEvent::PermissionRequest
+        | HookEvent::PermissionDenied => vec![],
         HookEvent::PostSession => vec![], // consolidation runs as a separate step
     }
 }
@@ -307,83 +312,6 @@ fn store_content_for_event<'a>(
     match event {
         HookEvent::SessionEnd => storage_chunk,
         _ => chunk,
-    }
-}
-
-/// Maps a `HookEvent` to its session-log `(kind, role)`. `None` for
-/// the lifecycle/memory events (`SessionStart`/`TurnStart`/`SessionEnd`),
-/// which `handle_session_log` handles separately.
-fn event_to_log_kind(event: HookEvent) -> Option<(EventKind, &'static str)> {
-    match event {
-        HookEvent::UserPromptSubmit => Some((EventKind::Prompt, "user")),
-        HookEvent::PreToolUse => Some((EventKind::ToolUse, "tool")),
-        HookEvent::PostToolUse => Some((EventKind::ToolResult, "tool")),
-        HookEvent::Notification => Some((EventKind::Notification, "system")),
-        HookEvent::Stop | HookEvent::SubagentStop => Some((EventKind::Stop, "assistant")),
-        HookEvent::PreCompact => Some((EventKind::Notification, "system")),
-        HookEvent::SessionStart | HookEvent::TurnStart | HookEvent::SessionEnd => None,
-        HookEvent::PostSession => None, // consolidation runs as a separate step
-        HookEvent::PostToolBatch
-        | HookEvent::PostToolUseFailure
-        | HookEvent::SubagentStart
-        | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => None,
-    }
-}
-
-/// Extract `(tool_name, content)` for a hook event from Claude's hook stdin
-/// payload. Field names per the Claude Code hooks reference: prompt text on
-/// `UserPromptSubmit` is `prompt`; tool calls carry `tool_name` +
-/// `tool_input` (`PreToolUse`) or `tool_input` + `tool_response`
-/// (`PostToolUse`); `Notification` carries `message`; `Stop`/`SubagentStop`
-/// carry `last_assistant_message`; `PreCompact` carries `trigger`.
-fn event_content(event: HookEvent, payload: &serde_json::Value) -> (Option<String>, String) {
-    match event {
-        HookEvent::UserPromptSubmit => (
-            None,
-            payload["prompt"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::PreToolUse => (
-            payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_input"]),
-        ),
-        HookEvent::PostToolUse => (
-            payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_response"]),
-        ),
-        HookEvent::Notification => (
-            None,
-            payload["message"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::Stop | HookEvent::SubagentStop => (
-            None,
-            payload["last_assistant_message"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-        ),
-        HookEvent::PreCompact => (
-            None,
-            payload["trigger"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::SessionStart
-        | HookEvent::TurnStart
-        | HookEvent::SessionEnd
-        | HookEvent::PostSession
-        | HookEvent::PostToolBatch
-        | HookEvent::PostToolUseFailure
-        | HookEvent::SubagentStart
-        | HookEvent::SubagentTask
-        | HookEvent::PostModelSwitch => (None, String::new()),
-    }
-}
-
-/// Compact JSON for an object-typed field (tool input/response); "" when absent.
-fn json_or_empty(v: &serde_json::Value) -> String {
-    if v.is_null() {
-        String::new()
-    } else {
-        v.to_string()
     }
 }
 
@@ -624,6 +552,8 @@ fn append_pending_notice(mut text: String, notice: Option<String>) -> String {
 /// explicit deny asks the caller for a non-zero exit.
 pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
     use std::io::Read;
+
+    crate::agent_notice::mark_delivering();
 
     let mut stdin_buf = String::new();
     // Without the input the hook has no session id, so every per-session feature turns off.
@@ -1952,7 +1882,13 @@ async fn run_session_log(
     } else {
         None
     };
-    let mut ev = agent_session_event(kind, role, tool_name, content, serde_json::json!({}));
+    let mut ev = agent_session_event(
+        kind,
+        role,
+        tool_name,
+        content,
+        event_fields(event, stdin_payload),
+    );
     ev.trace_fields = trace_fields;
     emit_session_log(ev, call.log_cfg, session_id.as_deref());
 }
@@ -2249,15 +2185,7 @@ fn trigger_index_with(
     // The wrapper is used only with both a checkpoint and an executable (`index_job_command`).
     let wrapped = uses_wrapper(checkpoint.as_deref(), exe.as_deref());
     if !wrapped {
-        let cause = if exe.is_none() {
-            "llmenv cannot find its own program"
-        } else {
-            "the job has no checkpoint"
-        };
-        crate::agent_notice::record_logged(format!(
-            "llmenv: the code index job runs without its wrapper, because {cause}, so a failure \
-             of the indexer is not reported. Fix: run `llmenv doctor` to check the state folder."
-        ));
+        crate::agent_notice::record_logged(no_wrapper_notice(exe.is_none()));
     }
     let mut cmd = index_job_command(checkpoint.as_deref(), exe, || {
         index_command(
@@ -2295,6 +2223,20 @@ fn trigger_index_with(
         )));
     }
     None
+}
+
+/// The notice for an index job that runs without its wrapper. The fix names the part that is
+/// missing: the program image, or the checkpoint in the state folder (#4217).
+fn no_wrapper_notice(no_program: bool) -> String {
+    let (cause, fix) = if no_program {
+        ("llmenv cannot find its own program", "reinstall llmenv")
+    } else {
+        ("the job has no checkpoint", "check the state folder")
+    };
+    format!(
+        "llmenv: the code index job runs without its wrapper, because {cause}, so a failure of \
+         the indexer is not reported. Fix: run `llmenv doctor` to {fix}."
+    )
 }
 
 /// Opens the index checkpoint only when the indexer can be wrapped to settle it. Without the
@@ -2410,3 +2352,23 @@ mod tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod adaptive_routing_tests;
+
+#[cfg(test)]
+mod no_wrapper_notice_tests {
+    use super::no_wrapper_notice;
+
+    /// #4217: the fix names the part that is missing, not the state folder for both causes.
+    #[test]
+    fn the_fix_names_the_missing_part() {
+        let no_program = no_wrapper_notice(true);
+        assert!(no_program.contains("its own program"), "{no_program}");
+        assert!(no_program.contains("reinstall llmenv"), "{no_program}");
+        assert!(!no_program.contains("state folder"), "{no_program}");
+        let no_checkpoint = no_wrapper_notice(false);
+        assert!(no_checkpoint.contains("no checkpoint"), "{no_checkpoint}");
+        assert!(
+            no_checkpoint.contains("check the state folder"),
+            "{no_checkpoint}"
+        );
+    }
+}

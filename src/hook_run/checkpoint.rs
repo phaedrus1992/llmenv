@@ -40,7 +40,7 @@ pub(crate) enum JobKind {
 }
 
 impl JobKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Consolidation => "consolidation",
             Self::IcmStore => "icm-store",
@@ -262,10 +262,14 @@ pub(crate) fn resume_pending(
     mut spawn: impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
 ) -> usize {
     prune_stale_json_files(&dir(state_dir), PRUNE_DAYS);
+    crate::hook_run::job_lock::prune(&dir(state_dir), PRUNE_DAYS);
     let Some(_lock) = lock_state_file(&dir(state_dir), "resume", "checkpoint resume") else {
         return 0;
     };
     let mut resumed = 0;
+    let (mut gave_up, mut waiting) = (Vec::new(), 0);
+    let mut dropped = DroppedJobs::new();
+    let mut failed = RestartFailures::new();
     for entry in list(state_dir) {
         let Entry::Ready(path, checkpoint) = entry else {
             continue;
@@ -274,54 +278,133 @@ pub(crate) fn resume_pending(
             continue;
         }
         if let Some(reason) = unrunnable_reason(&checkpoint) {
-            drop_unrunnable(&path, &checkpoint, &reason);
+            dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
         if checkpoint.attempts >= MAX_ATTEMPTS {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: background job {} gave up after {MAX_ATTEMPTS} attempts. Fix: run `llmenv doctor`, then start the job again.",
-                path.display()
-            ));
+            gave_up.push(checkpoint.kind);
             continue;
         }
+        // The loop goes on after the cap, so a job that gave up later in the list is counted too.
         if resumed >= MAX_RESUMED_PER_START {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: more than {MAX_RESUMED_PER_START} unfinished background jobs, so the rest wait for the next session. Fix: finish or remove the older jobs with `llmenv doctor`."
-            ));
-            break;
+            waiting += 1;
+            continue;
         }
-        if restart(&path, &checkpoint, now, &mut spawn) {
+        if restart(&path, &checkpoint, now, &mut spawn, &mut failed) {
             resumed += 1;
         }
     }
+    record_unrun_notices(&gave_up, waiting, &dir(state_dir));
     resumed
+}
+
+/// The jobs that could not be resumed, in two batches that each give one notice (#4197).
+struct RestartFailures {
+    not_saved: crate::agent_notice::Batch,
+    not_started: crate::agent_notice::Batch,
+}
+
+impl RestartFailures {
+    fn new() -> Self {
+        Self {
+            not_saved: crate::agent_notice::Batch::new(describe::not_saved_notice),
+            not_started: crate::agent_notice::Batch::new(describe::not_started_notice),
+        }
+    }
 }
 
 /// Save the bumped checkpoint and start the job. A failed start keeps the bumped count: a restore
 /// would also reset the age of the file, so a start that always fails would run at every session
-/// start, never reach [`MAX_ATTEMPTS`], and never be pruned (#2912, #2720).
+/// start, never reach [`MAX_ATTEMPTS`], and never be pruned (#2912, #2720). A failure is counted in
+/// `failed`, which gives one notice for the pass.
 fn restart(
     path: &Path,
     checkpoint: &Checkpoint,
     now: u64,
     spawn: &mut impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
+    failed: &mut RestartFailures,
 ) -> bool {
     let mut bumped = checkpoint.clone();
     bumped.attempts += 1;
     bumped.started_at = now;
-    if let Err(e) = save(path, &bumped) {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: background job {} not resumed, its checkpoint cannot be saved ({e:#}). Fix: check the permissions of the checkpoint folder.",
-            path.display()
-        ));
+    if !save_if_unfinished(path, &bumped, failed) {
         return false;
     }
     if let Err(e) = spawn(&bumped, path) {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: background job {} not resumed (attempt {}/{MAX_ATTEMPTS}): {e:#}. Fix: fix the cause in the error, then start the job again.",
-            path.display(),
-            bumped.attempts
-        ));
+        failed.not_started.add(
+            format!(
+                "background job {} not resumed (attempt {}/{MAX_ATTEMPTS}): {e:#}",
+                path.display(),
+                bumped.attempts
+            ),
+            path.display().to_string(),
+        );
+        return false;
+    }
+    true
+}
+
+/// Save `bumped` over the checkpoint at `path`, unless the job finished or is running. The job
+/// holds its lock while it runs and removes its checkpoint before it lets go, so under the lock a
+/// missing file means the job finished since the pass listed it, and a save would write the
+/// finished job back for a later session to run again (#4232). A job that holds the lock is alive,
+/// so it is left alone. The lock is released before the job starts, because the job takes it.
+fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFailures) -> bool {
+    use crate::hook_run::job_lock;
+    let not_resumed = |failed: &mut RestartFailures, what: &str, e: &anyhow::Error| {
+        failed.not_saved.add(
+            format!(
+                "background job {} not resumed, {what}: {e:#}",
+                path.display()
+            ),
+            path.display().to_string(),
+        );
+    };
+    let lock = match job_lock::of_checkpoint(path, bumped) {
+        Ok(lock) => lock,
+        Err(e) => {
+            not_resumed(failed, "its lock has no place", &e);
+            return false;
+        }
+    };
+    let held = match job_lock::take(&lock, bumped.kind) {
+        Ok(Some(held)) => held,
+        Ok(None) => {
+            job_lock::note_busy(&lock, bumped.kind);
+            return false;
+        }
+        Err(e) => {
+            not_resumed(failed, "its lock cannot be taken", &e);
+            return false;
+        }
+    };
+    match path.try_exists() {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(checkpoint = %path.display(), "the job finished while the resume ran");
+            drop(held);
+            // The job removed its lock file with its checkpoint, and the lock above made it again.
+            if lock == job_lock::beside(path)
+                && let Err(e) = std::fs::remove_file(&lock)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::error!("cannot remove the job lock {}: {e}", lock.display());
+            }
+            return false;
+        }
+        Err(e) => {
+            not_resumed(
+                failed,
+                "its checkpoint cannot be checked",
+                &anyhow::Error::from(e),
+            );
+            return false;
+        }
+    }
+    let saved = save(path, bumped);
+    drop(held);
+    if let Err(e) = saved {
+        not_resumed(failed, "its checkpoint cannot be saved", &e);
         return false;
     }
     true
@@ -394,10 +477,13 @@ pub(crate) fn begin(
 ) -> Option<PathBuf> {
     let state_dir = state_dir?;
     let inputs = serde_json::to_value(inputs)
-        .inspect_err(|e| crate::agent_notice::record_logged(format!(
-            "llmenv: the {} checkpoint is not written ({e}), so the job runs without resume. Fix: check the permissions of the checkpoint folder.",
-            kind.as_str()
-        )))
+        .inspect_err(|e| {
+            tracing::error!(
+                kind = kind.as_str(),
+                "the checkpoint inputs do not serialize"
+            );
+            crate::agent_notice::record_fixed_with_cause(UNSERIALIZABLE_NOTICE, e);
+        })
         .ok()?;
     let mut checkpoint = Checkpoint::new(kind, inputs, session_id);
     if kind == JobKind::CbmIndex {
@@ -408,28 +494,71 @@ pub(crate) fn begin(
             }
             Err(_) if !earlier_path.exists() => {}
             // A count that restarts at 1 hides an indexer that always fails.
-            Err(e) => crate::agent_notice::record_logged(format!(
-                "llmenv: the earlier code index checkpoint {} cannot be read, so its attempt count \
-                 restarts at 1: {e:#}. Fix: remove the file.",
-                earlier_path.display()
-            )),
+            Err(e) => {
+                tracing::error!(file = %earlier_path.display(), "the earlier checkpoint is unreadable");
+                crate::agent_notice::record_fixed_with_cause(
+                    &format!(
+                        "{EARLIER_UNREADABLE_NOTICE} The file is {}.",
+                        earlier_path.display()
+                    ),
+                    &e,
+                );
+            }
         }
     }
     write(state_dir, &checkpoint)
-        .inspect_err(|e| crate::agent_notice::record_logged(format!(
-            "llmenv: the {} checkpoint is not written ({e:#}), so the job runs without resume. Fix: check the permissions of the checkpoint folder.",
-            kind.as_str()
-        )))
+        .inspect_err(|e| {
+            tracing::error!(kind = kind.as_str(), "the checkpoint is not written");
+            crate::agent_notice::record_fixed_with_cause(NOT_WRITTEN_NOTICE, e);
+        })
         .ok()
         .flatten()
 }
 
+/// The notice for job inputs that do not serialize (#4233). The cause is in the log only.
+const UNSERIALIZABLE_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs \
+     without resume. Fix: report this to the llmenv maintainers. The cause is in the llmenv log.";
+
+/// The notice for an earlier index checkpoint that cannot be read (#4233).
+const EARLIER_UNREADABLE_NOTICE: &str = "llmenv: the earlier code index checkpoint cannot be read, \
+     so its attempt count restarts at 1. Fix: run `llmenv doctor` to check the state folder.";
+
+/// The notice for a checkpoint that cannot be written (#4233).
+const NOT_WRITTEN_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs without \
+     resume. Fix: check the permissions of the checkpoint folder. The cause is in the llmenv log.";
+
+/// The notice for a finished job whose checkpoint cannot be removed (#4233).
+const STAYS_NOTICE: &str = "llmenv: a background job finished, but its checkpoint stays, so a later \
+     session can run it again. Fix: run `llmenv doctor` to check the state folder.";
+
 mod describe;
 pub(crate) use describe::describe;
+use describe::record_unrun_notices;
 mod inputs;
+pub(crate) mod replay;
 mod unrunnable;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
-use unrunnable::{drop_unrunnable, unrunnable_reason};
+pub(crate) use unrunnable::{DroppedJobs, unrunnable_reason};
+
+/// The checkpoint folder under `state_dir`.
+pub(crate) fn dir_path(state_dir: &Path) -> PathBuf {
+    dir(state_dir)
+}
+
+/// Bump the attempt count of a job that failed, and say whether it has used its attempts.
+/// `resume_pending` gives up on a job at [`MAX_ATTEMPTS`], and so does the transcript queue, so
+/// one job that can never succeed does not block the jobs behind it forever.
+///
+/// # Errors
+/// The checkpoint cannot be read or written.
+pub(crate) fn note_failure(path: &Path) -> anyhow::Result<bool> {
+    let mut exhausted = false;
+    update(path, |checkpoint| {
+        checkpoint.attempts = checkpoint.attempts.saturating_add(1);
+        exhausted = checkpoint.attempts >= MAX_ATTEMPTS;
+    })?;
+    Ok(exhausted)
+}
 
 /// Delete the checkpoint of a job that finished, or that cannot succeed on a retry. A job that
 /// failed in a way a later run may fix leaves its file. Fail-soft.
@@ -440,11 +569,11 @@ pub(crate) fn finish(path: Option<&Path>) {
     if let Some(path) = path
         && let Err(e) = complete(path)
     {
-        crate::agent_notice::record_logged(format!(
-            "llmenv: a background job finished, but its checkpoint stays, so a later session can \
-             run it again: {e:#}. Fix: remove {}.",
-            path.display()
-        ));
+        tracing::error!(file = %path.display(), "a finished job's checkpoint stays");
+        crate::agent_notice::record_fixed_with_cause(
+            &format!("{STAYS_NOTICE} The file is {}.", path.display()),
+            &e,
+        );
     }
 }
 

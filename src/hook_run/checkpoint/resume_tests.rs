@@ -237,3 +237,121 @@ fn a_working_directory_that_cannot_be_checked_is_kept() {
         "a cause that can be temporary must not delete the job"
     );
 }
+
+/// #4232: a job that finished after the pass listed it removed its checkpoint. The restart must
+/// not write it back, and must not start the job.
+#[test]
+fn a_job_that_finished_during_the_pass_is_not_written_back_or_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stale = cp(JobKind::IcmStore, 1);
+    stale.started_at = 1000;
+    let path = write(dir.path(), &stale).unwrap().unwrap();
+    // The job finishes between the listing and the restart.
+    complete(&path).unwrap();
+    let mut started = false;
+    let mut failed = RestartFailures::new();
+
+    let resumed = restart(
+        &path,
+        &stale,
+        5000,
+        &mut |_, _| {
+            started = true;
+            Ok(())
+        },
+        &mut failed,
+    );
+
+    assert!(!resumed);
+    assert!(!started, "a finished job must not start again");
+    assert!(!path.exists(), "the finished checkpoint must stay removed");
+}
+
+/// A job that holds its lock is running, so the restart leaves its checkpoint and its attempts
+/// alone.
+#[test]
+fn a_job_that_holds_its_lock_is_not_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stale = cp(JobKind::IcmStore, 2);
+    stale.started_at = 1000;
+    let path = write(dir.path(), &stale).unwrap().unwrap();
+    let _running = crate::hook_run::job_lock::take(
+        &crate::hook_run::job_lock::beside(&path),
+        JobKind::IcmStore,
+    )
+    .unwrap()
+    .unwrap();
+    let mut started = false;
+    let mut failed = RestartFailures::new();
+
+    let resumed = restart(
+        &path,
+        &stale,
+        5000,
+        &mut |_, _| {
+            started = true;
+            Ok(())
+        },
+        &mut failed,
+    );
+
+    assert!(!resumed && !started);
+    assert_eq!(
+        load(&path).unwrap().attempts,
+        stale.attempts,
+        "no attempt is counted"
+    );
+}
+
+/// A running consolidation holds the lock of its project, not a file beside its checkpoint, so the
+/// resume takes that lock (#4232).
+#[test]
+fn a_consolidation_that_holds_its_project_lock_is_not_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stale = cp(JobKind::Consolidation, 3);
+    stale.started_at = 1000;
+    let path = write(dir.path(), &stale).unwrap().unwrap();
+    let cwd = std::path::PathBuf::from(stale.cwd.clone().unwrap());
+    let project_lock =
+        crate::hook_run::job_lock::of_project(&path, JobKind::Consolidation, &cwd).unwrap();
+    let _running = crate::hook_run::job_lock::take(&project_lock, JobKind::Consolidation)
+        .unwrap()
+        .unwrap();
+    let mut started = false;
+    let mut failed = RestartFailures::new();
+
+    let resumed = restart(
+        &path,
+        &stale,
+        5000,
+        &mut |_, _| {
+            started = true;
+            Ok(())
+        },
+        &mut failed,
+    );
+
+    assert!(
+        !resumed && !started,
+        "a running consolidation is left alone"
+    );
+    assert_eq!(load(&path).unwrap().attempts, stale.attempts);
+}
+
+/// A finished job that a resume finds gone leaves no lock file behind.
+#[test]
+fn a_finished_job_leaves_no_lock_file_from_the_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let stale = cp(JobKind::IcmStore, 4);
+    let path = write(dir.path(), &stale).unwrap().unwrap();
+    complete(&path).unwrap();
+    let mut failed = RestartFailures::new();
+    assert!(!restart(
+        &path,
+        &stale,
+        5000,
+        &mut |_, _| Ok(()),
+        &mut failed
+    ));
+    assert!(!crate::hook_run::job_lock::beside(&path).exists());
+}

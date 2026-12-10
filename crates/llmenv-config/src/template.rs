@@ -14,6 +14,13 @@ cache:
   # cache_retention_hours: 168
   # Optional: hours to keep a scratch entry in state/tmp (default: 168 = 7 days)
   # tmp_retention_hours: 168
+  # Optional: idle hours before `llmenv clean` abandons a task or finishes a session.
+  # A null value turns one limit off. Defaults: 72, 168, 336, 336.
+  # task_retention:
+  #   wip_hours: 72
+  #   waiting_hours: 168
+  #   open_hours: 336
+  #   session_hours: 336
   # Cache-folder strictness dial (default: normal). One knob, three positions,
   # ordered by how aggressively a folder is reused: loose ⊂ normal ⊂ strict.
   #   loose  — folder = <shape>. Selection-addressed only; a binary upgrade

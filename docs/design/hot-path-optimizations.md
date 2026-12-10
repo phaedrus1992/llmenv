@@ -309,7 +309,7 @@ All existing tests pass:
 
 - `cargo test --all-features` — 1126 passed, 3 ignored, 0 failed
 - `cargo clippy --all-targets --all-features` — no issues
-- `cargo test --test hook_run_failsoft` — 12 passed (all fail-soft contract
+- `cargo nextest run -E 'test(/^hook_run_failsoft::/)'` — 12 passed (all fail-soft contract
   tests, including the `malformed_backend_url` edge case that required the
   `.expect()` -> `eprintln!` fix above)
 

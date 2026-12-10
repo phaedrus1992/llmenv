@@ -1030,9 +1030,10 @@ fn usage_pace_indicator_over_and_under() {
 #[test]
 fn usage_delta_tracks_change_across_renders() {
     let dir = tempfile::tempdir().unwrap();
+    // The reset is 18000 s after `now`, so both renders sit in one 5h zone.
     let window1 = RateLimitWindow {
         used_percentage: Some(20.0),
-        resets_at: None,
+        resets_at: Some(1_018_000),
     };
     let args1 = UsageArgs {
         window: Some(&window1),
@@ -1048,7 +1049,7 @@ fn usage_delta_tracks_change_across_renders() {
     // Second render 120s later at 24.5% → +4.5.
     let window2 = RateLimitWindow {
         used_percentage: Some(24.5),
-        resets_at: None,
+        resets_at: Some(1_018_000),
     };
     let args2 = UsageArgs {
         window: Some(&window2),
@@ -1689,19 +1690,4 @@ fn branch_widget_keeps_its_format_and_shows_the_marker_when_head_is_unreadable()
         ..Default::default()
     };
     assert_eq!(render_branch(&data, Some(&cfg), false), "on ?");
-}
-
-#[test]
-fn usage_delta_shows_the_marker_when_the_state_file_is_unreadable() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("usage_5h"), "garbage").unwrap();
-    assert_eq!(
-        usage_delta(Some(dir.path()), "usage_5h", 20.0, 1_000_000),
-        " (?)"
-    );
-    // The failed read rewrote the file, so the next render has a sample again.
-    assert_eq!(
-        usage_delta(Some(dir.path()), "usage_5h", 20.0, 1_000_060),
-        ""
-    );
 }

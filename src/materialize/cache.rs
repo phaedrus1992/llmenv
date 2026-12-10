@@ -21,12 +21,15 @@ mod write_bits;
 pub(crate) use entries::{counts_as_removed, is_gone, is_vanished};
 use entries::{entry_and_type, skip_vanished};
 use write_bits::remove_dir_all_forcing_writable;
+pub(crate) use write_bits::{Heal, read_dir_healing};
 
 pub use crate::materialize::expiry::AgeRule;
 pub use gc_report::GcReport;
 pub(crate) use gc_report::{gc_remove_dir, gc_remove_link};
 pub use mtime::AgeSource;
-pub(crate) use mtime::{file_stamp, newest_file_mtime, newest_file_mtime_or_record};
+pub(crate) use mtime::{
+    file_stamp, file_stamp_trusted, newest_file_mtime, newest_file_mtime_or_record,
+};
 
 /// Stable SHA-256 of the merged manifest. Each field is length-prefixed
 /// (little-endian u64) before its bytes so concatenation cannot ambiguate
@@ -300,7 +303,8 @@ pub(crate) fn prune(
     let mut report = PruneReport::default();
     // #918: a missing cache dir → nothing to prune; a permission error on it
     // propagates instead of an exists() stat masking it as absent.
-    let Some(entries) = crate::paths::read_dir_optional(cache_root)? else {
+    let Some(entries) = write_bits::read_dir_healing(cache_root, Heal::for_dry_run(dry_run))?
+    else {
         return Ok(report);
     };
     let now = SystemTime::now();
@@ -357,11 +361,12 @@ pub(crate) fn prune(
                 // left to a StaleOnly/All pass so the two axes stay orthogonal.
                 if !is_current {
                     false
-                } else if let Some(m) =
-                    newest_file_mtime_or_record(&p, rule.source, |path, cause| {
-                        report.record_failure(path, cause)
-                    })
-                {
+                } else if let Some(m) = newest_file_mtime_or_record(
+                    &p,
+                    rule.source,
+                    Heal::for_dry_run(dry_run),
+                    |path, cause| report.record_failure(path, cause),
+                ) {
                     is_expired(now, m, rule.older_than, &p)
                 } else {
                     continue;
@@ -466,7 +471,7 @@ mod tests {
             .set_modified(old)
             .unwrap();
 
-        let newest = newest_file_mtime(root.path(), AgeSource::MtimeOnly).unwrap();
+        let newest = newest_file_mtime(root.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
         assert!(
             newest > old + Duration::from_secs(86_400),
@@ -996,9 +1001,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn prune_records_an_unreadable_folder_and_keeps_going() {
-        // #1372: an mtime-scan error must name its path. #2859: it must also not stop
-        // the pass, so the readable folders after it are still pruned.
+    fn prune_heals_an_unreadable_folder_and_keeps_going() {
+        // #4200: an unreadable folder that llmenv owns is set to 0o700, so it is scanned and the
+        // pass goes on. A folder that cannot be healed is still reported, not fatal (#2859).
         let tmp = tempfile::tempdir().unwrap();
         let cache_root = tmp.path().join("cache");
         let shape = touch_dir(&cache_root, "shape");
@@ -1018,17 +1023,17 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable folder is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&shape]);
-        assert!(shape.exists(), "the unreadable folder is kept");
-        assert_eq!(report.removed, vec![other.clone()]);
+        let report = result.expect("a healed folder is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert!(!shape.exists(), "the healed folder is scanned and removed");
         assert!(!other.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn gc_records_an_unreadable_folder_and_keeps_going() {
+    fn gc_heals_an_unreadable_folder_and_keeps_going() {
+        // #4200: an unreadable folder that llmenv owns is scanned after the heal, so it no longer
+        // holds back the rest of the pass.
         let tmp = tempfile::tempdir().unwrap();
         let bad = touch_dir(tmp.path(), &format!("{VERSION_TAG}-bad"));
         let good = touch_dir(tmp.path(), &format!("{VERSION_TAG}-good"));
@@ -1052,16 +1057,16 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable folder is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&bad]);
-        assert!(bad.exists());
-        assert_eq!(report.removed, vec![good.clone()]);
+        let report = result.expect("a healed folder is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        // Both folders are scanned now, so both are old enough to remove.
+        assert_eq!(report.removed.len(), 2, "{:?}", report.removed);
+        assert!(!bad.exists() && !good.exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn gc_normal_shapes_records_an_unreadable_leaf_and_keeps_going() {
+    fn gc_normal_shapes_heals_an_unreadable_leaf_and_keeps_going() {
         let tmp = tempfile::tempdir().unwrap();
         let generation = tmp.path().join(version_major());
         let bad = touch_dir(&generation, "bad-shape");
@@ -1080,10 +1085,9 @@ mod tests {
             false,
         );
 
-        chmod(&unreadable, 0o755);
-        let report = result.expect("one unreadable leaf is not fatal");
-        assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&bad]);
-        assert!(bad.exists());
+        let report = result.expect("a healed leaf is not a failure");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert!(!bad.exists(), "the healed shape is scanned and removed");
     }
 
     #[test]
@@ -1147,16 +1151,23 @@ mod tests {
     fn gc_clock_skew_keeps_a_future_mtime() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-skewtest"));
-        // A future mtime on the file, which the age check reads, simulates clock skew.
-        std::process::Command::new("touch")
-            .args(["-t", "209901010000", dir.join("file.txt").to_str().unwrap()])
-            .status()
+        // A file one day ahead, which the age check reads, simulates a clock that stepped back.
+        let file = dir.join("file.txt");
+        fs::write(&file, b"x").unwrap();
+        fs::File::open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(86_400))
+            .unwrap();
+        // The dir itself is as old as the file, so only the future file can keep it.
+        fs::File::open(&dir)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(86_400))
             .unwrap();
         // A clock that moved backward must not delete live data (#2860).
         let report = gc(
             tmp.path(),
             crate::materialize::expiry::AgeRule {
-                older_than: Duration::ZERO,
+                older_than: Duration::from_secs(3600),
                 source: AgeSource::MtimeOnly,
             },
             HashingMode::Strict,
@@ -1168,6 +1179,66 @@ mod tests {
             "a future-mtime dir must be kept"
         );
         assert_eq!(report.kept, 1);
+    }
+
+    /// #4132: a file stamped decades ahead is no clock step, so it cannot keep its folder. The
+    /// folder is judged by the rest of its files.
+    #[test]
+    fn gc_a_far_future_file_does_not_keep_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-farfuture"));
+        let file = dir.join("file.txt");
+        fs::write(&file, b"x").unwrap();
+        let far = SystemTime::now() + Duration::from_secs(70 * 365 * 86_400);
+        fs::File::open(&file).unwrap().set_modified(far).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+
+        let report = gc(
+            tmp.path(),
+            crate::materialize::expiry::AgeRule {
+                older_than: Duration::from_secs(86_400),
+                source: AgeSource::MtimeOnly,
+            },
+            HashingMode::Strict,
+            false,
+        )
+        .unwrap();
+
+        assert!(report.removed.contains(&dir), "{report:?}");
+        assert!(!dir.exists());
+    }
+
+    /// #4132: a fresh file beside a far-future one still keeps the folder, so leaving the far
+    /// stamp out never makes the pass fail open.
+    #[test]
+    fn gc_a_fresh_file_beside_a_far_future_one_still_keeps_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = touch_dir(tmp.path(), &format!("{VERSION_TAG}-farplusfresh"));
+        let far_file = dir.join("far.txt");
+        fs::write(&far_file, b"x").unwrap();
+        let far = SystemTime::now() + Duration::from_secs(70 * 365 * 86_400);
+        fs::File::open(&far_file)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+        fs::write(dir.join("fresh.txt"), b"y").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+
+        let report = gc(
+            tmp.path(),
+            crate::materialize::expiry::AgeRule {
+                older_than: Duration::from_secs(86_400),
+                source: AgeSource::MtimeOnly,
+            },
+            HashingMode::Strict,
+            false,
+        )
+        .unwrap();
+
+        assert!(!report.removed.contains(&dir), "{report:?}");
+        assert!(dir.exists(), "the fresh file keeps the folder");
     }
 
     #[test]

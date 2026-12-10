@@ -18,8 +18,9 @@ const PLAN_CAPABILITY_KEYS: [&str; 5] = ["permissions", "hooks", "plugins", "mcp
 /// copy that adds a key the gate cannot show fails the tests instead of reaching a user.
 const SHIPPED_CAPABILITY_KEYS: [&str; 6] = ["permissions", "hooks", "plugins", "mcp", "lsp", "env"];
 
-/// The keys of `permissions` that a plan may set. `default_mode` and `preset` change what the
-/// agent may do without a list entry the gate could show, so a plan cannot set them.
+/// The keys of `permissions` that a plan may set. A scalar (`default_mode`, `preset`, and the
+/// boolean keys) changes what the agent may do without a list entry the gate could show, so a
+/// plan cannot set one.
 const PLAN_PERMISSION_KEYS: [&str; 3] = ["allow", "ask", "deny"];
 
 /// Fail on a YAML tag anywhere in `value`. A tag on a key hides the key from an exact lookup,

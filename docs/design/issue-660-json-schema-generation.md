@@ -54,7 +54,7 @@ sections llmenv itself authors with structs deriving
 The `materialize()` output must stay **byte-identical** after the refactor
 (field order: check whether output is serialized via `BTreeMap`/sorted
 keys today and preserve that). Snapshot tests under `tests/snapshots/` and
-`tests/claude_code_adapter.rs`-style adapter tests are the guard — run the
+`tests/it/claude_code_adapter.rs`-style adapter tests are the guard — run the
 full suite before and after; zero snapshot diffs allowed for this step.
 
 ### Step 3: schema assembly + adapter probe
@@ -63,7 +63,7 @@ full suite before and after; zero snapshot diffs allowed for this step.
   (draft 2020-12, `schemars`'s default) from the typed structs — top-level
   object with the llmenv-authored properties, and
   `"additionalProperties": true` at the root so user passthrough keys
-  (see `tests/native_passthrough.rs`) never fail validation.
+  (see `tests/it/native_passthrough.rs`) never fail validation.
 - New trait method `AgentAdapter::config_schema(&self) -> Option<serde_json::Value>`
   in `src/adapter/mod.rs`, default `None`. `OpencodeAdapter` returns
   `Some(...)`. Other adapters stay `None` for now (extensible later —
@@ -75,7 +75,7 @@ In the materialize pipeline (`src/materialize/`), after writing an
 adapter's config file: if `config_schema()` is `Some`, write
 `<config-stem>.schema.json` next to it. The sidecar participates in the
 same staleness/regeneration lifecycle as the config itself (find where
-materialize tracks written files — e.g. whatever `tests/check_stale.rs`
+materialize tracks written files — e.g. whatever `tests/it/check_stale.rs`
 exercises — and register the sidecar there so `llmenv regenerate` and
 cleanup handle it).
 

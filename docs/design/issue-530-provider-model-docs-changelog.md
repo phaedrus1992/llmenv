@@ -39,7 +39,7 @@ describe the code **as actually merged**, which wins over both.
       where `lsp`/`mcp` live.
 - [ ] `default_models` documented with a two-role example.
 - [ ] `CHANGELOG.md` has an `[Unreleased]` entry (keepachangelog format).
-- [ ] `cargo test --test docs_sync` and `--test readme_links` still pass
+- [ ] `cargo nextest run -E 'test(/^docs_sync::/)'` and `--test readme_links` still pass
       (repo has doc-consistency tests).
 
 ## Out of scope

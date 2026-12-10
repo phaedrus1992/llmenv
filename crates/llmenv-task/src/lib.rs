@@ -17,8 +17,8 @@ pub(crate) use slug::slugify;
 mod add;
 use add::add_task_for_session_with;
 mod ancestors;
-mod block_cycle;
 mod blockers;
+mod cycle_walk;
 pub use blockers::block_task;
 use blockers::first_undone_in_subtree;
 pub mod core_text;
@@ -156,6 +156,19 @@ pub struct Task {
     pub created_at: String,
     /// RFC3339 timestamp.
     updated_at: String,
+    /// When the task was abandoned: its session was closed with `--abandon-open` or `--replace`,
+    /// or the retention sweep closed it (#4253). The task keeps its state and its session, and
+    /// `ls` hides it. A binary that does not know the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abandoned_at: Option<String>,
+}
+
+impl Task {
+    /// Whether the task is finished for the work in hand: `done`, or abandoned.
+    #[must_use]
+    fn is_settled(&self) -> bool {
+        self.state == TaskState::Done || self.abandoned_at.is_some()
+    }
 }
 
 /// The task-store subdirectory under llmenv's state dir.
@@ -229,10 +242,10 @@ pub fn load_task(state_dir: &Path, slug: &str) -> anyhow::Result<Task> {
     let path = task_path(state_dir, slug);
     let content = session::read_state_text(&path)
         .with_context(|| format!("cannot read task '{slug}' at {}", path.display()))?;
-    let task: Task = serde_json::from_str(&content)
+    let mut task: Task = serde_json::from_str(&content)
         .with_context(|| format!("task '{slug}' at {} is not valid task JSON", path.display()))?;
-    // A command that changes a task must not save over a file that the listing skips (#3882).
-    store_read::check_task_times(&task, &path)?;
+    // The next save of this task writes the healed times (#3910).
+    store_read::heal_task_times(&mut task, &path);
     Ok(task)
 }
 
@@ -693,13 +706,13 @@ impl Completed {
         })
     }
 
-    /// A note when `force` closed a task that was never started. The CLI prints
-    /// it so the skipped start stays visible, and names the way back.
+    /// A note when a task was closed without a start. The CLI prints it so the skipped start
+    /// stays visible, and names the way back.
     #[must_use]
     pub fn skipped_start_note(&self) -> Option<String> {
         (self.prior == TaskState::Open).then(|| {
             format!(
-                "Note: '{slug}' was never started (open -> done); --force skipped the start. If \
+                "Note: '{slug}' was never started (open -> done), so the start was skipped. If \
                  its work is not finished, run `llmenv task start --reopen {slug}`.",
                 slug = self.task.slug
             )
@@ -707,13 +720,14 @@ impl Completed {
     }
 }
 
-/// Mark a task done and report the state it was in before (#2416). A task that
-/// is still `open` was never started, so no work was tracked; refuse it unless
-/// `force` says the work is done without tracking. `done` stays idempotent.
+/// Mark a task done and report the state it was in before (#2416). A task that is still `open`
+/// was never started. When the start would be accepted, the close stands for it. When the start
+/// is refused, because another task is in the way, the close is refused too unless `force` says
+/// the work is done (#4253). `done` stays idempotent.
 ///
 /// # Errors
-/// Errors if `input` does not resolve to a task, the task is `open` and `force`
-/// is false, or the save fails.
+/// Errors if `input` does not resolve to a task, the task is `open`, `force` is false, and the
+/// start of the task is refused, or the save fails.
 pub fn complete_task<'a>(
     state_dir: &Path,
     target: impl Into<TaskTarget<'a>>,
@@ -753,21 +767,19 @@ fn close_task(
         let mut task = load_task(state_dir, &slug)?;
         let prior = task.state;
         if prior == TaskState::Open && !force {
-            // The advice names a start only when the start would be accepted (#3773).
             let by_slug: HashMap<&str, &Task> = all_tasks
                 .as_slice()
                 .iter()
                 .map(|t| (t.slug.as_str(), t))
                 .collect();
-            match startability::refusal(&task, all_tasks.as_slice(), &by_slug, false) {
-                Some(why) => anyhow::bail!(
-                    "'{slug}' was never started (open), and the start is refused: {why}. Pass \
-                     --force if it is done."
-                ),
-                None => anyhow::bail!(
-                    "'{slug}' was never started (open). Run `llmenv task start {slug}` and \
-                     finish the work, or pass --force if it is done."
-                ),
+            // The work happened, so when the start would be accepted the close stands for it. A
+            // refused start names the task in the way (#4253, #3773).
+            if let Some(why) = startability::refusal(&task, all_tasks.as_slice(), &by_slug, false) {
+                anyhow::bail!(
+                    "'{slug}' was never started (open), and the start is refused: {why}. Fix: \
+                     finish the task it names, then run `llmenv task done {slug}` again. Pass \
+                     --force if '{slug}' is done and the other task is still going."
+                );
             }
         }
         let undone = relation::undone_descendants(&slug, all_tasks);
@@ -779,11 +791,11 @@ fn close_task(
         if prior != TaskState::Done {
             let now = now_rfc3339();
             if let Some(caller) = caller
-                && force
+                && (force || prior == TaskState::Open)
             {
                 task.notes.push(TaskNote {
                     at: now.clone(),
-                    text: forced_close_text(prior, caller),
+                    text: forced_close_text(prior, caller, force),
                 });
             }
             task.state = TaskState::Done;
@@ -803,12 +815,14 @@ fn close_task(
 }
 
 /// The note that a forced close leaves: the prior state and the caller.
-fn forced_close_text(prior: TaskState, caller: &ownership::Caller) -> String {
+fn forced_close_text(prior: TaskState, caller: &ownership::Caller, force: bool) -> String {
     let prior = format!("{prior:?}").to_lowercase();
-    format!(
-        "Closed by done --force from {prior} (by {}).",
-        caller.describe()
-    )
+    let how = if force {
+        "done --force"
+    } else {
+        "done, with the start skipped"
+    };
+    format!("Closed by {how} from {prior} (by {}).", caller.describe())
 }
 
 /// Mark a task `waiting` — blocked on something outside the agent's control
@@ -1068,82 +1082,6 @@ pub fn filter_tasks_for_project(
     session::filter::tasks_in_sessions(&tasks, &session_ids)
 }
 
-/// Resolve the "current" task for `task show --current`/`--next` (#1117):
-/// the `wip` task (most recently updated, if somehow more than one),
-/// falling back to the most recently updated non-`done` task when nothing
-/// is `wip`. `tasks` is expected to already be scoped to one session — this
-/// makes no session judgment of its own.
-#[must_use]
-pub fn resolve_current_task(tasks: &[Task]) -> Option<Task> {
-    most_recently_updated(tasks.iter().filter(|t| t.state == TaskState::Wip))
-        .or_else(|| most_recently_updated(tasks.iter().filter(|t| t.state != TaskState::Done)))
-        .cloned()
-}
-
-/// Resolve the next actionable task after `current`, in the same
-/// parent-before-children execution order `task ls` displays (#926): walk
-/// forward from `current`'s position among `session_tasks`, skipping `done`
-/// and `waiting` tasks (a `waiting` task is paused on something outside the
-/// agent's control, not a legitimate "next" step — see [`TaskState::Waiting`])
-/// and any task whose `blocked_on` refs aren't all `done` (resolved against
-/// `all_tasks`, since a blocker can live in a different session than the
-/// task it blocks), and any task that `task start` refuses for the queue or an ancestor, as
-/// [`startability::refusal`] decides (#3773). A task with a damaged parent link is skipped with no
-/// message here. `None` if `current` isn't found in `session_tasks`, or nothing after it
-/// qualifies.
-#[must_use]
-pub fn resolve_next_task(
-    all_tasks: &[Task],
-    session_tasks: &[Task],
-    current: &Task,
-) -> Option<Task> {
-    let order = execution_order(session_tasks);
-    let pos = order.iter().position(|t| t.slug == current.slug)?;
-    let by_slug: HashMap<&str, &Task> = all_tasks.iter().map(|t| (t.slug.as_str(), t)).collect();
-    order.into_iter().skip(pos + 1).find(|t| {
-        !matches!(t.state, TaskState::Done | TaskState::Waiting)
-            && startability::refusal(t, all_tasks, &by_slug, true).is_none()
-    })
-}
-
-/// Every task after `current` that `task show --next` cannot offer because its blocker walk
-/// loops or a parent link is damaged (#3777), each with the text of the loop and its fix, in
-/// execution order. `resolve_next_task` skips such a task with no sign, so the caller asks this to
-/// name each one (#3618).
-#[must_use]
-pub fn next_task_loops(
-    all_tasks: &[Task],
-    session_tasks: &[Task],
-    current: &Task,
-) -> Vec<(String, String)> {
-    let order = execution_order(session_tasks);
-    let Some(pos) = order.iter().position(|t| t.slug == current.slug) else {
-        return Vec::new();
-    };
-    let by_slug: HashMap<&str, &Task> = all_tasks.iter().map(|t| (t.slug.as_str(), t)).collect();
-    order
-        .iter()
-        .skip(pos + 1)
-        .filter(|t| !matches!(t.state, TaskState::Done | TaskState::Waiting))
-        .filter_map(|t| {
-            blockers::blocker_walk_error(t, &by_slug)
-                .or_else(|| ancestors::ancestor_damage(t, all_tasks))
-                .map(|e| (t.slug.clone(), e))
-        })
-        .collect()
-}
-
-/// Parent-before-children execution order for a single session's tasks —
-/// [`display_rows`]'s own forest ordering with a single (empty-priority)
-/// group, reused as the walk order for `task show --next`'s parent/child
-/// chaining so the two can never drift apart.
-fn execution_order(tasks: &[Task]) -> Vec<Task> {
-    display_rows(tasks.to_vec(), &[])
-        .into_iter()
-        .map(|r| r.task)
-        .collect()
-}
-
 /// Run `reminder` for the current project. A project tag that cannot be resolved is logged, and
 /// the reminder is skipped: a hook must never block the agent.
 /// Shown to the agent when the task reminder cannot find its project tag.
@@ -1244,6 +1182,11 @@ fn waiting_reminder(tasks: &[Task]) -> String {
     )
 }
 
+mod next_task;
+pub mod retention;
+pub(crate) use next_task::execution_order;
+pub use next_task::{next_task_loops, resolve_current_task, resolve_next_task};
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
@@ -1252,6 +1195,9 @@ mod tests;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod idle_tests;
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod done_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod ownership_props_tests;
@@ -1264,6 +1210,9 @@ mod reject_cycle_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod store_guard_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod timestamp_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod walk_tests;

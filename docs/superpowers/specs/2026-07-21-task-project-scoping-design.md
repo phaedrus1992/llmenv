@@ -186,7 +186,7 @@ compaction rather than assuming it remembers its own id.
 - **Statusline widget**: exactly-one-for-project shows `done/total`;
   zero-for-project renders empty; 2+-for-project sums correctly and doesn't
   leak in sessions from unrelated projects.
-- **Integration tests** (`tests/task_cli.rs`): the full mandatory-session +
+- **Integration tests** (`tests/it/task_cli.rs`): the full mandatory-session +
   checkpoint flow end to end through the actual CLI.
 - **Adapter tests** (Claude Code, opencode, Crush): skill materializes only
   the reference files for enabled features; absent entirely when none are

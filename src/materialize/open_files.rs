@@ -40,12 +40,14 @@ pub fn open_paths() -> anyhow::Result<Vec<PathBuf>> {
     anyhow::bail!("the state/tmp sweep needs lsof, which runs on unix only; the sweep stopped")
 }
 
-/// Run `program -F n` and read the paths it names. `program` is a parameter so a test can
-/// name a binary that fails or hangs.
+/// Run `program -F n -n -P` and read the paths it names. `program` is a parameter so a test can
+/// name a binary that fails or hangs. `-n` and `-P` stop lsof from resolving a network address to
+/// a host name or a port name: that lookup can wait on a slow mDNS answer for minutes, and this
+/// caller reads only the absolute file paths (#4208).
 #[cfg(unix)]
 fn lsof_paths(program: &std::path::Path, timeout: Duration) -> anyhow::Result<Vec<PathBuf>> {
     let mut cmd = Command::new(program);
-    cmd.args(["-F", "n"])
+    cmd.args(["-F", "n", "-n", "-P"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -151,6 +153,31 @@ mod tests {
                 .collect();
             prop_assert_eq!(got, expected);
         });
+    }
+
+    #[test]
+    fn lsof_is_asked_not_to_resolve_host_or_port_names() {
+        // A reverse mDNS lookup can hold lsof for minutes (#4208), and the sweep reads only paths.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("fake-lsof");
+        let args_file = dir.path().join("args");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                args_file.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let _ = lsof_paths(&fake, WAIT).unwrap();
+
+        let args = std::fs::read_to_string(&args_file).unwrap();
+        let words: Vec<&str> = args.lines().collect();
+        assert!(words.contains(&"-n"), "no -n flag: {words:?}");
+        assert!(words.contains(&"-P"), "no -P flag: {words:?}");
     }
 
     #[test]

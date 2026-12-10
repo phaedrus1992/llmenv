@@ -113,11 +113,15 @@ impl ResumeContext {
         }
         let mut lines = vec!["Resume context:".to_string()];
         if let Some(context) = &self.context {
-            lines.extend(context.lines().map(|line| format!("  {}", clean(line))));
+            lines.extend(
+                context
+                    .lines()
+                    .map(|line| format!("  {}", llmenv_util::strip_unsafe_chars(line))),
+            );
         }
         let (branch, base) = (
-            self.branch.as_deref().map(clean),
-            self.base.as_deref().map(clean),
+            self.branch.as_deref().map(llmenv_util::strip_unsafe_chars),
+            self.base.as_deref().map(llmenv_util::strip_unsafe_chars),
         );
         match (&branch, &base) {
             (Some(branch), Some(base)) => lines.push(format!("  Branch: {branch} (base: {base})")),
@@ -131,10 +135,14 @@ impl ResumeContext {
                 .map(|n| format!("  Issue #{n}: gh issue view {n}")),
         );
         lines.extend(self.memory_topics.iter().map(|topic| {
-            let topic = clean(topic);
+            let topic = llmenv_util::strip_unsafe_chars(topic);
             format!("  Memory topic {topic}: icm_memory_recall with topic \"{topic}\"")
         }));
-        lines.extend(self.docs.iter().map(|doc| format!("  Doc: {}", clean(doc))));
+        lines.extend(
+            self.docs
+                .iter()
+                .map(|doc| format!("  Doc: {}", llmenv_util::strip_unsafe_chars(doc))),
+        );
         lines.join("\n")
     }
 }
@@ -190,12 +198,6 @@ pub fn git_branch(cwd: &Path) -> anyhow::Result<Option<String>> {
     }
     let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok((!name.is_empty()).then_some(name))
-}
-
-/// Drop control, bidirectional, and zero-width characters, so agent-written text cannot spoof
-/// terminal output.
-fn clean(text: &str) -> String {
-    llmenv_util::strip_unsafe_chars(text)
 }
 
 fn extend_unique<T: PartialEq + Clone>(into: &mut Vec<T>, from: &[T]) {

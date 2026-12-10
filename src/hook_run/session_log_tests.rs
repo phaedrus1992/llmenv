@@ -26,6 +26,7 @@ fn file_only_cfg(path: &std::path::Path) -> SessionLog {
             enabled: false,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         max_content_bytes: None,
     }
@@ -96,6 +97,7 @@ async fn disabled_sinks_write_nothing() {
             enabled: false,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         max_content_bytes: None,
     };
@@ -137,6 +139,7 @@ async fn ensure_transcript_session_starts_no_second_transcript_while_one_is_pend
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -171,6 +174,7 @@ async fn ensure_transcript_session_creates_and_correlates_when_none_recorded() {
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };
@@ -224,6 +228,7 @@ async fn ensure_transcript_session_reuses_existing_after_verifying_it_is_live() 
             enabled: true,
             level: LogLevel::Info,
             retention_days: None,
+            queue: false,
         }),
         ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
     };

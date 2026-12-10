@@ -73,6 +73,7 @@ mod tests {
             session: Some("s".to_owned()),
             created_at: format!("2026-10-02T00:00:00.{:09}Z", slug.len()),
             updated_at: "2026-10-02T00:00:00Z".to_owned(),
+            abandoned_at: None,
         }
     }
 

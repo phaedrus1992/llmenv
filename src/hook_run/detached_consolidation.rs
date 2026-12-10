@@ -32,20 +32,70 @@ pub fn run_consolidation(
     checkpoint: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     let t0 = std::time::Instant::now();
-    let result = run_consolidation_at(config_path, checkpoint);
+    let result = match checkpoint {
+        // Two runs of one project have two checkpoints and one lock, so a second run stops while
+        // the first runs (#3913, #4040).
+        Some(path) => run_one_per_project(config_path, path),
+        None => run_consolidation_at(config_path, None),
+    };
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "consolidation",
         request_id: None,
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    result.inspect_err(|e| {
-        // The child runs alone, so the notice reaches the agent through the spool (#3398).
-        crate::agent_notice::record_logged(format!(
-            "llmenv: memory consolidation failed: {e:#}. Fix: run `llmenv doctor` to check the \
-             memory server and the consolidation backend."
-        ));
+    // The child runs alone, so the notice reaches the agent through the spool (#3398). The notice
+    // names the stage that failed and holds no error text. The cause is in the log (#4217, #3507).
+    result.map_err(|failure| {
+        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        failure.error
     })
+}
+
+/// The notices of the stages of a consolidation run. Each names the part that failed, so the fix
+/// points at that part (#4217).
+const CONFIG_NOTICE: &str = "llmenv: memory consolidation cannot start, because the config, the \
+     memory backend entry, or the project cannot be read. Fix: run `llmenv doctor` to check the \
+     config and the working directory. The cause is in the llmenv log.";
+const STATE_NOTICE: &str = "llmenv: memory consolidation cannot take its lock. Fix: check that \
+     the state folder is writable. The cause is in the llmenv log.";
+const RUNTIME_NOTICE: &str = "llmenv: memory consolidation cannot start its runtime. Fix: run \
+     `llmenv doctor` to check the llmenv installation. The cause is in the llmenv log.";
+const RUN_NOTICE: &str = "llmenv: memory consolidation failed. Fix: run `llmenv doctor` to check \
+     the memory server and the consolidation backend. The cause is in the llmenv log.";
+
+/// A failed stage: the notice for the agent, and the error for the log.
+struct Failure {
+    notice: &'static str,
+    error: anyhow::Error,
+}
+
+/// The mapper of an error of the stage with `notice`.
+fn at<E: Into<anyhow::Error>>(notice: &'static str) -> impl FnOnce(E) -> Failure {
+    move |error| Failure {
+        notice,
+        error: error.into(),
+    }
+}
+
+/// [`run_consolidation_at`] under the lock of the project of the current folder. A run that finds
+/// the lock held stops, and its checkpoint stays for a later session.
+fn run_one_per_project(
+    config_path: &std::path::Path,
+    checkpoint: &std::path::Path,
+) -> Result<(), Failure> {
+    use crate::hook_run::checkpoint::JobKind;
+    use crate::hook_run::job_lock;
+    let cwd = std::env::current_dir()
+        .map_err(|e| anyhow::anyhow!("cannot read the working directory to name the project: {e}"))
+        .map_err(at(CONFIG_NOTICE))?;
+    let lock =
+        job_lock::of_project(checkpoint, JobKind::Consolidation, &cwd).map_err(at(STATE_NOTICE))?;
+    job_lock::run_locked(&lock, JobKind::Consolidation, Some(checkpoint), || {
+        run_consolidation_at(config_path, Some(checkpoint))
+    })
+    .map_err(at(STATE_NOTICE))
+    .and_then(|ran| ran.unwrap_or(Ok(())))
 }
 
 /// Delete the checkpoint of a run that has nothing to do, such as consolidation switched off.
@@ -64,60 +114,65 @@ fn settle(checkpoint: Option<&std::path::Path>) {
 fn run_consolidation_at(
     config_path: &std::path::Path,
     checkpoint: Option<&std::path::Path>,
-) -> anyhow::Result<()> {
-    let config = crate::config::Config::load(config_path)?;
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
+) -> Result<(), Failure> {
+    let config = crate::config::Config::load(config_path).map_err(at(CONFIG_NOTICE))?;
+    let env = crate::scope::matcher::Env::detect_for_config(&config).map_err(at(CONFIG_NOTICE))?;
     let active = crate::scope::evaluate(&config, &env);
     let config_dir = config_path
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
+        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))
+        .map_err(at(CONFIG_NOTICE))?;
     // The merged list, so a bundle-declared memory entry's consolidation
     // settings count (#2355), the same as its endpoint does.
-    let merged = crate::memory::merged_memory(&config, config_dir, &active)?;
+    let merged =
+        crate::memory::merged_memory(&config, config_dir, &active).map_err(at(CONFIG_NOTICE))?;
     let Some(cc) = consolidation::active_consolidation(&merged.memory, &active.tags) else {
         settle(checkpoint);
         return Ok(());
     };
-    let url = crate::memory::memory_url(&config, config_dir, &active)?.into_url()?;
+    let url = crate::memory::memory_url(&config, config_dir, &active)
+        .and_then(|call| call.into_url())
+        .map_err(at(CONFIG_NOTICE))?;
     let cache = llmenv_mcp::mcp_client::SessionCache::for_url(&url);
     let client = McpHttpClient::new(url, CONSOLIDATION_TIMEOUT)
-        .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))?
-        .with_session_cache(cache);
+        .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))
+        .map_err(at(CONFIG_NOTICE))?
+        .with_session_cache(cache)
+        .with_recall_breaker(crate::hook_run::recall_breaker::default_path());
 
     // The parent starts this child in the session's directory, the same one the
     // scope detection above reads.
-    let cwd = std::env::current_dir().map_err(|e| {
-        anyhow::anyhow!("cannot read the working directory to name the project: {e}")
-    })?;
-    // A lookup that fails leaves the checkpoint unsettled, so the next session runs it again.
+    let cwd = std::env::current_dir()
+        .map_err(|e| anyhow::anyhow!("cannot read the working directory to name the project: {e}"))
+        .map_err(at(CONFIG_NOTICE))?;
     // The checkpoint stays unsettled on this error, so the next session retries the run.
-    let project = crate::memory::project::session_project(&cwd).map_err(|e| {
-        tracing::error!(
-            "consolidation-run: cannot name the project of {}: {e:#}",
-            cwd.display()
-        );
-        anyhow::anyhow!("consolidation-run: cannot name the project: {e:#}")
-    })?;
+    let project = crate::memory::project::session_project(&cwd)
+        .map_err(|e| e.context(format!("cannot name the project of {}", cwd.display())))
+        .map_err(at(CONFIG_NOTICE))?;
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?;
+        .build()
+        .map_err(at(RUNTIME_NOTICE))?;
     let state_dir = crate::paths::state_dir()
         .inspect_err(|e| {
-            crate::agent_notice::record_logged(format!(
+            crate::agent_notice::record_fixed_with_cause(
                 "llmenv: memory consolidation has no state folder, so it skips the duplicate \
-                 check and a rule can be stored twice: {e:#}. Fix: set HOME, or set \
-                 LLMENV_STATE_DIR to a valid absolute path."
-            ));
+                 check and a rule can be stored twice. Fix: set HOME, or set LLMENV_STATE_DIR to \
+                 a valid absolute path. The cause is in the llmenv log.",
+                e,
+            );
         })
         .ok();
-    let _result = rt.block_on(consolidation::run(
-        cc,
-        &client,
-        &project,
-        state_dir.as_deref(),
-        checkpoint,
-    ))?;
+    let _result = rt
+        .block_on(consolidation::run(
+            cc,
+            &client,
+            &project,
+            state_dir.as_deref(),
+            checkpoint,
+        ))
+        .map_err(at(RUN_NOTICE))?;
     Ok(())
 }
 
@@ -174,5 +229,65 @@ mod tests {
             file.exists(),
             "a failure a later run may fix keeps the file"
         );
+    }
+
+    /// #3913, #4040: a run stops while another run of the project holds the lock, even with a
+    /// checkpoint of its own, and its checkpoint stays for a later session.
+    #[test]
+    fn a_second_run_of_the_project_stops_and_keeps_its_checkpoint() {
+        use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+        use crate::hook_run::job_lock;
+        let dir = tempfile::tempdir().unwrap();
+        let first = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        let first = checkpoint::write(dir.path(), &first).unwrap().unwrap();
+        let second = Checkpoint::new(JobKind::Consolidation, serde_json::json!({"n": 2}), None);
+        let second = checkpoint::write(dir.path(), &second).unwrap().unwrap();
+        assert_ne!(first, second);
+        let held = job_lock::of_project(
+            &first,
+            JobKind::Consolidation,
+            &std::env::current_dir().unwrap(),
+        )
+        .unwrap();
+        let _holder = job_lock::take(&held, JobKind::Consolidation)
+            .unwrap()
+            .unwrap();
+
+        // The config is missing, so a run that did not stop would fail.
+        run_consolidation(&dir.path().join("missing.yaml"), Some(&second)).unwrap();
+
+        assert!(second.exists(), "a stopped run leaves its checkpoint");
+    }
+
+    #[test]
+    fn a_run_that_finds_the_lock_free_runs() {
+        use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+        let dir = tempfile::tempdir().unwrap();
+        let cp = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        run_consolidation(&dir.path().join("missing.yaml"), Some(&file)).unwrap_err();
+    }
+
+    /// #4217: a config that cannot be read names the config, not the memory server, and the
+    /// notice holds no part of the error.
+    #[test]
+    fn a_config_failure_names_the_config_and_holds_no_error_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("no-such-4217.yaml");
+        run_consolidation(&missing, None).unwrap_err();
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let found = notices
+            .lines()
+            .find(|line| line.contains("consolidation cannot start"));
+        assert!(found.is_some(), "no config notice: {notices}");
+        let line = found.unwrap();
+        assert!(line.contains("check the config"), "{line}");
+        assert!(!line.contains("memory server"), "{line}");
+        for part in ["no-such-4217", "No such file", "os error"] {
+            assert!(
+                !line.contains(part),
+                "no part of the error ({part}): {line}"
+            );
+        }
     }
 }

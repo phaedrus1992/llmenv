@@ -3,14 +3,17 @@ use super::*;
 #[test]
 fn update_refuses_done_on_an_open_task() {
     let dir = tmp();
-    // Seed a task via the same create path.
-    handle_inner(
-        "TaskCreate",
-        Some(&json!({ "subject": "ship it" })),
-        dir.path(),
-        PROJECT,
-    );
-    let slug = task::list_tasks(dir.path())[0].slug.clone();
+    // Seed two tasks via the same create path. The second is queued behind the first, so its
+    // start is refused, and so is the close (#4253).
+    for subject in ["first step", "ship it"] {
+        handle_inner(
+            "TaskCreate",
+            Some(&json!({ "subject": subject })),
+            dir.path(),
+            PROJECT,
+        );
+    }
+    let slug = "ship-it".to_owned();
 
     let out = handle_inner(
         "TaskUpdate",
@@ -20,10 +23,13 @@ fn update_refuses_done_on_an_open_task() {
     );
     assert!(out.starts_with("__DENY__:"), "{out}");
     assert!(
-        out.contains("never started") && out.contains("llmenv task start"),
+        out.contains("never started") && out.contains("llmenv task done"),
         "open -> done must be refused with the fix (#2416): {out}"
     );
-    let t = &task::list_tasks(dir.path())[0];
+    let t = task::list_tasks(dir.path())
+        .into_iter()
+        .find(|t| t.slug == slug)
+        .expect("the task exists");
     assert_eq!(
         t.state,
         task::TaskState::Open,
@@ -155,12 +161,15 @@ fn update_with_a_note_saves_it_on_the_resolved_task() {
 #[test]
 fn a_refused_update_says_where_its_note_went() {
     let dir = tmp();
-    handle_inner(
-        "TaskCreate",
-        Some(&json!({ "subject": "never begun" })),
-        dir.path(),
-        PROJECT,
-    );
+    // The second task is queued behind the first, so its close is refused (#4253).
+    for subject in ["head step", "never begun"] {
+        handle_inner(
+            "TaskCreate",
+            Some(&json!({ "subject": subject })),
+            dir.path(),
+            PROJECT,
+        );
+    }
     let out = handle_inner(
         "TaskUpdate",
         Some(&json!({ "taskId": "never-begun", "status": "completed", "description": "why" })),

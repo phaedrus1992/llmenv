@@ -11,6 +11,26 @@ pub use llmenv_paths::{
     write_user_file_atomic,
 };
 
+/// Folders and files that a tool writes beside the files of a skill. A copy or a walk of a skill
+/// folder leaves them out at every depth, so no adapter cache holds them, the owned set does not
+/// count them, and the cache key does not change when a tool rewrites them (#4198).
+const TOOL_OUTPUT_NAMES: [&str; 7] = [
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".hypothesis",
+    ".coverage",
+    ".tmp",
+];
+
+/// Whether `name` is the exact, case-sensitive name of a tool output entry. A name that is not
+/// UTF-8 is not one.
+pub(crate) fn is_tool_output_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| TOOL_OUTPUT_NAMES.contains(&name))
+}
+
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod tests {

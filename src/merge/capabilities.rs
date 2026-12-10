@@ -22,7 +22,9 @@ use crate::config::{
 use crate::merge::precedence::{highest_precedence, merge_native_feature, resolve_per_key};
 use crate::util::dedup;
 
+mod permission_scalars;
 mod preset_rules;
+use permission_scalars::merge_permission_scalars;
 use preset_rules::{safe_readonly_allow_rules_for, safe_readonly_deny_rules_for};
 
 /// A single source of capability fragments. `precedence` encodes scope rank
@@ -121,9 +123,7 @@ pub fn merge_capabilities(contributors: &[CapabilityContributor]) -> anyhow::Res
         dedup(&mut rules.deny);
     }
 
-    let default_mode = highest_precedence(contributors, "default_mode", |c| {
-        c.permissions.default_mode.as_ref()
-    })?;
+    let scalars = merge_permission_scalars(contributors)?;
     let native_hooks = merge_native_feature(contributors, |c| &c.native_hooks);
     let native_plugins = merge_native_feature(contributors, |c| &c.native_plugins);
     let native_mcp = merge_native_feature(contributors, |c| &c.native_mcp);
@@ -210,11 +210,11 @@ pub fn merge_capabilities(contributors: &[CapabilityContributor]) -> anyhow::Res
 
     Ok(Capabilities {
         permissions: Permissions {
-            default_mode,
             preset,
             allow,
             ask,
             deny,
+            ..scalars
         },
         hooks,
         plugins,
@@ -267,6 +267,7 @@ mod tests {
                 command: Some(cmd.into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

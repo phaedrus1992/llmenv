@@ -1,0 +1,580 @@
+use std::path::{Path, PathBuf};
+
+use proptest::prelude::*;
+use serde_json::json;
+
+use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+use crate::hook_run::session_state::try_lock_state_file;
+use crate::session_log::Failure;
+use crate::session_log::detached::RecordPayload;
+use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
+
+use super::{
+    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
+    event_millis, pending_records, start_drainer_with,
+};
+
+/// A record call that failed, as `Recorder::record` builds one.
+fn failed(cause: &str) -> Failure {
+    Failure {
+        notice: DRAIN_FAILED_NOTICE,
+        error: anyhow::anyhow!(cause.to_string()),
+    }
+}
+
+fn event(ts: &str) -> SessionLogEvent {
+    SessionLogEvent {
+        ts: ts.to_string(),
+        kind: EventKind::Prompt,
+        scope: EventScope::AgentSession,
+        role: "user".to_string(),
+        tool_name: None,
+        tokens: None,
+        level: None,
+        content: "hello".to_string(),
+        fields: json!({}),
+        trace_fields: None,
+    }
+}
+
+/// Write one queued record with `ts`. Returns its checkpoint path.
+fn queue_at(dir: &Path, ts: &str) -> PathBuf {
+    queue_at_with_id(dir, ts, ts)
+}
+
+/// Write one queued record with `ts` and its own request id, so two records with the same time
+/// stay two jobs.
+fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBuf {
+    let payload = json!({
+        "session_id": "session-1",
+        "event": event(ts),
+        "request_id": request_id,
+    });
+    checkpoint::begin(
+        Some(dir),
+        JobKind::SessionLogRecord,
+        &payload,
+        Some("session-1"),
+    )
+    .unwrap()
+}
+
+/// Record every queued event and return their times, in the order recorded.
+fn drain_times(dir: &Path) -> (usize, Vec<String>) {
+    let mut times = Vec::new();
+    let recorded = drain_with(
+        dir,
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, payload| {
+            times.push(payload.event.ts);
+            Ok(())
+        },
+        &mut || {},
+    )
+    .unwrap();
+    (recorded, times)
+}
+
+#[test]
+fn a_drain_records_the_queue_in_event_order_and_removes_each_job() {
+    let dir = tempfile::tempdir().unwrap();
+    // Queued out of order: the drain must follow the event time, not the file name.
+    queue_at(dir.path(), "2026-12-04T04:00:02Z");
+    queue_at(dir.path(), "2026-12-04T04:00:01.500Z");
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    let (recorded, times) = drain_times(dir.path());
+
+    assert_eq!(recorded, 3);
+    assert_eq!(
+        times,
+        [
+            "2026-12-04T04:00:01Z",
+            "2026-12-04T04:00:01.500Z",
+            "2026-12-04T04:00:02Z"
+        ]
+    );
+    assert!(pending_records(dir.path()).unwrap().is_empty());
+}
+
+/// A drain that fails on the record call names the memory server. A drain that cannot read the
+/// queue names the installation and the state folder. Neither names the file sink, which this job
+/// never reads (#4216).
+#[test]
+fn a_drain_failure_names_the_stage_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    let failure = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Err(failed("the memory backend is down")),
+        &mut || {},
+    )
+    .unwrap_err();
+    assert_eq!(failure.notice, DRAIN_FAILED_NOTICE);
+    assert!(failure.notice.contains("check the memory server"));
+    assert!(!failure.notice.contains("session_log.file.path"));
+
+    // A regular file where the checkpoint folder belongs makes the queue unreadable.
+    let unreadable = tempfile::tempdir().unwrap();
+    std::fs::write(unreadable.path().join("checkpoints"), b"not a folder").unwrap();
+    let failure = drain_with(
+        unreadable.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap_err();
+    assert_eq!(failure.notice, DRAIN_STATE_NOTICE);
+    assert!(failure.notice.contains("check the llmenv installation"));
+    assert!(!failure.notice.contains("session_log.file.path"));
+}
+
+#[test]
+fn a_failed_record_keeps_its_job_and_stops_the_drain() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    queue_at(dir.path(), "2026-12-04T04:00:02Z");
+
+    let result = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Err(failed("the memory backend is down")),
+        &mut || {},
+    );
+
+    assert!(result.is_err(), "a failed record must stop the drain");
+    assert_eq!(
+        pending_records(dir.path()).unwrap().len(),
+        2,
+        "a failed record must keep its job, and the job after it"
+    );
+}
+
+#[test]
+fn an_unreadable_payload_is_dropped_and_later_events_still_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = checkpoint::begin(
+        Some(dir.path()),
+        JobKind::SessionLogRecord,
+        &json!({"not": "a record payload"}),
+        Some("session-1"),
+    )
+    .unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    let (recorded, times) = drain_times(dir.path());
+
+    assert_eq!(recorded, 1);
+    assert_eq!(times, ["2026-12-04T04:00:01Z"]);
+    assert!(
+        !broken.exists(),
+        "an unreadable payload must not block the queue"
+    );
+}
+
+#[test]
+fn an_event_queued_during_a_drain_is_recorded_in_the_same_run() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    let state = dir.path().to_path_buf();
+    let mut times = Vec::new();
+
+    let recorded = drain_with(
+        &state,
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, payload| {
+            times.push(payload.event.ts);
+            if times.len() == 1 {
+                queue_at(&state, "2026-12-04T04:00:02Z");
+            }
+            Ok(())
+        },
+        &mut || {},
+    )
+    .unwrap();
+
+    assert_eq!(recorded, 2);
+    assert_eq!(times, ["2026-12-04T04:00:01Z", "2026-12-04T04:00:02Z"]);
+}
+
+#[test]
+fn a_job_that_fails_three_times_is_dropped_and_the_next_job_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let poison = queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    queue_at(dir.path(), "2026-12-04T04:00:02Z");
+    let mut times = Vec::new();
+    let mut record = |_checkpoint: &Checkpoint, payload: RecordPayload| {
+        if payload.event.ts == "2026-12-04T04:00:01Z" {
+            return Err(failed("the project has no memory backend"));
+        }
+        times.push(payload.event.ts.clone());
+        Ok(())
+    };
+
+    // The first failure waits for another try; the second uses the last attempt and drops the job.
+    assert!(drain_with(dir.path(), MAX_DRAIN_PER_RUN, &mut record, &mut || {}).is_err());
+    let recorded = drain_with(dir.path(), MAX_DRAIN_PER_RUN, &mut record, &mut || {}).unwrap();
+
+    assert_eq!(recorded, 1);
+    assert_eq!(times, ["2026-12-04T04:00:02Z"]);
+    assert!(!poison.exists(), "a job at its attempt cap must be dropped");
+}
+
+#[test]
+fn a_corrupt_job_file_is_removed_and_the_next_job_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let corrupt = dir
+        .path()
+        .join("checkpoints")
+        .join("session-log-record-corrupt.json");
+    std::fs::create_dir_all(corrupt.parent().unwrap()).unwrap();
+    std::fs::write(&corrupt, b"{ not json").unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    let (recorded, times) = drain_times(dir.path());
+
+    assert_eq!(recorded, 1);
+    assert_eq!(times, ["2026-12-04T04:00:01Z"]);
+    assert!(
+        !corrupt.exists(),
+        "a corrupt job must not stay in the queue"
+    );
+}
+
+#[test]
+fn a_queue_folder_that_cannot_be_read_is_an_error() {
+    // A regular file where the checkpoint folder belongs makes `read_dir` fail. An empty list
+    // there would read as "the queue is empty", which is wrong.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("checkpoints"), b"not a folder").unwrap();
+
+    let err = pending_records(dir.path()).unwrap_err();
+
+    assert!(
+        err.to_string().contains("cannot read the transcript queue"),
+        "got: {err}"
+    );
+}
+
+#[test]
+fn one_drain_stops_at_the_cap_and_leaves_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    for second in 1..=3 {
+        queue_at(dir.path(), &format!("2026-12-04T04:00:0{second}Z"));
+    }
+
+    let recorded = drain_with(
+        dir.path(),
+        1,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap();
+
+    assert_eq!(recorded, 1);
+    assert_eq!(pending_records(dir.path()).unwrap().len(), 2);
+}
+
+#[test]
+fn a_running_drainer_keeps_a_second_one_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let _held = try_lock_state_file(dir.path(), DRAIN_LOCK, "test")
+        .unwrap()
+        .unwrap();
+
+    let started = start_drainer_with(dir.path(), || Ok(()));
+
+    assert!(!started, "a second drainer must not start");
+}
+
+#[test]
+fn a_free_lock_starts_one_drainer() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = start_drainer_with(dir.path(), || Ok(()));
+    assert!(started);
+}
+
+#[test]
+fn a_queue_write_starts_one_drainer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut starts = 0;
+
+    let queued = enqueue_in(
+        Some(dir.path()),
+        "session-1",
+        &event("2026-12-04T04:00:01Z"),
+        |_| {
+            starts += 1;
+            true
+        },
+    );
+
+    assert!(queued);
+    assert_eq!(starts, 1);
+    assert_eq!(pending_records(dir.path()).unwrap().len(), 1);
+}
+
+#[test]
+fn no_state_folder_means_the_per_event_child_runs() {
+    let mut starts = 0;
+    let queued = enqueue_in(None, "session-1", &event("2026-12-04T04:00:01Z"), |_| {
+        starts += 1;
+        true
+    });
+
+    assert!(!queued, "with no state folder there is no queue");
+    assert_eq!(starts, 0);
+}
+
+#[test]
+fn an_event_time_that_does_not_parse_sorts_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let unreadable = checkpoint::begin(
+        Some(dir.path()),
+        JobKind::SessionLogRecord,
+        &json!({
+            "session_id": "session-1",
+            "event": event("not-a-time"),
+            "request_id": "x",
+        }),
+        Some("session-1"),
+    )
+    .unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    let jobs = pending_records(dir.path()).unwrap();
+    let last = jobs.last().unwrap();
+
+    assert_eq!(last.0, unreadable);
+    assert_eq!(jobs.len(), 2);
+}
+
+proptest::proptest! {
+    /// Every queued job is recorded exactly once.
+    #[test]
+    fn every_queued_job_is_recorded_exactly_once(count in 0usize..8) {
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..count {
+            queue_at_with_id(
+                dir.path(),
+                &format!("2026-12-04T04:{index:02}:00Z"),
+                &format!("id-{index}"),
+            );
+        }
+        let mut times = Vec::new();
+        let recorded = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, payload| {
+                times.push(payload.event.ts);
+                Ok(())
+            },
+            &mut || {},
+        )
+        .unwrap();
+        prop_assert_eq!(recorded, count);
+        prop_assert_eq!(times.len(), count);
+    }
+
+    /// The queue order follows the parsed event time, including timestamps whose precision
+    /// differs.
+    #[test]
+    fn pending_records_follow_the_parsed_event_time(
+        times in proptest::collection::vec((0u8..60, proptest::option::of(0u16..1000)), 0..8),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        for (index, (second, millis)) in times.iter().enumerate() {
+            let ts = match millis {
+                Some(ms) => format!("2026-12-04T04:{second:02}:00.{ms:03}Z"),
+                None => format!("2026-12-04T04:{second:02}:00Z"),
+            };
+            queue_at_with_id(dir.path(), &ts, &format!("id-{index}"));
+        }
+        let jobs = pending_records(dir.path()).unwrap();
+        let actual: Vec<i128> = jobs
+            .iter()
+            .map(|(_, checkpoint)| event_millis(checkpoint).unwrap())
+            .collect();
+        let base = i128::from(
+            "2026-12-04T04:00:00Z"
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_millisecond(),
+        );
+        let mut expected: Vec<i128> = times
+            .iter()
+            .map(|(second, millis)| {
+                base + i128::from(*second) * 60_000 + i128::from(millis.unwrap_or(0))
+            })
+            .collect();
+        expected.sort_unstable();
+        prop_assert_eq!(actual, expected);
+    }
+}
+
+/// #4217: a queued record that failed three times is removed, its work is lost, and the notice
+/// names a fix and holds no part of the error.
+#[test]
+fn a_record_that_failed_three_times_gives_a_lost_work_notice_with_a_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T04:00:09Z");
+    for _ in 0..3 {
+        let _ = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failed("cause-4217-backend-text")),
+            &mut || {},
+        );
+    }
+    assert!(!job.exists(), "the third failure removes the job");
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let found = notices
+        .lines()
+        .find(|line| line.contains("could not finish"));
+    assert!(found.is_some(), "no lost-work notice: {notices}");
+    let line = found.unwrap();
+    assert!(line.contains("work is lost"), "{line}");
+    assert!(line.contains("check the memory server"), "{line}");
+    assert!(!line.contains("cause-4217"), "no part of the error: {line}");
+}
+
+/// #4231: a record child holds the lock of its checkpoint, so the drain leaves that job to it
+/// and does not send the record twice.
+#[test]
+fn the_drain_leaves_a_job_whose_record_child_holds_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T05:00:00Z");
+    let _child = crate::hook_run::job_lock::take(
+        &crate::hook_run::job_lock::beside(&job),
+        JobKind::SessionLogRecord,
+    )
+    .unwrap()
+    .unwrap();
+    let mut calls = 0;
+
+    let recorded = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| {
+            calls += 1;
+            Ok(())
+        },
+        &mut || {},
+    )
+    .unwrap();
+
+    assert_eq!(recorded, 0);
+    assert_eq!(
+        calls, 0,
+        "the drain must not record a job that a child runs"
+    );
+    assert!(job.exists(), "the child settles the checkpoint");
+}
+
+/// A job that the drain records leaves no lock file.
+#[test]
+fn a_recorded_job_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T05:00:01Z");
+    let recorded = drain_with(
+        dir.path(),
+        MAX_DRAIN_PER_RUN,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap();
+    assert_eq!(recorded, 1);
+    assert!(!job.exists());
+    assert!(!crate::hook_run::job_lock::beside(&job).exists());
+}
+
+/// A job that a record child runs is skipped, and the jobs behind it are still recorded.
+#[test]
+fn a_busy_job_does_not_stop_the_jobs_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let busy = queue_at(dir.path(), "2026-12-04T06:00:00Z");
+    let behind = queue_at(dir.path(), "2026-12-04T06:00:01Z");
+    let _child = crate::hook_run::job_lock::take(
+        &crate::hook_run::job_lock::beside(&busy),
+        JobKind::SessionLogRecord,
+    )
+    .unwrap()
+    .unwrap();
+
+    let (recorded, times) = drain_times(dir.path());
+
+    assert_eq!(recorded, 1);
+    assert_eq!(times, ["2026-12-04T06:00:01Z"]);
+    assert!(busy.exists() && !behind.exists());
+}
+
+/// A job that is dropped after three failures leaves no lock file.
+#[test]
+fn a_job_dropped_after_three_failures_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at(dir.path(), "2026-12-04T06:00:02Z");
+    for _ in 0..3 {
+        let _ = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failed("cause-4231")),
+            &mut || {},
+        );
+    }
+    assert!(!job.exists());
+    assert!(!crate::hook_run::job_lock::beside(&job).exists());
+}
+
+/// #4226: several job files that cannot be read give one notice with the count.
+#[test]
+fn several_corrupt_job_files_give_one_notice_with_the_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = checkpoint::dir_path(dir.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    for n in 0..3 {
+        std::fs::write(
+            folder.join(format!("corrupt-4226-{n}.json")),
+            "{ not json cause-4226",
+        )
+        .unwrap();
+    }
+    pending_records(dir.path()).unwrap();
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("corrupt-4226-"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{notices}");
+    assert!(
+        ours[0].contains("removed 3 queued session log records"),
+        "{}",
+        ours[0]
+    );
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+    assert!(
+        !ours[0].contains("cause-4226"),
+        "no error text: {}",
+        ours[0]
+    );
+}
+
+/// #4233: a drain child that does not start gives a fixed notice, and none of the error.
+#[test]
+fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let started = start_drainer_with(dir.path(), || {
+        Err(anyhow::anyhow!("spawn cause-4233 /another/project"))
+    });
+
+    assert!(!started);
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("the transcript queue drain did not start"))
+        .collect();
+    assert!(!ours.is_empty(), "{notices}");
+    assert!(ours.iter().all(|l| !l.contains("cause-4233")), "{ours:?}");
+    assert!(ours.iter().all(|l| l.contains("Fix:")), "{ours:?}");
+}
