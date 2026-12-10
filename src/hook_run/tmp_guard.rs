@@ -9,6 +9,7 @@
 
 use crate::hook_run::shell_split::{nesting_reason, program, program_words, shell_segments};
 use crate::hook_run::shell_tool::{SHELL_TOOLS, is_shell_tool};
+use redirects::{redirect_target, space_redirects};
 use shell_writers::UNCHECKABLE;
 
 /// The tools that write a file by path. Each takes the path in `tool_input`.
@@ -277,36 +278,6 @@ fn pushd_destination<'a>(program: &str, args: &[&'a str]) -> Option<Option<&'a s
     (program == "pushd").then(|| args.iter().find(|arg| !arg.starts_with('-')).copied())
 }
 
-/// `command` with a space on each side of every unquoted `>`, so `echo hi>/tmp/x` reads
-/// as `echo hi > /tmp/x`. The splitter keeps `hi>/tmp/x` as one word, and a redirect is then not
-/// seen. A `>` inside quotes stays as it is.
-fn space_redirects(command: &str) -> String {
-    let mut out = String::with_capacity(command.len() + 8);
-    let mut quote: Option<char> = None;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some(q), c) if c == q => {
-                quote = None;
-                out.push(c);
-            }
-            (Some('\''), c) => out.push(c),
-            (_, '\\') => {
-                out.push(c);
-                out.extend(chars.next());
-            }
-            (Some(_), c) => out.push(c),
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                out.push(c);
-            }
-            (None, '>') => out.push_str(" > "),
-            (None, c) => out.push(c),
-        }
-    }
-    out
-}
-
 /// The paths that one command segment writes: redirect targets, and the operands of the commands
 /// that write. `next` is the first word of the segment after this one.
 fn written_paths<'a>(words: &'a [String], next: Option<&'a str>) -> Vec<String> {
@@ -424,28 +395,6 @@ fn target_value_missing(args: &[&str]) -> bool {
     })
 }
 
-/// The target of the redirect that starts at `words[i]`: `>x`, `2>x`, `>>x`, `&>x` (the `&` has
-/// split the segment already), `>|x`, or a `>` word with the target in the next word.
-fn redirect_target<'a>(words: &'a [String], i: usize, next: Option<&'a str>) -> Option<&'a str> {
-    let word = words
-        .get(i)?
-        .trim_start_matches(|c: char| c.is_ascii_digit());
-    let rest = word.strip_prefix('>')?;
-    let rest = rest.strip_prefix(['>', '|', '&']).unwrap_or(rest);
-    if rest.is_empty() {
-        // A `>` with no target word writes to a target that the splitter hoisted out, such as a
-        // command substitution, or the command is not valid. Either way it cannot be checked.
-        return Some(
-            words
-                .get(i + 1)
-                .map(String::as_str)
-                .or(next)
-                .unwrap_or(UNCHECKABLE),
-        );
-    }
-    Some(rest)
-}
-
 /// Every operand of a command that writes all of them. An option with an attached value, such as
 /// `--tmpdir=/tmp`, gives the value. `touch -r FILE` reads `FILE`, so that value is skipped.
 fn all_operands<'a>(name: &str, args: &[&'a str]) -> Vec<&'a str> {
@@ -553,12 +502,17 @@ fn is_tmp_path(path: &str) -> bool {
     })
 }
 
+mod redirects;
 mod shell_writers;
 mod writers;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod redirect_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

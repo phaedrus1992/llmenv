@@ -43,8 +43,23 @@ fn split_at_depth(command: &str, depth: usize) -> Result<String, NestingTooDeep>
     let mut segment_start = 0;
     let mut chars = command.chars().peekable();
     let (mut single, mut double) = (false, false);
+    // Whether the last character was a `>` outside quotes and escapes (#4305).
+    let mut after_gt = false;
     while let Some(c) = chars.next() {
         let top = !single && !double;
+        let prev_gt = std::mem::take(&mut after_gt);
+        if let Some(substitution) = read_substitution(c, &mut chars, (single, double), depth)? {
+            match substitution {
+                Substitution::Hoisted(inner) => hoisted.push_str(&part(&inner)),
+                Substitution::InPlace(inner) => {
+                    out.insert_str(segment_start, &hoisted);
+                    hoisted.clear();
+                    out.push_str(&part(&inner));
+                    segment_start = out.len();
+                }
+            }
+            continue;
+        }
         match c {
             '\'' if !double => single = !single,
             '"' if !single => double = !double,
@@ -52,34 +67,10 @@ fn split_at_depth(command: &str, depth: usize) -> Result<String, NestingTooDeep>
             // `shell_segments`, so both passes agree on quote state.
             '\\' if !single => {
                 out.push(c);
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
+                out.extend(chars.next());
                 continue;
             }
-            '$' if !single && chars.peek() == Some(&'(') => {
-                chars.next();
-                let inner = split_at_depth(&take_until_close(&mut chars), depth + 1)?;
-                hoisted.push_str(&part(&inner));
-                continue;
-            }
-            '`' if !single => {
-                let inner: String = chars.by_ref().take_while(|&c| c != '`').collect();
-                hoisted.push_str(&part(&split_at_depth(&inner, depth + 1)?));
-                continue;
-            }
-            // Process substitution, `<(...)` and `>(...)`. Inside double quotes it is literal.
-            // Bash runs it alongside its command, not before it, so it stays in place (#2544).
-            '<' | '>' if !single && !double && chars.peek() == Some(&'(') => {
-                chars.next();
-                let inner = split_at_depth(&take_until_close(&mut chars), depth + 1)?;
-                out.insert_str(segment_start, &hoisted);
-                hoisted.clear();
-                out.push_str(&part(&inner));
-                segment_start = out.len();
-                continue;
-            }
-            ';' | '|' | '&' | '\n' if top => {
+            ';' | '|' | '&' | '\n' if top && !is_descriptor_copy(c, prev_gt) => {
                 out.insert_str(segment_start, &hoisted);
                 hoisted.clear();
                 out.push(c);
@@ -88,10 +79,19 @@ fn split_at_depth(command: &str, depth: usize) -> Result<String, NestingTooDeep>
             }
             _ => {}
         }
+        after_gt = c == '>' && top;
         out.push(c);
     }
     out.insert_str(segment_start, &hoisted);
     Ok(out)
+}
+
+/// Whether the `&` after `prev_gt` is the second character of `>&`, a descriptor copy such as
+/// `2>&1`. That pair is one redirect operator, so it does not end the command. Without this, `2>&1`
+/// splits into `2 >` and `1`, and the `1` reads as a file. `prev_gt` is set only for a `>` that is
+/// not quoted or escaped, because a literal `>` is text and its `&` still ends the command (#4305).
+fn is_descriptor_copy(c: char, prev_gt: bool) -> bool {
+    c == '&' && prev_gt
 }
 
 /// Whether `command` ends with a substitution and nothing after it, as in `ls && $(cd /x)`. The
@@ -106,12 +106,6 @@ pub(super) fn ends_with_substitution(command: &str) -> Result<bool, NestingTooDe
         return Ok(false);
     }
     Ok(split_at_depth(command, 0)?.trim_end().ends_with(';'))
-}
-
-/// One substitution as a `;`-terminated part. The `;` on each side is a segment boundary for
-/// the splitter. The part sits outside any quote, because it goes at a segment start.
-fn part(inner: &str) -> String {
-    format!(";{inner};")
 }
 
 /// Split `command` into segments at the shell operators `;`, `|`, `&`, and a newline, and each
@@ -198,7 +192,10 @@ fn split_words(command: &str) -> Vec<Vec<String>> {
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
     let mut chars = command.chars();
+    // Whether the last character was a `>` outside quotes and escapes (#4305).
+    let mut after_gt = false;
     while let Some(c) = chars.next() {
+        let prev_gt = std::mem::take(&mut after_gt);
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
             (Some('"'), '\\') => {
@@ -216,14 +213,17 @@ fn split_words(command: &str) -> Vec<Vec<String>> {
                     word.get_or_insert_default().push(next);
                 }
             }
-            (None, ';' | '|' | '&' | '\n') => {
+            (None, ';' | '|' | '&' | '\n') if !is_descriptor_copy(c, prev_gt) => {
                 words.extend(word.take());
                 if !words.is_empty() {
                     segments.push(std::mem::take(&mut words));
                 }
             }
             (None, c) if c.is_whitespace() => words.extend(word.take()),
-            (None, c) => word.get_or_insert_default().push(c),
+            (None, c) => {
+                word.get_or_insert_default().push(c);
+                after_gt = c == '>';
+            }
         }
     }
     words.extend(word.take());
@@ -239,7 +239,13 @@ pub(super) fn program(word: &str) -> &str {
 }
 
 mod scan;
+mod subcommands;
+mod substitution;
+#[cfg(test)]
 pub(super) use scan::take_until_close;
+pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
+use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
+use substitution::{Substitution, part, read_substitution};
 mod wrappers;
 use wrappers::WRAPPERS;
 
@@ -335,70 +341,6 @@ fn takes_value(word: &str, value_opts: &[&str]) -> bool {
             .chars()
             .last()
             .is_some_and(|last| value_opts.contains(&format!("-{last}").as_str())),
-        _ => false,
-    }
-}
-
-/// Whether one segment starts a commit or a pull request.
-/// The first two subcommand words of a `gh` call. A `-R` or `--repo` value is skipped with its flag.
-fn gh_subcommands<'a>(tail: &[&'a str]) -> Vec<&'a str> {
-    let mut iter = tail.iter();
-    let mut subcommands: Vec<&str> = Vec::new();
-    while let Some(word) = iter.next() {
-        match *word {
-            "-R" | "--repo" => {
-                iter.next();
-            }
-            w if w.starts_with('-') => {}
-            w => subcommands.push(w),
-        }
-        if subcommands.len() == 2 {
-            break;
-        }
-    }
-    subcommands
-}
-
-/// The global options of `git` that take a value in the next word, before the subcommand. `-C`
-/// is separate, because it also moves the working folder.
-pub(crate) const GIT_GLOBAL_VALUE_OPTIONS: [&str; 8] = [
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--exec-path",
-    "--config-env",
-    "--attr-source",
-    "--super-prefix",
-];
-
-/// The first subcommand word of a `git` call. The value of a global option is skipped with its
-/// flag, so `git --namespace x commit` still names `commit`.
-fn git_subcommand<'a>(tail: &[&'a str]) -> Option<&'a str> {
-    let mut iter = tail.iter();
-    while let Some(word) = iter.next() {
-        match *word {
-            "-C" => {
-                iter.next();
-            }
-            w if GIT_GLOBAL_VALUE_OPTIONS.contains(&w) => {
-                iter.next();
-            }
-            w if w.starts_with('-') => {}
-            w => return Some(w),
-        }
-    }
-    None
-}
-
-fn starts_commit_or_pr(words: &[String]) -> bool {
-    let words = program_words(words);
-    let Some((first, tail)) = words.split_first() else {
-        return false;
-    };
-    match program(first) {
-        "gh" => gh_subcommands(tail) == ["pr", "create"],
-        "git" => git_subcommand(tail) == Some("commit"),
         _ => false,
     }
 }
