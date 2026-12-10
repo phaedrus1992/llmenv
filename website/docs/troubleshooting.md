@@ -491,9 +491,11 @@ A link or a folder in `notice_spool/` is removed unread.
   The notice names the installation, the config, and the state folder instead when the record job
   cannot start, cannot read its input, or cannot load the config.
   The file sink is not involved in any of these cases.
-  (changed in v3.15.0) The notice is shown once per outage. Later failures in the same outage add no
-  notice, and their cause stays in the llmenv log. A transcript that ICM reports as gone loses its
-  link, and the next session start creates a new transcript.
+  (changed in v3.15.0) Each session gets the notice of each kind once, until one of its records succeeds.
+  Later failures of the same kind add no notice, and their cause stays in the llmenv log.
+  (changed in v3.15.0) A transcript that ICM no longer holds loses its link,
+  and the agent gets the notice `the ICM transcript of this session no longer exists`.
+  The next session start creates a new transcript.
 - `memory consolidation failed`, `memory consolidation cannot start`, `memory consolidation cannot take its lock`,
   and `memory consolidation cannot start its runtime` — the consolidation job at session end failed.
   (changed in v3.15.0) Each notice names the part that failed and the fix for that part, and holds no error text.
