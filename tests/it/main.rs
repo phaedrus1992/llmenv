@@ -23,6 +23,7 @@ mod docs_sync;
 mod doctor_cache_dir_owner_only;
 mod doctor_mcp_servers;
 mod doctor_network_scope_orphan;
+mod doctor_replay_jobs;
 mod doctor_version_skew;
 mod edit_supervision;
 mod engine_capabilities_coverage;
