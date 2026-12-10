@@ -33,17 +33,17 @@ Every modeled feature has **both** of these:
    `capabilities:`: `native_permissions`, `native_hooks`, `native_plugins`,
    `native_mcp`, `native_model_providers`.
 
-(added in v3.14.2) A `native_hooks` entry that repeats a hook that llmenv renders replaces it.
+(added in v3.15.0) A `native_hooks` entry that repeats a hook that llmenv renders replaces it.
 Two entries are the same hook when they are equal except for `timeout`, `onFailure`, and `name`.
 A key such as `if`, `async`, or `type` makes a second hook.
 The hook is written once, with the keys of the `native_hooks` entry, on Claude Code and on Crush.
 When the rendered hook has `onFailure: block` and the entry has no `onFailure`, the hook keeps `block`.
-(added in v3.14.2) The opencode hook table keeps one entry for the same event, matcher, and command.
+(added in v3.15.0) The opencode hook table keeps one entry for the same event, matcher, and command.
 A matcher that is missing, empty, or `*` selects every call, so those three are one matcher.
 The first entry decides the timeout.
 When a repeat is fail-closed, the kept entry fails closed and takes the longer timeout.
 This covers a hook from the config, a hook from a plugin `hooks.json`, and the built-in hooks.
-(changed in v3.14.2) A `timeout` in seconds on a hook of a plugin `hooks.json` reaches the opencode hook table.
+(changed in v3.15.0) A `timeout` in seconds on a hook of a plugin `hooks.json` reaches the opencode hook table.
 Before, that hook ran with the default timeout.
 A `timeout` that is not a whole number of seconds is ignored with a warning.
 On Claude Code, a hook that you wrote by hand in `settings.json` is replaced on the next render when llmenv renders a hook with the same event, matcher, and commands in another shape.
@@ -249,7 +249,7 @@ See [Which hooks each engine supports](#which-hooks-each-engine-supports) for th
 | `PostToolUseFailure` | yes | yes (added in v3.14.0) | no |
 | `PostToolBatch`, `SubagentStart` | yes | yes (added in v3.14.0) | no |
 | `PostModelSwitch` | yes | yes (added in v3.14.0) | no |
-| `PermissionRequest`, `PermissionDenied` | yes (added in v3.14.2) | no | no |
+| `PermissionRequest`, `PermissionDenied` | yes (added in v3.15.0) | no | no |
 
 An event that an engine does not support is dropped with a warning on opencode and is a hard error on Crush.
 Crush runs only `command`-kind `PreToolUse` handlers.
@@ -282,7 +282,7 @@ materialized inside the llmenv cache directory.
 |--------------------------------|---------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
 | `OPENCODE_CONFIG_DIR`          | `<cache>` (the directory holding `opencode.json`) | opencode reads `opencode.json`, `AGENTS.md`, `service.json`, and the `plugin/` folder from here                  |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1`                                               | opencode does not load skills from `~/.claude` or a project `.claude` folder (added in v3.13.0)                  |
-| `TMPDIR`, `TMP`, `TEMP`        | `<llmenv state>/tmp`                              | temp files of every engine stay in llmenv's state folder (changed in v3.14.2)                                    |
+| `TMPDIR`, `TMP`, `TEMP`        | `<llmenv state>/tmp`                              | temp files of every engine stay in llmenv's state folder (changed in v3.15.0)                                    |
 
 `CRUSH_GLOBAL_CONFIG` and `CLAUDE_CONFIG_DIR` use separate namespaces and can
 coexist in a single shell session without conflict.
@@ -296,7 +296,7 @@ coexist in a single shell session without conflict.
 | Permission booleans (`deny_instead_of_prompting`, `block_writes_outside_working_directories`, `block_reads_outside_working_directories`) | **Not rendered** | Claude Code only. `llmenv doctor` and `llmenv export` warn when one is set and Crush is active (added in v3.15.0) |
 | `permissions.default_mode` | **Not rendered** | Claude Code only. Crush has no default mode. `llmenv doctor` and `llmenv export` warn when it is set and Crush is active (added in v3.15.0) |
 | Permissions (`deny`, unscoped) | Supported | Rendered to `options.disabled_tools`, which removes the tool from the agent (added in v3.14.0). A deny on `Edit` also disables `multiedit`, and a deny on `WebFetch` also disables `agentic_fetch`. A deny on `Write` withholds the `edit` and `multiedit` grants, because they also create files. `native_permissions.crush.deny` entries are added to `disabled_tools`. A `native.crush` fragment may not set `options.disabled_tools`, and llmenv rejects it. A `pattern`/`paths`-scoped deny is not rendered and is logged. The tool is withheld from `allowed_tools`, so it prompts. |
-| Hooks — `PreToolUse` | Supported | `command`-kind handlers only. llmenv's own guards also run on every tool call: the adapter registers `llmenv hook-run --engine crush pre_tool_use`, and hook-run maps Crush's tool names (`bash`, `view`) to neutral names (`Bash`, `Read`) before the guards match (added in v3.14.0). The tmp guard also reads `download`, `lsp_replace_symbol`, and `lsp_rename`, and resolves a relative path against the session's working folder (added in v3.14.2, [#4057](https://github.com/phaedrus1992/llmenv/issues/4057)). The config guard warns a write inside the managed cache (added in v3.14.2, [#4211](https://github.com/phaedrus1992/llmenv/issues/4211)). A Crush tool with no neutral name, such as `agentic_fetch`, gets no llmenv guard. |
+| Hooks — `PreToolUse` | Supported | `command`-kind handlers only. llmenv's own guards also run on every tool call: the adapter registers `llmenv hook-run --engine crush pre_tool_use`, and hook-run maps Crush's tool names (`bash`, `view`) to neutral names (`Bash`, `Read`) before the guards match (added in v3.14.0). The tmp guard also reads `download`, `lsp_replace_symbol`, and `lsp_rename`, and resolves a relative path against the session's working folder (added in v3.15.0, [#4057](https://github.com/phaedrus1992/llmenv/issues/4057)). The config guard warns a write inside the managed cache (added in v3.15.0, [#4211](https://github.com/phaedrus1992/llmenv/issues/4211)). A Crush tool with no neutral name, such as `agentic_fetch`, gets no llmenv guard. |
 | Bundle env (`capabilities.env`) | Supported | Rendered to the top-level `env` key (added in v3.14.0). Crush expands each value as a shell word at startup, so llmenv escapes `\\`, `$`, and backticks. Crush reads each value literally, as the other engines do. Crush before v0.88.0 ignores the key. |
 | Hooks — other events | **Hard error** | Crush supports only `PreToolUse`; any other event in config is an error |
 | Hooks — `mcp_tool` kind | **Hard error** | No Crush equivalent; use `command`-kind instead |

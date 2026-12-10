@@ -139,7 +139,7 @@ Four token-efficiency checks also changed in v3.12.0:
   `ENABLE_PROMPT_CACHING_1H`. When neither is set, it prints an info line instead of a warning:
   subscription plans get the 1-hour TTL on the main conversation without any variable.
 
-## Claude Code before 2.1.334 ignores CLAUDE_CONFIG_DIR (added in v3.14.2)
+## Claude Code before 2.1.334 ignores CLAUDE_CONFIG_DIR (added in v3.15.0)
 
 Before Claude Code 2.1.334, `/memory` and `/statusline` ignore `CLAUDE_CONFIG_DIR`.
 An edit made there lands in `~/.claude`, which llmenv does not manage, and the managed settings ignore it.
@@ -168,9 +168,9 @@ Each session start prints one notice with the number of jobs that gave up, not o
 The same holds for the jobs that could not be saved or started again,
 and for the jobs that llmenv removes because they can never run again.
 Each kind gives one notice with the count and the first cause.
-The path and cause of every job are in the llmenv log (changed in v3.14.2).
+The path and cause of every job are in the llmenv log (changed in v3.15.0).
 The inherit pass gives one notice for all the destinations that are symlinks, with the count and the first path.
-(added in v3.14.2) Each job holds a lock file while it runs, so a second job on the same work stops at once.
+(added in v3.15.0) Each job holds a lock file while it runs, so a second job on the same work stops at once.
 The store job and the transcript record job lock a file beside their checkpoint.
 So a restarted job does not run beside a slow first job.
 The transcript drain takes the lock of a queued record before it sends the record.
@@ -178,14 +178,14 @@ So it leaves a job to a record job that runs the same checkpoint, and records th
 The consolidation job locks one file for the project name, the same from a subfolder or a worktree.
 So two sessions that end in one project run one consolidation at a time.
 A job that stops leaves its checkpoint, and a later session starts it again.
-(added in v3.14.2) A resume takes the same lock before it counts an attempt.
+(added in v3.15.0) A resume takes the same lock before it counts an attempt.
 It leaves a job alone that holds the lock.
 It does not write back the checkpoint of a job that finished while the resume ran.
 When the job that holds the lock has run past its time limit, the stopped job gives one notice with the process id to stop.
 A job that stops gives back the attempt that started it, so a busy lock never makes a job give up.
 A store job or a record job removes its lock file when it finishes.
 llmenv removes the lock files that no job has taken for 7 days.
-(added in v3.14.2) To run the jobs that gave up again, run `llmenv doctor --replay-jobs`.
+(added in v3.15.0) To run the jobs that gave up again, run `llmenv doctor --replay-jobs`.
 It sets the attempt count of each such job back to zero and writes its file again, so the 7 days start over.
 Then each session start resumes up to 20 jobs, and each job runs up to 3 more times.
 Fix the cause first, such as a stuck memory server, or the jobs give up again.
@@ -200,7 +200,7 @@ The error never prints a value from the file.
 It also prints what `claude auth status` reports for that folder: `loggedIn` and `configDirectory`.
 A `configDirectory` that is not the temporary folder means that Claude Code wrote the login somewhere else.
 Report the full error in the issue for this failure (#3997), with the output of `claude --version`.
-(changed in v3.14.2) Claude Code 2.1.339 names the account id `accountUuid` in `oauthAccount`.
+(changed in v3.15.0) Claude Code 2.1.339 names the account id `accountUuid` in `oauthAccount`.
 Older builds named it `id`.
 llmenv reads both, and the new name wins when a file holds both.
 Before this change, `llmenv login` failed with this error on Claude Code 2.1.339.
@@ -407,7 +407,7 @@ A memory server that is slow or down costs each hook a timeout.
 After three failed recall calls in a row, hooks skip recall for five minutes, and one notice names the cause.
 A session start also shares a five-second budget across its recall calls.
 A call past the budget is cut, and the agent sees a notice that says the budget ran out.
-(added in v3.14.2) A prompt and a subagent start share a three-second budget in the same way.
+(added in v3.15.0) A prompt and a subagent start share a three-second budget in the same way.
 A call that the budget cuts off counts as a failed call for the skip,
 so a server that is always too slow starts the skip too.
 A call that starts after the budget ran out never reaches the server, and it does not count.
@@ -423,7 +423,7 @@ A hook's stderr never reaches the agent, so llmenv puts a short notice in the ho
 it drops something the agent depends on.
 Each notice starts with `llmenv:` and appears once per hook run.
 
-(added in v3.14.2) A pass that works many items gives one notice with the count and the first item.
+(added in v3.15.0) A pass that works many items gives one notice with the count and the first item.
 It does not give one notice for each item.
 This covers the clean-up of the state folder and the read of the tasks folder.
 It covers the queued transcript files that cannot be read.
@@ -491,15 +491,18 @@ A link or a folder in `notice_spool/` is removed unread.
   The notice names the installation, the config, and the state folder instead when the record job
   cannot start, cannot read its input, or cannot load the config.
   The file sink is not involved in any of these cases.
+  (changed in v3.15.0) The notice is shown once per outage. Later failures in the same outage add no
+  notice, and their cause stays in the llmenv log. A transcript that ICM reports as gone loses its
+  link, and the next session start creates a new transcript.
 - `memory consolidation failed`, `memory consolidation cannot start`, `memory consolidation cannot take its lock`,
   and `memory consolidation cannot start its runtime` — the consolidation job at session end failed.
-  (changed in v3.14.2) Each notice names the part that failed and the fix for that part, and holds no error text.
+  (changed in v3.15.0) Each notice names the part that failed and the fix for that part, and holds no error text.
   The cause is in the llmenv log.
   A step that only touches the checkpoint file, such as `consolidation cannot update its checkpoint`, names the state folder.
-  (changed in v3.14.2) The recall, the recall reply, and the model call of a run each have their own notice.
+  (changed in v3.15.0) The recall, the recall reply, and the model call of a run each have their own notice.
 - `the transcript queue drain did not start`, `a job checkpoint is not written`, `the code index job failed`,
   and the notices for the code index result file and for a checkpoint that stays.
-  (changed in v3.14.2) A detached job writes a fixed text that names the part that failed.
+  (changed in v3.15.0) A detached job writes a fixed text that names the part that failed.
   It holds no error text, because another project can read it.
   The cause is in the llmenv log.
   The code index job names its lock or checkpoint file when it cannot use one.
@@ -507,7 +510,7 @@ A link or a folder in `notice_spool/` is removed unread.
   The notice for jobs that gave up names the kinds of job.
 - `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
   llmenv removed it, and its work is lost.
-  (added in v3.14.2) Run `llmenv doctor` to check the memory server and the state folder.
+  (added in v3.15.0) Run `llmenv doctor` to check the memory server and the state folder.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —
   a file in `notice_spool/` is broken. Remove the file.
@@ -552,7 +555,7 @@ These notices come from the hook itself (added in v3.14.0):
 - `the activity time of session <id> is not` saved — the task change is saved, but the session can
   look idle. Run `llmenv task session show`.
 
-These notices come from the hook itself (added in v3.14.2):
+These notices come from the hook itself (added in v3.15.0):
 
 - `the shared MCP session file <path> cannot be read`, `was not saved`, or `cannot be deleted` — hooks open
   their own session with the memory server, which costs a round trip each.

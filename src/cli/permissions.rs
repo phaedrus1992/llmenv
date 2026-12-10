@@ -186,7 +186,7 @@ fn render(summary: &Summary, path: &Path) -> String {
     let mut out = if summary.groups.is_empty() {
         format!(
             "No permission events in {}. The log records them when a session-log sink is on, its \
-             level includes info, and the settings were rendered by llmenv 3.14.2 or later.\n",
+             level includes info, and the settings were rendered by llmenv 3.15.0 or later.\n",
             path.display()
         )
     } else {
