@@ -59,7 +59,7 @@ pub fn mark_delivering() {
 /// that spools. The status line and `llmenv task` commands do not, so a notice that they raise is
 /// gone at exit (#4229).
 #[must_use]
-pub fn delivers() -> bool {
+pub(crate) fn delivers() -> bool {
     DELIVERING.load(std::sync::atomic::Ordering::SeqCst) || spool::active()
 }
 
