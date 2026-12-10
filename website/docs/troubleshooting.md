@@ -511,6 +511,7 @@ A link or a folder in `notice_spool/` is removed unread.
   It names `codebase-memory-mcp` when the indexer fails.
   The notice for jobs that gave up names the kinds of job.
 - `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
+  (changed in v3.15.0) A timeout, a refused connection, or a skip by the write breaker is not one of the three failures.
   llmenv removed it, and its work is lost.
   (added in v3.15.0) Run `llmenv doctor` to check the memory server and the state folder.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.

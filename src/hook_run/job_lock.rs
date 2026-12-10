@@ -231,7 +231,7 @@ pub(crate) fn remove_if_finished(checkpoint: &Path) {
 /// Undo the attempt that a resume counted for a job that stopped on a held lock. The job did not
 /// run, so it must not move toward the limit of attempts. A checkpoint that cannot be changed is
 /// logged, and the job keeps the attempt.
-fn give_back_attempt(checkpoint: &Path) {
+pub(crate) fn give_back_attempt(checkpoint: &Path) {
     let result = crate::hook_run::checkpoint::update(checkpoint, |cp| {
         cp.attempts = cp.attempts.saturating_sub(1);
     });

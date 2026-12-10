@@ -55,6 +55,13 @@ impl JobKind {
         self != Self::CbmIndex
     }
 
+    /// Whether a queue drainer owns the job. The drainer paces the jobs, counts their failures, and
+    /// keeps a job whose failure is a slow server, so a resume neither starts nor counts them
+    /// (#4338).
+    fn is_drained(self) -> bool {
+        self == Self::SessionLogRecord
+    }
+
     /// Seconds a healthy job can run: its longest timeout plus a margin. The cbm indexer has no
     /// timeout, so it gets half an hour; the upstream benchmark for a very large repository is
     /// about three minutes.
@@ -267,6 +274,7 @@ pub(crate) fn resume_pending(
         return 0;
     };
     let mut resumed = 0;
+    let mut drain_started = false;
     let (mut gave_up, mut waiting) = (Vec::new(), 0);
     let mut dropped = DroppedJobs::new();
     let mut failed = RestartFailures::new();
@@ -279,6 +287,15 @@ pub(crate) fn resume_pending(
         }
         if let Some(reason) = unrunnable_reason(&checkpoint) {
             dropped.drop_job(&path, &checkpoint, &reason);
+            continue;
+        }
+        if checkpoint.kind.is_drained() {
+            // One start serves the whole queue: a second drainer exits at once on the lock.
+            if !drain_started {
+                drain_started = spawn(&checkpoint, &path)
+                    .inspect_err(|e| tracing::error!("the queue drainer did not start: {e:#}"))
+                    .is_ok();
+            }
             continue;
         }
         if checkpoint.attempts >= MAX_ATTEMPTS {
@@ -295,7 +312,7 @@ pub(crate) fn resume_pending(
         }
     }
     record_unrun_notices(&gave_up, waiting, &dir(state_dir));
-    resumed
+    resumed + usize::from(drain_started)
 }
 
 /// The jobs that could not be resumed, in two batches that each give one notice (#4197).

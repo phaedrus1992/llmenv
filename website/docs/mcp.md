@@ -694,6 +694,19 @@ A call that the budget cut before it started is not counted.
 After three failed recall calls in a row, the breaker skips recall for five minutes and prints one notice.
 The budgets are fixed, and no config key sets them.
 
+### Write breaker
+
+(added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.
+The writes are the transcript records and the stores of web memories.
+After three slow calls in a row, the breaker skips writes for five minutes and prints one notice.
+A slow call is a timeout or a refused connection.
+An error that the server sent back does not count.
+A skipped write keeps its job file in the state folder, and the transcript drain runs it later.
+The write breaker keeps its state in `write-breaker.json`, apart from the recall breaker.
+A queued record or store that fails because the server is slow keeps its attempts.
+So a long outage does not drop it after three tries.
+A session start starts the one transcript drain, and it does not start a process for each queued record.
+
 (added in v3.15.0) The hook processes of one memory server share one MCP session.
 The first process negotiates the session and saves its id in the state folder, in a file named `mcp-session-<hash>.json` that only the owner can read.
 Each later process reads the id for up to 10 minutes, so it skips the `initialize` round trip.

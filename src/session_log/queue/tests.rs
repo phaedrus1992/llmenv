@@ -578,3 +578,74 @@ fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
     assert!(ours.iter().all(|l| !l.contains("cause-4233")), "{ours:?}");
     assert!(ours.iter().all(|l| l.contains("Fix:")), "{ours:?}");
 }
+
+/// A record call that the open write breaker skipped, as `Recorder::record` builds one.
+fn skipped() -> Failure {
+    Failure {
+        notice: DRAIN_FAILED_NOTICE,
+        error: anyhow::Error::new(crate::hook_run::recall_breaker::Skipped).context("recording"),
+    }
+}
+
+/// A record call that timed out against the memory server, as `Recorder::record` builds one.
+async fn timed_out() -> Failure {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(50))
+        .build()
+        .unwrap();
+    let error = client.get(url).send().await.unwrap_err();
+    Failure {
+        notice: DRAIN_FAILED_NOTICE,
+        error: anyhow::Error::new(error).context("POST for icm_session_log_record"),
+    }
+}
+
+// #4338: a drain that the open breaker stopped is not a failure of the job, and it is quiet
+// because the breaker already told the agent.
+#[test]
+fn an_open_breaker_stops_the_drain_quietly_and_keeps_every_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    for _ in 0..5 {
+        let result = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(skipped()),
+            &mut || {},
+        );
+        assert_eq!(result.unwrap(), 0);
+    }
+
+    let jobs = pending_records(dir.path()).unwrap();
+    assert_eq!(jobs.len(), 1, "a skipped record must keep its job");
+    assert_eq!(jobs[0].1.attempts, 1, "a skip must not use an attempt");
+}
+
+// #4338: the drop after three failures is the transcript loss. A slow server is not a failure of
+// the job, so a long outage must not drop it.
+#[tokio::test]
+async fn a_slow_server_never_uses_up_the_attempts_of_a_queued_record() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    for _ in 0..5 {
+        let mut failure = Some(timed_out().await);
+        let result = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failure.take().unwrap()),
+            &mut || {},
+        );
+        assert!(
+            result.is_err(),
+            "a slow server still stops the drain with a notice"
+        );
+    }
+
+    let jobs = pending_records(dir.path()).unwrap();
+    assert_eq!(jobs.len(), 1, "a slow server must not drop the job");
+    assert_eq!(jobs[0].1.attempts, 1);
+}

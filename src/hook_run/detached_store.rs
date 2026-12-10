@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::hook_run::checkpoint;
 use crate::hook_run::idempotency::Guard;
 use crate::hook_run::mcp_client::McpHttpClient;
+use crate::hook_run::recall_breaker::write;
 
 /// Payload fields the parent adds for idempotency (#2397). The child removes them before the ICM
 /// call, since they are not arguments of `icm_memory_store`.
@@ -80,9 +81,12 @@ fn run_icm_store_with(
     match &result {
         // A payload that does not parse cannot succeed on a retry, so its checkpoint goes too.
         Ok(()) => checkpoint::finish(checkpoint),
-        Err(_) => {
+        Err(e) => {
             if unparseable {
                 checkpoint::finish(checkpoint);
+            } else if let Some(path) = checkpoint.filter(|_| write::is_transient(e)) {
+                // The resume counted an attempt for this run. A slow server did not use it up.
+                crate::hook_run::job_lock::give_back_attempt(path);
             }
         }
     }
@@ -142,7 +146,12 @@ async fn store_once(
     if !id.is_empty() {
         args["keywords"] = serde_json::json!([format!("request:{id}")]);
     }
-    client.call_tool("icm_memory_store", args).await?;
+    // The write breaker keeps a slow server from costing one timeout for each queued store (#4338).
+    let call = client.call_tool("icm_memory_store", args);
+    match state_dir {
+        Some(dir) => write::guard_write(&write::path_in(dir), call).await?,
+        None => call.await?,
+    };
     if let Some(guard) = &guard {
         guard.done();
     }
@@ -245,6 +254,77 @@ mod tests {
         );
         run_icm_store_with("{}", Some(&file), |_| Ok(())).unwrap();
         assert!(!file.exists(), "success deletes the file");
+    }
+
+    // #4338: a server that is slower than the call timeout opens the write breaker, and the next
+    // store makes no call.
+    #[tokio::test]
+    async fn slow_stores_open_the_write_breaker_and_the_next_store_makes_no_call() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(ok_body())
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_millis(50)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..3 {
+            let err = store_once(&client, Some(dir.path()), payload(&format!("slow-{n}")))
+                .await
+                .unwrap_err();
+            assert!(
+                crate::hook_run::recall_breaker::write::is_server_slow(&err),
+                "{err:#}"
+            );
+        }
+        let before = calls(&server).await.len();
+        let err = store_once(&client, Some(dir.path()), payload("after"))
+            .await
+            .unwrap_err();
+        assert!(
+            err.is::<crate::hook_run::recall_breaker::Skipped>(),
+            "{err:#}"
+        );
+        assert_eq!(
+            calls(&server).await.len(),
+            before,
+            "an open breaker makes no call"
+        );
+    }
+
+    // #4338: a resume counts an attempt before it starts the job. A job that stops on a slow
+    // server or an open breaker gives that attempt back, so an outage does not use up the job.
+    #[test]
+    fn a_job_that_stops_on_a_slow_server_gives_back_its_resume_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cp =
+            checkpoint::Checkpoint::new(checkpoint::JobKind::IcmStore, serde_json::json!({}), None);
+        cp.attempts = 2;
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        let attempts = |file: &Path| {
+            checkpoint::list(dir.path())
+                .into_iter()
+                .find_map(|e| match e {
+                    checkpoint::Entry::Ready(p, c) if p == file => Some(c.attempts),
+                    _ => None,
+                })
+        };
+
+        run_icm_store_with("{}", Some(&file), |_| {
+            Err(anyhow::Error::new(crate::hook_run::recall_breaker::Skipped))
+        })
+        .unwrap_err();
+        assert_eq!(attempts(&file), Some(1), "a skip gives the attempt back");
+
+        run_icm_store_with("{}", Some(&file), |_| anyhow::bail!("HTTP 400")).unwrap_err();
+        assert_eq!(
+            attempts(&file),
+            Some(1),
+            "a plain failure keeps the attempt it had"
+        );
     }
 
     #[tokio::test]

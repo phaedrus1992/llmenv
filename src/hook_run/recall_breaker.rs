@@ -24,7 +24,7 @@ const FAILURE_THRESHOLD: u32 = 3;
 /// that comes back is retried within the same session.
 const OPEN_FOR: Duration = Duration::from_secs(300);
 
-const STATE_FILE: &str = "recall-breaker.json";
+pub(super) const STATE_FILE: &str = "recall-breaker.json";
 
 /// The persisted breaker. `open_until_unix` is zero when the breaker is closed.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,3 +196,5 @@ where
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod write;

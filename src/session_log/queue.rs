@@ -16,6 +16,7 @@ use anyhow::Context as _;
 use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 use crate::hook_run::job_lock;
 use crate::hook_run::mcp_client::McpHttpClient;
+use crate::hook_run::recall_breaker::Skipped;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
@@ -77,7 +78,7 @@ fn enqueue_in(
 }
 
 /// Start one drainer when none runs. Returns true when a child started.
-fn start_drainer(state_dir: &Path) -> bool {
+pub(crate) fn start_drainer(state_dir: &Path) -> bool {
     start_drainer_with(state_dir, || detached::spawn_drainer().map(|_child| ()))
 }
 
@@ -199,27 +200,14 @@ fn drain_with(
             }
         };
         if let Err(failure) = record(&checkpoint, payload) {
-            let cause = format!("{:#}", failure.error);
-            // A job that keeps failing is dropped, as `resume_pending` does at its attempt cap.
-            // Without it, one job that can never succeed would hold every later record.
-            if checkpoint::note_failure(&path)
-                .with_context(|| format!("after the queued record failed: {cause}"))
-                .map_err(state_failure)?
-            {
-                // The drop notice spools to whichever project runs the next hook, so it carries a
-                // fixed reason and the chain stays in the log (#3507).
-                tracing::error!(error = %cause, "the queued record failed three times");
-                dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
-                drop(held);
-                job_lock::remove_if_finished(&path);
-                continue;
+            match settle_failure(&path, &checkpoint, failure, &mut dropped)? {
+                Settled::Dropped => {
+                    drop(held);
+                    job_lock::remove_if_finished(&path);
+                    continue;
+                }
+                Settled::Quiet => break,
             }
-            return Err(Failure {
-                notice: failure.notice,
-                error: failure
-                    .error
-                    .context(format!("recording the queued event {}", path.display())),
-            });
         }
         if let Err(e) = checkpoint::complete(&path) {
             // The record is safe. The job file stays, and the request id stops a second record.
@@ -237,6 +225,60 @@ fn drain_with(
         }
     }
     Ok(recorded)
+}
+
+/// What a failed record means for the drain loop.
+enum Settled {
+    /// The job used its attempts and was removed. The drain goes on with the next job.
+    Dropped,
+    /// The open write breaker skipped the call. The drain ends with no notice, because the breaker
+    /// already told the agent, and the job keeps its attempts (#4338).
+    Quiet,
+}
+
+/// Decide what a failed record costs the job. A skipped call and a slow server are not a failure
+/// of the job, so the job keeps its attempts: a long outage must not drop a queued record (#4338).
+/// Any other failure uses an attempt, and a job that fails three times is dropped, so one job that
+/// can never succeed does not hold every later record. `resume_pending` gives up the same way.
+///
+/// # Errors
+/// The failure that stops the drain, with the queued event named. Also the failure to count an
+/// attempt in the job file.
+fn settle_failure(
+    path: &Path,
+    checkpoint: &Checkpoint,
+    failure: Failure,
+    dropped: &mut checkpoint::DroppedJobs,
+) -> Result<Settled, Failure> {
+    use crate::hook_run::recall_breaker::write::{is_server_slow, is_transient};
+    if failure
+        .error
+        .chain()
+        .any(<dyn std::error::Error>::is::<Skipped>)
+    {
+        return Ok(Settled::Quiet);
+    }
+    let cause = format!("{:#}", failure.error);
+    if !is_transient(&failure.error)
+        && checkpoint::note_failure(path)
+            .with_context(|| format!("after the queued record failed: {cause}"))
+            .map_err(state_failure)?
+    {
+        // The drop notice spools to whichever project runs the next hook, so it carries a fixed
+        // reason and the chain stays in the log (#3507).
+        tracing::error!(error = %cause, "the queued record failed three times");
+        dropped.drop_failed_job(path, checkpoint, "its record failed three times");
+        return Ok(Settled::Dropped);
+    }
+    if is_server_slow(&failure.error) {
+        tracing::warn!(error = %cause, "the memory server is slow, so the queued record waits");
+    }
+    Err(Failure {
+        notice: failure.notice,
+        error: failure
+            .error
+            .context(format!("recording the queued event {}", path.display())),
+    })
 }
 
 /// The notice for a drain lock that cannot be checked (#4233). The cause is in the log only.
@@ -393,11 +435,13 @@ impl Recorder {
             .as_ref()
             .map(|(_, client)| client)
             .ok_or_else(|| state_failure(anyhow::anyhow!("the drain client was not set")))?;
+        // The write breaker stops this drain, and every drain that follows, while the server is
+        // slow (#4338).
+        let breaker = crate::hook_run::recall_breaker::write::path_in(&self.state_dir);
         self.runtime
-            .block_on(detached::record_payload(
-                client,
-                Some(self.state_dir.as_path()),
-                &payload,
+            .block_on(crate::hook_run::recall_breaker::write::guard_write(
+                &breaker,
+                detached::record_payload(client, Some(self.state_dir.as_path()), &payload),
             ))
             .map_err(|error| Failure {
                 notice: DRAIN_FAILED_NOTICE,

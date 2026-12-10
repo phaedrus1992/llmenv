@@ -28,15 +28,14 @@ fn resume_skips_a_fresh_checkpoint_and_one_at_the_attempt_cap() {
     let dir = tempfile::tempdir().unwrap();
     let fresh = cp(JobKind::IcmStore, 1);
     write(dir.path(), &fresh).unwrap();
-    let mut capped = cp(JobKind::SessionLogRecord, 2);
+    let mut capped = cp(JobKind::IcmStore, 2);
     capped.started_at = 1;
     capped.attempts = MAX_ATTEMPTS;
     write(dir.path(), &capped).unwrap();
     let far_future = fresh.started_at + 100_000;
     let resumed = resume_pending(dir.path(), far_future, |c, _| {
         assert_eq!(
-            c.kind,
-            JobKind::IcmStore,
+            c.inputs, fresh.inputs,
             "only the fresh-turned-stale one runs"
         );
         Ok(())
@@ -83,11 +82,11 @@ fn a_working_directory_under_a_file_is_removed() {
 fn at_most_the_cap_of_jobs_start_and_the_rest_wait() {
     let dir = tempfile::tempdir().unwrap();
     for n in 0..(MAX_RESUMED_PER_START as u32 + 5) {
-        let mut c = cp(JobKind::SessionLogRecord, n);
+        let mut c = cp(JobKind::IcmStore, n);
         c.started_at = 1;
         write(dir.path(), &c).unwrap();
     }
-    let now = 1 + JobKind::SessionLogRecord.deadline_secs() + 1;
+    let now = 1 + JobKind::IcmStore.deadline_secs() + 1;
     let resumed = resume_pending(dir.path(), now, |_, _| Ok(()));
     assert_eq!(resumed, MAX_RESUMED_PER_START);
     let waiting = list(dir.path())
@@ -354,4 +353,64 @@ fn a_finished_job_leaves_no_lock_file_from_the_resume() {
         &mut failed
     ));
     assert!(!crate::hook_run::job_lock::beside(&path).exists());
+}
+
+// #4338: the transcript drainer paces the record jobs and counts their failures. A resume that
+// started one process for each job (up to 20) loaded a slow server, and its attempt count used up
+// the jobs during an outage.
+#[test]
+fn stale_transcript_jobs_start_one_drainer_and_keep_their_attempts() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..5 {
+        let mut c = cp(JobKind::SessionLogRecord, n);
+        c.started_at = 1;
+        write(dir.path(), &c).unwrap();
+    }
+    let now = 1 + JobKind::SessionLogRecord.deadline_secs() + 1;
+    let mut starts = 0;
+    let resumed = resume_pending(dir.path(), now, |c, _| {
+        assert_eq!(c.kind, JobKind::SessionLogRecord);
+        starts += 1;
+        Ok(())
+    });
+    assert_eq!(starts, 1, "one start for the whole queue");
+    assert_eq!(resumed, 1);
+    let untouched = list(dir.path())
+        .iter()
+        .filter(|e| matches!(e, Entry::Ready(_, c) if c.attempts == 1 && c.started_at == 1))
+        .count();
+    assert_eq!(
+        untouched, 5,
+        "the drainer counts failures, so a resume changes nothing"
+    );
+}
+
+#[test]
+fn a_transcript_job_beyond_the_attempt_cap_still_reaches_the_drainer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = cp(JobKind::SessionLogRecord, 1);
+    c.started_at = 1;
+    c.attempts = MAX_ATTEMPTS;
+    write(dir.path(), &c).unwrap();
+    let now = 1 + JobKind::SessionLogRecord.deadline_secs() + 1;
+    let mut starts = 0;
+    resume_pending(dir.path(), now, |_, _| {
+        starts += 1;
+        Ok(())
+    });
+    assert_eq!(starts, 1);
+}
+
+#[test]
+fn a_fresh_transcript_job_does_not_start_a_drainer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = cp(JobKind::SessionLogRecord, 1);
+    c.started_at = 1000;
+    write(dir.path(), &c).unwrap();
+    assert_eq!(
+        resume_pending(dir.path(), 1001, |_, _| panic!(
+            "a fresh job has a live child"
+        )),
+        0
+    );
 }
