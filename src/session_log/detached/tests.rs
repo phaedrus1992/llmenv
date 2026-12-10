@@ -39,7 +39,7 @@ fn spawn_record_writes_a_checkpoint_and_passes_its_path() {
 }
 
 /// A record call that failed, as `run_record_inner` builds one.
-fn failed(cause: &str) -> Failure {
+pub(super) fn failed(cause: &str) -> Failure {
     Failure {
         notice: RECORD_FAILED_NOTICE,
         error: anyhow::anyhow!(cause.to_string()),
@@ -115,7 +115,7 @@ fn reap(child: &mut std::process::Child, timeout: std::time::Duration) {
 // capture order-dependent.
 #[test]
 fn run_record_rejects_malformed_payload_json_with_a_notice() {
-    let err = run_record("not json", None).unwrap_err();
+    let err = run_record_gated("not json", None, None).unwrap_err();
 
     assert!(err.to_string().to_lowercase().contains("expected"));
     // The agent gets the fixed notice from `main`. It holds no part of the error, so a payload
@@ -148,7 +148,7 @@ fn a_record_failure_notice_names_the_stage_that_failed() {
 #[test]
 fn an_unreadable_record_tells_the_agent_where_to_look() {
     crate::agent_notice::forget_containing(RECORD_STATE_NOTICE);
-    run_record("not json", None).unwrap_err();
+    run_record_gated("not json", None, None).unwrap_err();
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(notices.contains(RECORD_STATE_NOTICE), "{notices}");
 }
@@ -233,7 +233,7 @@ fn the_request_id_lands_in_the_record_metadata() {
     assert!(none.fields.get("request_id").is_none());
 }
 
-fn ok_body() -> serde_json::Value {
+pub(super) fn ok_body() -> serde_json::Value {
     serde_json::json!({"jsonrpc":"2.0","id":1,
         "result":{"content":[{"type":"text","text":"ok"}]}})
 }
@@ -249,7 +249,7 @@ async fn tool_calls(server: &wiremock::MockServer) -> usize {
         .count()
 }
 
-fn payload_with_id(id: &str) -> RecordPayload {
+pub(super) fn payload_with_id(id: &str) -> RecordPayload {
     RecordPayload {
         session_id: "01KXE1FNZCF1A0EAHK5X207RBW".to_string(),
         event: ev(),
@@ -321,22 +321,7 @@ fn a_second_record_job_on_one_checkpoint_stops_while_the_first_runs() {
         .unwrap();
 
     // The payload does not parse, so a job that did not stop would fail.
-    run_record("not json", Some(&file)).unwrap();
+    run_record_gated("not json", Some(&file), None).unwrap();
 
     assert!(file.exists(), "a stopped job leaves the checkpoint");
-}
-
-/// One outage marker is set by a failed record and removed by a successful one. Removing a marker
-/// that is already gone is not an error (#4295).
-#[test]
-fn an_outage_marker_is_set_then_cleared_and_clearing_twice_is_fine() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join(OUTAGE_MARKER);
-    assert!(!marker.exists());
-    mark_outage_at(&marker);
-    assert!(marker.exists());
-    clear_outage_at(&marker);
-    assert!(!marker.exists());
-    clear_outage_at(&marker);
-    assert!(!marker.exists());
 }

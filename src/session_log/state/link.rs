@@ -301,5 +301,28 @@ mod tests {
             after.remove("new-session-0");
             prop_assert_eq!(after, before);
         }
+
+        /// After the call no value equals the id, the count is the number of links that held it,
+        /// every other pair is unchanged, and a second call removes nothing (#4304).
+        #[test]
+        fn forgetting_an_id_removes_exactly_its_links(
+            pairs in prop::collection::btree_map("[a-z]{1,8}", "icm-[a-z0-9]{1,3}", 0..8),
+            target in "icm-[a-z0-9]{1,3}",
+        ) {
+            let (_dir, path) = map_path();
+            for (claude, icm) in &pairs {
+                record_session_at(&path, claude, icm).unwrap();
+            }
+            let before = load_at(&path).unwrap();
+            let expected = before.values().filter(|value| **value == target).count();
+
+            prop_assert_eq!(forget_icm_session_at(&path, &target).unwrap(), expected);
+
+            let after = load_at(&path).unwrap();
+            let kept: std::collections::BTreeMap<String, String> =
+                before.into_iter().filter(|(_, value)| *value != target).collect();
+            prop_assert_eq!(after, kept);
+            prop_assert_eq!(forget_icm_session_at(&path, &target).unwrap(), 0);
+        }
     }
 }
