@@ -70,6 +70,9 @@ fn due(state_dir: &Path, notice: &str, day: u64) -> bool {
     // A read that fails for any reason (no file, a link, a large file) shows the notice, so it is
     // never lost.
     let last = llmenv_paths::read_text_bounded(&marker, MAX_MARKER_BYTES)
+        .inspect_err(|e| {
+            tracing::debug!(path = %marker.display(), "unread-scope marker not read: {e}");
+        })
         .ok()
         .flatten();
     if last.is_some_and(|text| text == shown) {
