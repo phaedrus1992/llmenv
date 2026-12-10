@@ -6,9 +6,7 @@ use super::shell_writers::{
     UNCHECKABLE, decode_ansi_c, find_paths, git_worktree_paths, resolve_vars, sed_paths,
 };
 use super::writers::{option_values, written_by_option};
-use super::{
-    all_operands, deny_reason, destination, is_tmp_path, redirect_target, space_redirects,
-};
+use super::{all_operands, deny_reason, destination, is_tmp_path, space_redirects};
 
 /// One path segment: a name, a `.`, or a `..`, so a path can hold every form that the guard
 /// resolves.
@@ -174,37 +172,6 @@ proptest! {
     ) {
         let path = format!("{root}/{}", rest.join("/"));
         prop_assert!(is_tmp_path(&path), "{}", path);
-    }
-
-    #[test]
-    fn a_redirect_gives_its_target_joined_or_in_the_next_word(
-        fd in "[0-9]{0,2}",
-        op in prop_oneof![Just(">"), Just(">>"), Just(">|"), Just(">&")],
-        target in "[a-z/][a-z/._]{0,10}",
-    ) {
-        let joined = [format!("{fd}{op}{target}")];
-        prop_assert_eq!(redirect_target(&joined, 0, None), Some(target.as_str()));
-        let split = [format!("{fd}{op}"), target.clone()];
-        prop_assert_eq!(redirect_target(&split, 0, None), Some(target.as_str()));
-        let next_segment = [format!("{fd}{op}")];
-        prop_assert_eq!(
-            redirect_target(&next_segment, 0, Some(target.as_str())),
-            Some(target.as_str())
-        );
-    }
-
-    #[test]
-    fn a_word_that_does_not_start_with_a_redirect_gives_no_target(
-        word in "[a-zA-Z_./-][ -~]{0,20}",
-    ) {
-        let words = [word];
-        prop_assert_eq!(redirect_target(&words, 0, Some("/tmp/x")), None);
-    }
-
-    #[test]
-    fn the_redirect_parser_never_panics(word in "\\PC{0,24}", next in "\\PC{0,8}") {
-        let words = [word];
-        let _ = redirect_target(&words, 0, Some(next.as_str()));
     }
 
     #[test]

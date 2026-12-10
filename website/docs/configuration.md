@@ -73,14 +73,14 @@ Defaults: `cache_dir` = `~/.cache/llmenv`, `sync_interval_minutes` = `15`,
 With `null`, `llmenv clean` (and the deprecated `llmenv doctor --gc`) skips every age-based sweep (fixed in v3.13.0: before, `null` used the 168-hour default).
 That covers the cache, `state/tmp`, session-log, and codebase-memory sweeps, and SessionStart shows no stale `state/tmp` hint.
 
-`tmp_retention_hours` (added in v3.14.2) is the keep time of an entry in `state/tmp`, which `TMPDIR` points at.
+`tmp_retention_hours` (added in v3.15.0) is the keep time of an entry in `state/tmp`, which `TMPDIR` points at.
 The default is `168`.
 A number in `cache_retention_hours` does not change it, because a scratch file needs a shorter time than a cache folder.
 A `null` value turns off the `state/tmp` sweep only, and SessionStart shows no stale `state/tmp` hint.
 `0` is refused.
 `llmenv clean --tmp-older-than 2d` replaces the setting for one run, even when either setting is `null`.
 
-`task_retention` (added in v3.14.2) sets how long a task or a session may sit without an update before `llmenv clean` closes it.
+`task_retention` (added in v3.15.0) sets how long a task or a session may sit without an update before `llmenv clean` closes it.
 The keys are `wip_hours` (default `72`), `waiting_hours` (default `168`), `open_hours` (default `336`), and `session_hours` (default `336`).
 The time counts from the last update of the task, or the last activity of the session.
 A `null` value turns one limit off, and `0` is refused.
@@ -215,7 +215,7 @@ Each scope has an `id` (used in diagnostics and `LLMENV_ACTIVE_SCOPES`), a
   (added in v3.14.0) When part of the working tree cannot be read, a content scope that did not
   match has an unknown state, not a "no match" state. The scope stays inactive, and a warning
   names it. A scope that did match stays active.
-  (changed in v3.14.2) The warning also names the first three folders that could not be read, with the
+  (changed in v3.15.0) The warning also names the first three folders that could not be read, with the
   error of each, and the number of the others. When the error is "Operation not permitted", it says
   that a sandbox rule or a system protection may have refused the read, and not a file permission.
   The warning shows once a day for each distinct text, so a new set of folders shows it again.
@@ -345,13 +345,13 @@ capabilities:
 - The three booleans are for Claude Code only. opencode and Crush do not render them.
   When one of those engines is also active, `llmenv doctor`, `llmenv export`, and `llmenv regenerate` warn about each key that
   is set, because the engine gives no protection from it.
-- (added in v3.14.2) For Claude Code, llmenv renders rules for the files and folders that it puts in place,
+- (added in v3.15.0) For Claude Code, llmenv renders rules for the files and folders that it puts in place,
   so accept mode and auto mode do not prompt for them.
   Each script of a bundle skill (`skills/<skill>/scripts/<file>`) gets a rule by its absolute path in the rendered
   config folder, such as `Bash(bash <config folder>/skills/dev-sprint/scripts/create-issue.sh *)`.
   The path has no wildcard, and only the arguments do, because auto mode drops a broad rule such as `Bash(uv run *)`.
   A `.py` script gets the `python3` and `uv run python3` forms, and a script with the execute bit also gets a rule by its own path.
-  (added in v3.14.2) The `llmenv` commands that an agent runs by itself, because llmenv notices and the task tracker rules tell it to, get one rule for each exact form: `Bash(llmenv task *)`, `Bash(llmenv doctor)`, `Bash(llmenv doctor --replay-jobs)`, `Bash(llmenv regenerate)`, and `Bash(llmenv permissions suggest *)`.
+  (added in v3.15.0) The `llmenv` commands that an agent runs by itself, because llmenv notices and the task tracker rules tell it to, get one rule for each exact form: `Bash(llmenv task *)`, `Bash(llmenv doctor)`, `Bash(llmenv doctor --replay-jobs)`, `Bash(llmenv regenerate)`, and `Bash(llmenv permissions suggest *)`.
   Only `task` and `permissions suggest` take a wildcard, for their arguments.
   `llmenv memory prune` and the flags of `llmenv doctor` that stop a proxy, start MCP servers, or sweep the cache stay behind a prompt.
   The rendered content folders (`skills`, `rules`, `hooks`, `agents`, `commands`, `output-styles`), each synced marketplace, and each external plugin payload get a `Read(//<path>/**)` rule.
@@ -389,7 +389,7 @@ capabilities:
 - A **hook** has an `event`, optional `matcher`, and a `handler` of type
   `command` (with `command:`) or `mcp_tool` (with `tool:`). Hook command paths
   declared in a bundle are bundle-relative and resolved at materialize time.
-- `handler.timeout` (added in v3.14.2) is how long the engine lets the hook run, in seconds.
+- `handler.timeout` (added in v3.15.0) is how long the engine lets the hook run, in seconds.
   Claude Code, opencode, and Crush read it.
   An unset value leaves the engine default: 30 seconds on opencode and Crush.
   A value from 1 to 86400 is valid, and `llmenv validate` refuses any other.
@@ -678,7 +678,7 @@ A link to such a file is followed.
 A FIFO, a folder, a link to a missing file, or a larger file fails the merge with an error that names the file.
 The same limit applies to each file under the bundle's `rules/`.
 
-(changed in v3.14.2) A subfolder of the bundle that its permissions make unreadable is skipped. Any other read error fails the merge.
+(changed in v3.15.0) A subfolder of the bundle that its permissions make unreadable is skipped. Any other read error fails the merge.
 The agent gets one notice that names the folder and the fix, and the merge keeps the other files.
 The files of the skipped folder are not in the merge, so an agent does not see a rule that the folder holds.
 A bundle folder such as `rules/` or `skills/` that cannot be read fails the merge, as before.
@@ -836,7 +836,7 @@ features:
 | `mcp_permissions` | no | Per-tier permission override for the ICM MCP's tools — see [`mcp_permissions`](#featuresmcp_permissions) below |
 | `wakeup_max_tokens` | no | Token budget for the `SessionStart` wake-up call, `20`-`4000` (added in v3.8.0) |
 | `adaptive_recall` | no | Per-session adaptive recall, `true` or `false`, default `true` (added in v3.12.0) |
-| `failure_recall` | no | Whether a failed tool call recalls memories about its error, `true` or `false`, default `true`. Needs `adaptive_recall` (added in v3.14.2) |
+| `failure_recall` | no | Whether a failed tool call recalls memories about its error, `true` or `false`, default `true`. Needs `adaptive_recall` (added in v3.15.0) |
 | `global_topics` | no | Topics that the per-prompt recall reads from every project, default `[preferences, errors-resolved]` (added in v3.13.0) |
 | `always_load` | no | Claude Code `alwaysLoad` for the ICM server, `true` or `false`, default `true`: the ICM tools load with the prompt instead of behind tool search. Set `false` to defer them again (added in v3.12.0) |
 | `default_type` | no | Memory type, `episodic`, `semantic`, or `procedural`, that llmenv tags on the memories it stores (added in v3.0.0) |
@@ -870,7 +870,7 @@ A session with no project reads the global topics only, and with `global_topics:
 A failed tool call reads `errors-resolved` from every project only while this list names it.
 Set `global_topics: []` to read the session's project only.
 
-`failure_recall` (added in v3.14.2) controls the recall that runs when a tool call fails.
+`failure_recall` (added in v3.15.0) controls the recall that runs when a tool call fails.
 The hook records the error either way, so the next prompt recall still sees it.
 Set `failure_recall: false` to skip the recall of the failure hook only.
 A recall costs a round trip to the memory server on each failed call, and failures come in bursts.
@@ -1495,9 +1495,9 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `level` | no | both | Minimum event level (`info`, `debug`, `trace`); default `info`. `debug` is what adds tool calls — prompts are already captured at the default `info` level, see [What gets logged](#what-gets-logged) |
 | `path` | no | `file` | Override the file sink's path; default `<state_dir>/session-log.jsonl`. A leading `~` is expanded. (changed in v3.14.0) A symbolic link is refused, and the file log stays off with a notice that names the path. A relative path turns the file sink off with an error, because a hook runs in a repository |
 | `retention_days` | no | `transcript` | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
-| `queue` | no | `transcript` | (added in v3.14.2) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+| `queue` | no | `transcript` | (added in v3.15.0) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
 
-(queue added in v3.14.2) The queue keeps the transcript calls off the turn.
+(queue added in v3.15.0) The queue keeps the transcript calls off the turn.
 A hook writes the record to a durable local job file and returns, and one drainer records the queued events in order at a bounded rate, so a transcript call does not compete with a recall in the same turn.
 A record that fails stays in the queue, and the next event starts the drainer again; a record that fails three times is dropped with a notice, so one job cannot block the queue.
 An event larger than 64 KiB bypasses the queue and is recorded by one detached job for that event.
@@ -2090,7 +2090,7 @@ by declaration order (first wins).
 A larger file fails the skill copy with an error that names the file.
 A FIFO or another special file in a skill folder is not copied.
 
-(added in v3.14.2) The skill copy leaves out the output folders and files of tools, at every depth: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `.coverage`, and `.tmp`.
+(added in v3.15.0) The skill copy leaves out the output folders and files of tools, at every depth: `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.hypothesis`, `.coverage`, and `.tmp`.
 These entries are not in the adapter caches and do not count as files that llmenv owns.
 The match is on the exact name, and the copy prints no notice, so a skill cannot ship a file or folder with one of these names.
 The same names are left out of the bundle file list, so a change to them does not change the cache key.

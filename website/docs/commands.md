@@ -528,7 +528,7 @@ and name the key. For `host`, `user`, `network`, and `content`, the warning says
 Before, a block such as a top-level `user:` was dropped without a message, and `validate` reported the config as valid.
 This is a warning only: it never changes the exit status.
 
-Unknown nested keys (added in v3.14.2): `validate` and `doctor` also warn about a key inside a section
+Unknown nested keys (added in v3.15.0): `validate` and `doctor` also warn about a key inside a section
 that llmenv does not read, and name its path, such as `mcp[0].timeoutt` or `cache.task_retention.wip_hour`.
 A misspelled key inside a section was dropped without a message, the same as a top-level key.
 llmenv finds these keys by parsing the file and writing the value out again.
@@ -536,7 +536,7 @@ It lists each key of the file that the written value lacks.
 A key that holds `null`, `false`, an empty list, or an empty map is not reported, because it has no effect either way.
 This is a warning only in 3.x. A later major release may turn it into an error.
 
-Dropped MCP keys (added in v3.14.2): `validate` and `doctor` also warn about an MCP server
+Dropped MCP keys (added in v3.15.0): `validate` and `doctor` also warn about an MCP server
 that sets a key its transport drops.
 A remote server (`type: http` or `sse`) reads `url` and `headers`.
 So `command`, `args`, and `env` never reach the engine config.
@@ -595,7 +595,7 @@ Standard locations: `$BASH_COMPLETION_USER_DIR/completions/` (falling back to
 (falling back to `~/.zsh/completions/`) for zsh, and `~/.config/fish/completions/`
 for fish. Refuses to overwrite an existing file unless `--force` is passed.
 A printed script overwrites nothing, so `--force` without `--install` or `--dir`
-is refused with the fix (changed in v3.14.2).
+is refused with the fix (changed in v3.15.0).
 Restart your shell (or `exec $SHELL`) afterward — for zsh, add the printed
 `fpath+=(...)` line to `~/.zshrc` first, before `compinit`.
 
@@ -701,7 +701,7 @@ recall events also need `adaptive_recall` on):
 - `post_tool_use_failure` (added in v3.12.0) — records the error and injects
   memories about it. (changed in v3.13.0) A memory is injected only when its
   summary or keywords share a distinctive word or an error code with the error
-  (changed in v3.14.2) `failure_recall: false` on the memory entry skips the recall and still
+  (changed in v3.15.0) `failure_recall: false` on the memory entry skips the recall and still
   records the error
 - `subagent_start` (added in v3.12.0) — injects memories that match the
   subagent's task, which `subagent_task` records
@@ -710,7 +710,7 @@ recall events also need `adaptive_recall` on):
 - `post_model_switch` (added in v3.12.0) — a Claude Code `PostModelSwitch` hook. It records the new
   model and the switch in the session's agent-config document (see
   [Agent config](#agent-config)); no output
-- `permission_request` and `permission_denied` (added in v3.14.2) — the Claude Code `PermissionRequest` and
+- `permission_request` and `permission_denied` (added in v3.15.0) — the Claude Code `PermissionRequest` and
   `PermissionDenied` hooks. When a session-log sink is on, each one writes a `notification` record. The record
   holds the tool, the permission mode, the outcome (`prompted` or `denied`), and the target. The target of a
   command is its program name. For `git`, `gh`, `cargo`, `llmenv`, and a few other programs it also holds the
@@ -753,7 +753,7 @@ sink is independent of MCP reachability — it still writes even when ICM is
 down. Per-event transcript records dispatch via a short-lived detached child
 (`llmenv session-log-record`, internal plumbing) so `hook-run` itself never
 blocks on the network round trip. With `session_log.transcript.queue: true`
-(added in v3.14.2), a hook writes the record to a local queue instead, and one
+(added in v3.15.0), a hook writes the record to a local queue instead, and one
 detached drainer (`llmenv session-log-drain`, internal plumbing) records the
 queue in order at a bounded rate.
 
@@ -876,7 +876,7 @@ It replaces `llmenv prune` and `llmenv doctor --gc`, which are deprecated (see [
 2. It runs the age-based sweeps (see [Configuration](configuration.md)).
    The cache, session-log, and codebase-memory sweeps use `cache_retention_hours`.
    A `null` value turns off every age-based sweep.
-   (added in v3.14.2) The sweep of `state/tmp` has its own window, `tmp_retention_hours` (default 168).
+   (added in v3.15.0) The sweep of `state/tmp` has its own window, `tmp_retention_hours` (default 168).
    A `null` value turns off that sweep only.
 
 The age-based sweeps remove:
@@ -889,30 +889,30 @@ The age-based sweeps remove:
   `--dry-run` lists the clones it would remove.
 - If `cache_dir` is itself a symlink, `clean` skips the cache sweep and names the real folder to set (added in v3.14.0).
   It does not follow the link, so it never removes entries under a link target.
-- (added in v3.14.2) Stale tasks and sessions, by the limits of `cache.task_retention`.
+- (added in v3.15.0) Stale tasks and sessions, by the limits of `cache.task_retention`.
   A stale task is abandoned and keeps its file, and a stale session is finished.
   `--dry-run` lists each item with the rule that made it stale.
   A task with no session is stale at once.
   `task ls --abandoned` lists what the step closed.
 - Old entries in the state temp folder, `state/tmp`, which `TMPDIR` points at.
-  (changed in v3.14.2) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
+  (changed in v3.15.0) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
   An entry that a process holds open is kept.
   (changed in v3.14.0) An entry's age comes from the newest file in it, not from folder mtimes.
   A file's age is the later of its mtime and its change time.
   So a partial delete does not make an old tree look new, and an unpack does not make a new tree look old.
-  (added in v3.14.2) A folder in the cache or `state/tmp` that no process can read,
+  (added in v3.15.0) A folder in the cache or `state/tmp` that no process can read,
   such as one left at mode `000`, is set to `0700`.
   The sweep logs the path and then reads the folder, so one such folder no longer keeps its whole tree.
   This covers the cache root and the `state/tmp` root, and a folder that lists but cannot be searched.
-  (added in v3.14.2) It also covers the code index folder and a `claude-<uid>` folder in `state/tmp`.
+  (added in v3.15.0) It also covers the code index folder and a `claude-<uid>` folder in `state/tmp`.
   The session log folder is not changed, because `session_log.file.path` can name a folder that llmenv does not own.
-  (changed in v3.14.2) A dry run and the check that decides whether to ask which files are open change nothing.
+  (changed in v3.15.0) A dry run and the check that decides whether to ask which files are open change nothing.
   They report such a folder as unreadable, and only a real clean sets it to `0700`.
   A link is never changed, and a folder that another user owns is reported once and kept.
-  (added in v3.14.2) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
+  (added in v3.15.0) A file with a modification time more than 30 days ahead of the clock does not keep its folder.
   It is no clock step, so the cleanup leaves its time out and judges the folder by its other files.
   A time less than 30 days ahead is still kept, so a clock that stepped back deletes nothing.
-  (added in v3.14.2) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
+  (added in v3.15.0) A file that is judged alone, such as one at the top of `state/tmp`, ages from its change time.
   This holds when its modification time is that far ahead.
   The same holds for each file of a code index unit and for a staging folder of the cache.
   The same holds for a rotated session log, a state file of the hooks, and the cache file of the throttle.
@@ -942,7 +942,7 @@ Flags:
   The other age-based sweeps still use `cache_retention_hours`.
   `--all` and `--older-than` cannot be used together.
   A bad value stops the command before anything is removed.
-- `--tmp-older-than DUR` — (added in v3.14.2) remove `state/tmp` entries older than `DUR`.
+- `--tmp-older-than DUR` — (added in v3.15.0) remove `state/tmp` entries older than `DUR`.
   It replaces `tmp_retention_hours` for this run.
   It takes the same forms as `--older-than`, such as `2d` or `12h`.
   It does not change the cache-folder step or the other sweeps.
@@ -950,7 +950,7 @@ Flags:
   It runs the `state/tmp` sweep even when `cache_retention_hours` or `tmp_retention_hours` is `null`.
 - `--dry-run` — list every item that a real run tries to remove, and remove nothing.
   This covers the cache folders and every age-based sweep.
-  (added in v3.14.2) Each `state/tmp` line ends with the age of the entry, such as `(age 9d 2h)`.
+  (added in v3.15.0) Each `state/tmp` line ends with the age of the entry, such as `(age 9d 2h)`.
   A real run can still fail on an item that the dry run lists, for example a folder without write access.
 - `--plugin-cache` — also remove the shared plugin cache folder of each adapter.
   A folder that does not exist is not listed.
@@ -964,7 +964,7 @@ A bundle counts whether or not it is active in the current folder.
 
 ## `permissions`
 
-(added in v3.14.2)
+(added in v3.15.0)
 
 `llmenv permissions suggest [--log FILE]` lists the tool calls that prompted the user or were refused.
 It reads the `permission_request` and `permission_denied` records of the session log.
@@ -1071,7 +1071,7 @@ Only when the open session has no match does the search cover the whole project.
   `task start a b` and `task done a b` act on each task in order.
   The first failure stops the run, and the error says how many tasks finished, which one failed, and which did not run.
   The tasks that finished stay saved, so do not run them again.
-  (changed in v3.14.2) A close whose `--other-session` audit note could not be saved counts as done.
+  (changed in v3.15.0) A close whose `--other-session` audit note could not be saved counts as done.
   The batch goes on and `--next` still starts, and then the error names each audit failure, also when a later close fails.
   `task done --next` closes the task and then starts the next queued task of its session.
   With no id, `--next` closes the current task of the session of this conversation.
@@ -1143,7 +1143,7 @@ Only when the open session has no match does the search cover the whole project.
 - `task done [<id>...] [--next] [--force]` — mark a task complete.
   (changed in v3.12.0) Refuses a parent whose sub-tasks are
   not all `done`, and lists them; `--force` closes it anyway and prints a note.
-  (changed in v3.14.2) A task that was never started (`open` straight to `done`) closes when `task start`
+  (changed in v3.15.0) A task that was never started (`open` straight to `done`) closes when `task start`
   would be accepted, because the work happened. The output notes that the start was skipped.
   When another task is in the way, such as an earlier task of the queue, the call exits non-zero.
   The error names that task and the call to run again, and `--force` closes the task anyway.
@@ -1181,7 +1181,7 @@ Only when the open session has no match does the search cover the whole project.
   `--format json` is the stable machine format.
   (added in v3.14.0) When `task ls` skips a task file that it cannot read, it prints the count
   and the first cause on stderr, so a short list has a stated reason. Stdout does not change.
-  (changed in v3.14.2) A task file whose `created_at` or `updated_at` is not RFC 3339, or is more than an hour
+  (changed in v3.15.0) A task file whose `created_at` or `updated_at` is not RFC 3339, or is more than an hour
   ahead of the clock, is no longer skipped or refused. Every reader takes the time of the file as the value, and
   one notice names the file, the field, the bad value, and the new value. The next write of the task, such as
   `task note` or `task done`, saves the new value, so no repair command is needed. A command that only reads,
@@ -1190,7 +1190,7 @@ Only when the open session has no match does the search cover the whole project.
   A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
   Only a hook run makes a marker, so a status line render cannot use up the notice.
   `--state <open|wip|waiting|done>` (repeatable) keeps only those states; `--hide-done`
-  (alias `--active`) drops completed tasks; (added in v3.14.2) an abandoned task is hidden unless `--abandoned` is
+  (alias `--active`) drops completed tasks; (added in v3.15.0) an abandoned task is hidden unless `--abandoned` is
   given, and then only abandoned tasks are listed; `--current-project` (added in
   v3.8.0) further narrows to tasks whose session is tagged to the current
   project — any session ever tagged to it, open or closed, so a finished
@@ -1307,10 +1307,10 @@ project's hook.
   tell if such a session is yours. The checkpoint marks it "may be yours", and the `--replace` refusal marks it
   "cannot tell if it is yours". The cause of the `ps` failure shows as a notice.
   A session whose `last_activity` is in the future, or does not parse, is treated the same way.
-  (changed in v3.14.2) llmenv does not heal `last_activity` from the file time, because ownership and staleness read it.
+  (changed in v3.15.0) llmenv does not heal `last_activity` from the file time, because ownership and staleness read it.
   A wrong guess could mark a live session as stale.
   The refusal names the fix: `llmenv task session start --resume <id>` writes a new `last_activity` for that session.
-  (changed in v3.14.2) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
+  (changed in v3.15.0) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
   clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
   works as before.
@@ -1323,7 +1323,7 @@ project's hook.
   `waiting`, and lists each one. Finish those tasks, drop one with `task
   clear`, or pass `--abandon-open` to mark them abandoned (each gets a note) and finish
   anyway; the output lists what it dropped.
-  (changed in v3.14.2) An abandoned task keeps its state and its session and gets an `abandoned_at` time,
+  (changed in v3.15.0) An abandoned task keeps its state and its session and gets an `abandoned_at` time,
   so it no longer turns into a task with no session. `task ls` hides it unless `--abandoned` is given.
   Before this change, the abandon removed the session tag, and the task stayed in `ls --all` for good.
   (changed in v3.14.0) When a save fails part way, the error names the tasks that
@@ -1560,7 +1560,7 @@ The Stop reminder repeats that line for a session that has unfinished tasks.
 A branch alone does not count, because it does not say what the work is.
 
 llmenv removes control characters from this text before it prints the text.
-(changed in v3.14.2) It also removes invisible characters that hide text.
+(changed in v3.15.0) It also removes invisible characters that hide text.
 These are zero-width and bidirectional marks, tag characters, variation selectors, and fillers.
 The emoji selectors stay.
 A state file from before v3.12.0 loads without these fields.
@@ -1771,7 +1771,7 @@ auto-registered `PreToolUse` hook with matcher `Write|Edit|MultiEdit`). Checks
 whether the target path is inside the llmenv cache and prints a redirection hint
 pointing at the source config. Always exits 0 (fail-soft — the write is not
 blocked). Invoked automatically — not normally run by users.
-It takes `--engine`, and Claude Code, opencode, and Crush all run it (Crush added in v3.14.2).
+It takes `--engine`, and Claude Code, opencode, and Crush all run it (Crush added in v3.15.0).
 On Crush it reads the lower-case tools that write a file, finds the cache root from its own
 config folder, resolves a relative path against the session's working folder, and prints the
 warning as the JSON envelope that Crush shows the model.
@@ -1782,9 +1782,9 @@ warning as the JSON envelope that Crush shows the model.
 llmenv tmp-guard
 ```
 
-(added in v3.14.2) Deny a tool call that writes under `/tmp`, and name `$TMPDIR` as the fix.
+(added in v3.15.0) Deny a tool call that writes under `/tmp`, and name `$TMPDIR` as the fix.
 llmenv sets `TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
-(changed in v3.14.2) Every engine gets the same `TMPDIR`, `TMP`, and `TEMP`, so two engines in one shell cannot disagree.
+(changed in v3.15.0) Every engine gets the same `TMPDIR`, `TMP`, and `TEMP`, so two engines in one shell cannot disagree.
 `CLAUDE_CODE_TMPDIR` still names the folder of Claude Code.
 Nothing cleans `/tmp`, so a scratch file written there stays for good.
 The auto-registered `PreToolUse` hook runs this command in every session.
@@ -1952,13 +1952,13 @@ llmenv doctor [--gc] [--all] [--probe-mcp] [--restart-memory-proxy] [--replay-jo
 pidfile names and starts it again; see [Troubleshooting](troubleshooting.md#memory-backend-issues).
 It signals the pid in the pidfile only when that process is an `mcp-proxy`, and it exits non-zero when the pid belongs
 to another program, when the proxy survives SIGKILL, or when the new proxy does not start.
-(changed in v3.14.2) The command waits 30 seconds for the proxy to exit after SIGTERM.
+(changed in v3.15.0) The command waits 30 seconds for the proxy to exit after SIGTERM.
 When the proxy is still running, it checks the pid again and sends SIGKILL to the proxy and its process group, so the
 `icm serve` child ends too.
 The output says that the proxy ended with SIGKILL, and a detached run writes a log line that says it escalated.
 On a host that does not serve memory it prints an info line and does nothing.
 It cannot be combined with `--gc`, `--all`, or `--probe-mcp`: `llmenv doctor` refuses the call and names the conflict
-(changed in v3.14.2).
+(changed in v3.15.0).
 
 Validate adapter wiring and configuration. By default runs checks only for the
 active context (active bundles, active MCP servers, etc.). Checks:
@@ -2120,7 +2120,7 @@ active context (active bundles, active MCP servers, etc.). Checks:
   more than 20% of the calls failed, and reports the memory server as stuck when
   the last 10 calls all failed. Each line gives the age of the newest call. A stuck
   result with no call in the last day is info only, because the server may be fixed
-  since. (changed in v3.14.2) A failing-often result with no call in the last day is
+  since. (changed in v3.15.0) A failing-often result with no call in the last day is
   info only too. A ring file that is not valid is replaced by the next hook, and the agent is
   told. See [Adaptive recall](mcp.md#adaptive-recall-added-in-v3120).
 - cached OAuth credential (added in v3.8.0) — reports whether a token is cached
@@ -2142,7 +2142,7 @@ active context (active bundles, active MCP servers, etc.). Checks:
 - `--probe-mcp` (added in v3.12.0) also starts the stdio MCP servers, to measure their text for the
   MCP text limits check. Starting a server can have side effects, so doctor does it only on request.
 - `--restart-memory-proxy` (added in v3.12.0) replaces the checks; see above.
-- `--replay-jobs` (added in v3.14.2) replaces the checks.
+- `--replay-jobs` (added in v3.15.0) replaces the checks.
   It sets the attempt count of each background job that gave up back to zero, so the next session starts run it again.
   See [Troubleshooting](troubleshooting.md#background-work-that-did-not-finish).
 

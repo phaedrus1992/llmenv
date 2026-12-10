@@ -22,6 +22,9 @@ use crate::session_log::dispatch;
 use crate::session_log::event::SessionLogEvent;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
+mod outage;
+use outage::Outage;
+
 /// Per-call network timeout for the detached child's transcript record call.
 const RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -78,8 +81,26 @@ pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPaylo
 
 /// The notice for a record that failed on the ICM call. It names the memory server, because this
 /// job writes to the transcript only and never to the file sink (#4216).
-const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
-     doctor` to check the memory server. The cause is in the llmenv log.";
+const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written: the memory \
+     server did not accept the transcript record. Fix: run `llmenv doctor` to check the memory \
+     server. The cause is in the llmenv log.";
+
+/// The notice for a transcript that ICM no longer holds. Its links are removed, so the records stop
+/// until the next session start creates a new transcript (#4304).
+const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer exists, \
+     so its records stop. A new transcript starts at the next session start. Fix: none is needed. \
+     The cause is in the llmenv log.";
+
+/// The cause of a record that failed because ICM no longer holds the transcript, after the links
+/// to it were removed. The record job reads it to choose the notice (#4304).
+#[derive(Debug)]
+struct TranscriptGone;
+
+impl std::fmt::Display for TranscriptGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ICM no longer holds the transcript, and its links were removed")
+    }
+}
 
 /// The notice for a record that failed before it reached the memory server: a payload or a
 /// checkpoint that cannot be read, or a config that cannot be loaded (#4216).
@@ -240,6 +261,16 @@ pub(crate) fn run_record(
     payload_json: &str,
     checkpoint: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
+    run_record_gated(payload_json, checkpoint, Outage::for_payload(payload_json))
+}
+
+/// [`run_record`] with the outage markers given, so a test uses a state folder of its own. `None`
+/// gives every failure its notice.
+fn run_record_gated(
+    payload_json: &str,
+    checkpoint: Option<&std::path::Path>,
+    outage: Option<Outage>,
+) -> anyhow::Result<()> {
     let t0 = std::time::Instant::now();
     // The error is logged here and not in `run_record_with`: a test of that function would
     // otherwise reach this callsite outside a subscriber and break the capture test below.
@@ -262,11 +293,26 @@ pub(crate) fn run_record(
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    // The notice names the stage that failed (#4216). The cause stays in the log (#3507).
     result.map_err(|failure| {
-        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        notice_failure(&failure, outage.as_ref());
         failure.error
     })
+}
+
+/// Give the agent the notice of a failed record job. The notice names the stage that failed
+/// (#4216). The cause stays in the log (#3507). A failure of the same kind that already has its
+/// notice in this session adds none, so each later event only logs the cause (#4295).
+fn notice_failure(failure: &Failure, outage: Option<&Outage>) {
+    let first = match outage {
+        Some(outage) if failure.notice == RECORD_FAILED_NOTICE => outage.claim_server(),
+        Some(outage) if failure.notice == RECORD_STATE_NOTICE => outage.claim_state(),
+        _ => true,
+    };
+    if first {
+        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+    } else {
+        crate::agent_notice::mark_job_noticed();
+    }
 }
 
 /// [`run_record`] with the record call injected, so a test needs no memory backend. A payload that
@@ -313,10 +359,18 @@ fn run_record_inner(payload: RecordPayload) -> Result<(), Failure> {
         })
         .ok();
     rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))
-        .map_err(|error| Failure {
-            notice: RECORD_FAILED_NOTICE,
-            error,
-        })
+        .map_err(record_failure)
+}
+
+/// The failure of a record call, with the notice that fits its cause: a transcript that ICM no
+/// longer holds is not an outage of the memory server (#4304).
+fn record_failure(error: anyhow::Error) -> Failure {
+    let notice = if error.downcast_ref::<TranscriptGone>().is_some() {
+        TRANSCRIPT_GONE_NOTICE
+    } else {
+        RECORD_FAILED_NOTICE
+    };
+    Failure { notice, error }
 }
 
 /// A failure before the memory server is contacted, so the notice names the local parts (#4216).
@@ -359,13 +413,53 @@ pub(crate) async fn record_payload(
         return Ok(());
     }
     let event = with_request_id(&payload.event, &payload.request_id);
-    dispatch::record(client, &payload.session_id, &event).await?;
+    if let Err(e) = dispatch::record(client, &payload.session_id, &event).await {
+        return Err(drop_gone_transcript(e, &payload.session_id, state_dir));
+    }
+    // A success ends the outage of this session, so a later outage gives its own notice (#4295).
+    if let Some(dir) = state_dir {
+        Outage::new(dir, &payload.session_id).clear();
+    }
     if let Some(guard) = &guard {
         guard.done();
     }
     Ok(())
 }
 
+/// When ICM says the transcript is gone, remove its links, so the next event does not fail the same
+/// way. The error then carries [`TranscriptGone`], which gives the agent its own notice. A failed
+/// removal is added to the record error with its cause instead (#4304).
+fn drop_gone_transcript(
+    error: anyhow::Error,
+    icm_session_id: &str,
+    state_dir: Option<&std::path::Path>,
+) -> anyhow::Error {
+    if !format!("{error:#}").contains(&dispatch::record_gone_text(icm_session_id)) {
+        return error;
+    }
+    let dropped = state_dir
+        .ok_or_else(|| anyhow::anyhow!("the record job has no state folder"))
+        .map(crate::session_log::state::state_path_in)
+        .and_then(|path| crate::session_log::state::forget_icm_session_at(&path, icm_session_id));
+    match dropped {
+        Ok(removed) => {
+            tracing::error!(
+                session_id = %icm_session_id,
+                removed,
+                "ICM transcript no longer exists, so its links were removed"
+            );
+            error.context(TranscriptGone)
+        }
+        Err(e) => error.context(format!(
+            "the links to transcript {icm_session_id} could not be removed: {e:#}"
+        )),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod outage_tests;
