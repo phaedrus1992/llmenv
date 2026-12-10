@@ -99,7 +99,7 @@ changelog file:
 
 No wiring is needed beyond the file itself: `scripts/roll-changelog.sh` targets
 `CHANGELOG-<major>.md` for the version being released (#1003), and
-`scripts/sync-changelog-doc.sh` plus `tests/docs_sync.rs` discover
+`scripts/sync-changelog-doc.sh` plus `tests/it/docs_sync.rs` discover
 `CHANGELOG-*.md` dynamically and emit each as a `## Version N.x` section on the
 docs site, newest major first.
 
