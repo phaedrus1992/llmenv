@@ -26,6 +26,10 @@ pub(crate) fn is_server_slow(error: &anyhow::Error) -> bool {
         cause
             .downcast_ref::<reqwest::Error>()
             .is_some_and(|e| e.is_timeout() || e.is_connect())
+            // The proxy note keeps the send error one level down.
+            || cause
+                .downcast_ref::<crate::proxy_note::ProxyNoted>()
+                .is_some_and(|noted| is_server_slow(noted.inner()))
     })
 }
 
@@ -34,6 +38,21 @@ pub(crate) fn is_server_slow(error: &anyhow::Error) -> bool {
 /// used up.
 pub(crate) fn is_transient(error: &anyhow::Error) -> bool {
     is_server_slow(error) || error.chain().any(<dyn std::error::Error>::is::<Skipped>)
+}
+
+/// [`guard_write`] with the breaker file under `state_dir`. With no state folder there is no
+/// breaker file, and `call` runs without the breaker.
+///
+/// # Errors
+/// Returns `Skipped` while the breaker is open. Otherwise returns the error from `call`.
+pub(crate) async fn guard_in<F, T>(state_dir: Option<&Path>, call: F) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    match state_dir {
+        Some(dir) => guard_write(&path_in(dir), call).await,
+        None => call.await,
+    }
 }
 
 /// Runs one write call under the breaker. While the breaker is open, `call` does not run and the
@@ -61,13 +80,10 @@ where
         return Err(Skipped.into());
     }
     let result = call.await;
-    let counted = match &result {
-        Ok(_) => Some(true),
-        Err(e) if is_server_slow(e) => Some(false),
-        Err(_) => None,
-    };
-    let Some(ok) = counted else {
-        return result;
+    let ok = match &result {
+        Ok(_) => true,
+        Err(e) if is_server_slow(e) => false,
+        Err(_) => return result,
     };
     let next = after(&before, ok, now);
     if next != before
@@ -99,6 +115,20 @@ fn problem_notice(what: &str, error: &anyhow::Error) -> String {
         "llmenv: the memory write breaker {what}: {error:#}. Fix: run `llmenv doctor` to check \
          the state directory."
     )
+}
+
+/// A timeout error from a real request: the server accepts the connection and never answers.
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+pub(crate) async fn timeout_error_for_test() -> anyhow::Error {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(50))
+        .build()
+        .unwrap();
+    let err = client.get(url).send().await.unwrap_err();
+    anyhow::Error::new(err).context("POST for icm_memory_store")
 }
 
 #[cfg(test)]

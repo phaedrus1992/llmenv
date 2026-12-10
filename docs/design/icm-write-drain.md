@@ -21,6 +21,7 @@ Writes had neither.
 
 - Calling ICM directly on the ICM host (#3105, 3.16.0).
 - A second drainer or a long-lived daemon.
+- Making the transcript queue the default (#4341), and sharing the breaker state machine code (#4342, #4339).
 - A config key for the timings. The values are constants until a user needs them.
 
 ## Approaches
@@ -39,16 +40,19 @@ The build extends the existing drainer, and adds the breaker and the attempt rul
    `guard_write` skips the call while the breaker is open.
    A timeout or a refused connection counts as a failure.
    An error that the server sent back leaves the breaker as it is.
-2. **Where it applies.** The transcript drain (`Recorder::record`) and the `icm-store` job (`store_once`) call ICM through `guard_write`.
+2. **Where it applies.** Every write path calls ICM through `guard_in`: the per-event record child, which is the default transcript path, the transcript drain, the `icm-store` job, and the consolidation store.
    An open breaker ends a drain with no notice, because the breaker already told the agent.
 3. **Attempts.** A skip or a slow-server error does not use up an attempt.
    The drain keeps the job and its count (`settle_failure`).
-   The `icm-store` job gives back the attempt that the resume counted (`give_back_attempt`).
+   The `icm-store` job and the record child give back the attempt that the resume counted (`give_back_resume_attempt`, which never goes below attempt 1).
+   A proxy variable adds a note to a send error. `ProxyNoted` keeps the original error, so the classifier still sees the timeout.
    Any other failure counts, and the drain drops a job after three of them.
 4. **No stampede.** `resume_pending` hands the transcript jobs to the one drainer.
    It starts the drainer once for the whole queue, and it does not count an attempt for these jobs.
    The drainer holds the `transcript-drain` lock, so a second drainer exits at once.
-5. **Backlog.** The drainer works through an old backlog at its normal pace of 5 records a second, 50 records in one run.
+5. **Age limit.** A job that gives its attempt back never reaches the attempt cap, and each resume rewrites its file, so the file age does not end it.
+   `Checkpoint::created_at` records the first run, and a job older than seven days is dropped as unrunnable (`unrunnable_reason`).
+6. **Backlog.** The drainer works through an old backlog at its normal pace of 5 records a second, 50 records in one run.
    A job whose working directory is gone is still dropped with a notice.
 
 ## Failure modes
@@ -71,7 +75,10 @@ The build extends the existing drainer, and adds the breaker and the attempt rul
 - An error that the server sent back does not move the breaker, and a success closes it.
 - A drain that the breaker stopped is quiet, and the job keeps its attempts.
 - A slow server does not drop a queued record, however many drains fail.
-- The `icm-store` job makes no call while the breaker is open, and it gives back its attempt.
+- The `icm-store` job, the record child, and the consolidation store make no call while the breaker is open, and a job gives back its attempt.
+- A proxy note does not hide a timeout from the classifier.
+- The state file is replaced atomically, and a link at its path is not followed.
+- A job older than seven days is dropped by age.
 - `resume_pending` starts the drainer once and does not count an attempt for transcript jobs.
 
 ## Docs

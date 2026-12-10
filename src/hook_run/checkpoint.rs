@@ -55,13 +55,6 @@ impl JobKind {
         self != Self::CbmIndex
     }
 
-    /// Whether a queue drainer owns the job. The drainer paces the jobs, counts their failures, and
-    /// keeps a job whose failure is a slow server, so a resume neither starts nor counts them
-    /// (#4338).
-    fn is_drained(self) -> bool {
-        self == Self::SessionLogRecord
-    }
-
     /// Seconds a healthy job can run: its longest timeout plus a margin. The cbm indexer has no
     /// timeout, so it gets half an hour; the upstream benchmark for a very large repository is
     /// about three minutes.
@@ -86,6 +79,10 @@ pub(crate) struct Checkpoint {
     pub(crate) phase: String,
     pub(crate) inputs: serde_json::Value,
     pub(crate) started_at: u64,
+    /// When the first run began. A resume restarts `started_at` and rewrites the file, so only
+    /// this field tells how old the job is. Zero means a file from a build that did not write it.
+    #[serde(default)]
+    pub(crate) created_at: u64,
     pub(crate) attempts: u32,
     session_id: Option<String>,
     /// The working directory of the first run. The memory backend and the project come from it,
@@ -104,6 +101,7 @@ impl Checkpoint {
             phase: "started".to_string(),
             inputs,
             started_at: now_secs(),
+            created_at: now_secs(),
             attempts: 1,
             session_id: session_id.map(str::to_string),
             cwd: std::env::current_dir()
@@ -113,6 +111,12 @@ impl Checkpoint {
                 .ok()
                 .map(|d| d.display().to_string()),
         }
+    }
+
+    /// Whether the job is older than the prune age. A job that gives its attempt back on a slow
+    /// server never reaches the attempt cap, so its age ends it (#4338).
+    pub(crate) fn is_expired(&self, now: u64) -> bool {
+        self.created_at != 0 && now.saturating_sub(self.created_at) > PRUNE_DAYS * 86_400
     }
 
     /// Whether the job has run past its deadline, so its child is not still working. A start in
@@ -289,8 +293,11 @@ pub(crate) fn resume_pending(
             dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
-        if checkpoint.kind.is_drained() {
-            // One start serves the whole queue: a second drainer exits at once on the lock.
+        if checkpoint.kind == JobKind::SessionLogRecord {
+            // The transcript drainer owns these jobs: it paces them, counts their failures, and
+            // keeps a job whose failure is a slow server, so a resume neither starts nor counts
+            // them (#4338). One start serves the whole queue, and a second drainer exits at once
+            // on the lock.
             if !drain_started {
                 drain_started = spawn(&checkpoint, &path)
                     .inspect_err(|e| tracing::error!("the queue drainer did not start: {e:#}"))

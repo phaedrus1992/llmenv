@@ -213,7 +213,12 @@ async fn store_rule(
         "importance": "high",
         "keywords": [format!("request:{id}")],
     });
-    client.call_tool("icm_memory_store", args).await?;
+    // The write breaker keeps a slow server from costing one timeout for each rule (#4338).
+    crate::hook_run::recall_breaker::write::guard_in(
+        state_dir,
+        client.call_tool("icm_memory_store", args),
+    )
+    .await?;
     if let Some(guard) = &guard {
         guard.done();
     }
@@ -529,6 +534,44 @@ mod tests {
             .filter_map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).ok())
             .filter(|b| b["params"]["name"] == "icm_memory_store")
             .collect()
+    }
+
+    // #4338: an open write breaker stops the rule loop. Each later rule would skip too, so the
+    // run ends with no store call and no notice for each rule.
+    #[tokio::test]
+    async fn an_open_write_breaker_stops_the_rule_loop_without_a_notice_per_rule() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body("[]")))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let until = crate::hook_run::session_state::unix_now() + 100;
+        std::fs::write(
+            crate::hook_run::recall_breaker::write::path_in(dir.path()),
+            format!(r#"{{"consecutive_failures":0,"open_until_unix":{until}}}"#),
+        )
+        .expect("write the breaker state");
+        crate::agent_notice::forget_containing("consolidation could not store a rule");
+        let run = RunScope {
+            project: "proj-open",
+            run_id: "run-1",
+        };
+        let rules = ["Rule one about formatting", "Rule two about commits"];
+        let counts = store_new_rules(&client, Some(dir.path()), &run, &rules).await;
+        assert_eq!(counts, (0, 0));
+        assert!(
+            store_calls(&server).await.is_empty(),
+            "an open breaker makes no store call"
+        );
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            !notices.contains("consolidation could not store a rule"),
+            "{notices}"
+        );
     }
 
     #[tokio::test]

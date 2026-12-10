@@ -27,10 +27,42 @@ pub(crate) fn with_proxy_note(error: anyhow::Error) -> anyhow::Error {
 /// `error` as one line with `note` after it, or `error` unchanged when there is no note.
 fn append(error: anyhow::Error, note: Option<String>) -> anyhow::Error {
     match note {
-        Some(note) => anyhow::anyhow!("{error:#}; {note}"),
+        Some(note) => anyhow::Error::new(ProxyNoted::new(error, &note)),
         None => error,
     }
 }
+
+/// A failed send with the proxy note after it. It displays as one flat line, and it keeps the
+/// original error, so a caller can still classify the cause, such as a timeout (#4338).
+#[derive(Debug)]
+pub(crate) struct ProxyNoted {
+    text: String,
+    inner: anyhow::Error,
+}
+
+impl ProxyNoted {
+    /// `inner` with `note` after it on one line.
+    pub(crate) fn new(inner: anyhow::Error, note: &str) -> Self {
+        Self {
+            text: format!("{inner:#}; {note}"),
+            inner,
+        }
+    }
+
+    /// The error before the note was added.
+    pub(crate) fn inner(&self) -> &anyhow::Error {
+        &self.inner
+    }
+}
+
+impl std::fmt::Display for ProxyNoted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+// The cause is inside the text, so the chain stops here: a second `source` would print it twice.
+impl std::error::Error for ProxyNoted {}
 
 /// The note that names each set proxy variable, or `None` when no variable is set. An empty
 /// value counts as unset here, because an empty variable names no proxy that a user relies on.

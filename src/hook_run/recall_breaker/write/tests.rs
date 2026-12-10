@@ -2,18 +2,9 @@
 
 use super::*;
 use crate::hook_run::recall_breaker::{FAILURE_THRESHOLD, Skipped, State, load};
-use std::time::Duration;
 
-/// A timeout from a real request: the server accepts the connection and never answers.
 async fn timeout_error() -> anyhow::Error {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(50))
-        .build()
-        .unwrap();
-    let err = client.get(url).send().await.unwrap_err();
-    anyhow::Error::new(err).context("POST for icm_memory_store")
+    timeout_error_for_test().await
 }
 
 /// A refused connection from a real request: nothing listens on the port.
@@ -99,11 +90,90 @@ async fn a_success_closes_a_breaker_that_counted_failures() {
     assert_eq!(load(&path, 0).unwrap(), State::default());
 }
 
+// #4338: with a proxy variable set, the proxy note turns the send error into a flat message. The
+// classifier must still see the timeout under the note, or the breaker never opens.
 #[tokio::test]
-async fn the_write_breaker_does_not_share_state_with_the_recall_breaker() {
-    let dir = tempfile::tempdir().unwrap();
-    assert_ne!(
-        path_in(dir.path()),
-        dir.path().join(crate::hook_run::recall_breaker::STATE_FILE)
+async fn a_proxy_note_does_not_hide_a_slow_server() {
+    let noted = crate::proxy_note::ProxyNoted::new(
+        timeout_error().await,
+        "HTTPS_PROXY is set, but llmenv sends this request without a proxy",
     );
+    let error = anyhow::Error::new(noted);
+    assert!(is_server_slow(&error));
+    assert!(is_transient(&error));
+    let plain = crate::proxy_note::ProxyNoted::new(anyhow::anyhow!("HTTP 400"), "note");
+    assert!(!is_server_slow(&anyhow::Error::new(plain)));
+}
+
+mod properties {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// One runtime for a whole property, because a case builds real timeout errors.
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    fn layered(mut error: anyhow::Error, layers: usize) -> anyhow::Error {
+        for n in 0..layers {
+            error = error.context(format!("layer {n}"));
+        }
+        error
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(12))]
+
+        // The classification must not depend on how many callers added context.
+        #[test]
+        fn the_classifier_ignores_context_layers(layers in 0usize..6) {
+            let rt = runtime();
+            let slow = layered(rt.block_on(timeout_error()), layers);
+            prop_assert!(is_server_slow(&slow));
+            prop_assert!(is_transient(&slow));
+            let skipped = layered(Skipped.into(), layers);
+            prop_assert!(!is_server_slow(&skipped));
+            prop_assert!(is_transient(&skipped));
+            let plain = layered(anyhow::anyhow!("HTTP 400"), layers);
+            prop_assert!(!is_server_slow(&plain));
+            prop_assert!(!is_transient(&plain));
+        }
+
+        // Only a success and a slow-server error move the breaker. Replaying the counted outcomes
+        // through the pure state machine gives the state that the file holds.
+        #[test]
+        fn the_breaker_state_is_the_fold_of_the_counted_outcomes(
+            outcomes in proptest::collection::vec(0u8..3, 0..6),
+        ) {
+            let rt = runtime();
+            let dir = tempfile::tempdir().unwrap();
+            let path = path_in(dir.path());
+            let mut model = State::default();
+            for outcome in outcomes {
+                let result = match outcome {
+                    0 => Ok(()),
+                    1 => Err(rt.block_on(timeout_error())),
+                    _ => Err(anyhow::anyhow!("HTTP 400")),
+                };
+                let counted = match outcome {
+                    0 => Some(true),
+                    1 => Some(false),
+                    _ => None,
+                };
+                let now = u64::try_from(crate::hook_run::session_state::unix_now()).unwrap();
+                if crate::hook_run::recall_breaker::is_open(&model, now) {
+                    break;
+                }
+                if let Some(ok) = counted {
+                    model = crate::hook_run::recall_breaker::after(&model, ok, now);
+                }
+                let _ = rt.block_on(guard_write(&path, async { result }));
+            }
+            let now = u64::try_from(crate::hook_run::session_state::unix_now()).unwrap();
+            prop_assert_eq!(load(&path, now).unwrap(), model);
+        }
+    }
 }

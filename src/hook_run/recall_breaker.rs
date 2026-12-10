@@ -82,7 +82,9 @@ fn load(path: &Path, now: u64) -> anyhow::Result<State> {
 /// Returns an error when the state cannot be encoded or the file cannot be written.
 fn save(path: &Path, state: &State) -> anyhow::Result<()> {
     let bytes = serde_json::to_vec(state).context("cannot encode the recall breaker state")?;
-    std::fs::write(path, bytes).with_context(|| {
+    // An atomic write replaces a link at `path` and never writes through it, and two processes
+    // never see a half-written file.
+    crate::paths::write_owner_only_atomic(path, &bytes).with_context(|| {
         format!(
             "cannot write the recall breaker state to {}",
             path.display()

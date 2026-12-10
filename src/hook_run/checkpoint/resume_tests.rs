@@ -414,3 +414,36 @@ fn a_fresh_transcript_job_does_not_start_a_drainer() {
         0
     );
 }
+
+// #4338: a job that gives its attempt back on a slow server never reaches the attempt cap, and each
+// resume rewrites its file, so the age of the file does not end it. The creation time does.
+#[test]
+fn a_job_older_than_the_prune_age_is_dropped_by_age_not_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut old = cp(JobKind::IcmStore, 1);
+    old.started_at = 1;
+    old.created_at = 1;
+    let path = write(dir.path(), &old).unwrap().unwrap();
+    let now = 1 + PRUNE_DAYS * 86_400 + 10;
+    let resumed = resume_pending(dir.path(), now, |_, _| {
+        panic!("an expired job must not run")
+    });
+    assert_eq!(resumed, 0);
+    assert!(!path.exists(), "an expired job is removed");
+}
+
+#[test]
+fn a_job_from_an_older_build_has_no_creation_time_and_does_not_expire() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut legacy = cp(JobKind::IcmStore, 1);
+    legacy.started_at = 1;
+    legacy.created_at = 0;
+    write(dir.path(), &legacy).unwrap().unwrap();
+    let now = 1 + PRUNE_DAYS * 86_400 + 10;
+    let mut starts = 0;
+    resume_pending(dir.path(), now, |_, _| {
+        starts += 1;
+        Ok(())
+    });
+    assert_eq!(starts, 1);
+}

@@ -86,7 +86,7 @@ fn run_icm_store_with(
                 checkpoint::finish(checkpoint);
             } else if let Some(path) = checkpoint.filter(|_| write::is_transient(e)) {
                 // The resume counted an attempt for this run. A slow server did not use it up.
-                crate::hook_run::job_lock::give_back_attempt(path);
+                crate::hook_run::job_lock::give_back_resume_attempt(path);
             }
         }
     }
@@ -147,11 +147,7 @@ async fn store_once(
         args["keywords"] = serde_json::json!([format!("request:{id}")]);
     }
     // The write breaker keeps a slow server from costing one timeout for each queued store (#4338).
-    let call = client.call_tool("icm_memory_store", args);
-    match state_dir {
-        Some(dir) => write::guard_write(&write::path_in(dir), call).await?,
-        None => call.await?,
-    };
+    write::guard_in(state_dir, client.call_tool("icm_memory_store", args)).await?;
     if let Some(guard) = &guard {
         guard.done();
     }
@@ -280,7 +276,10 @@ mod tests {
                 "{err:#}"
             );
         }
-        let before = calls(&server).await.len();
+        // The client timeout is shorter than the handshake delay, so each slow store sent one
+        // request.
+        let before = server.received_requests().await.unwrap().len();
+        assert_eq!(before, 3);
         let err = store_once(&client, Some(dir.path()), payload("after"))
             .await
             .unwrap_err();
@@ -289,9 +288,9 @@ mod tests {
             "{err:#}"
         );
         assert_eq!(
-            calls(&server).await.len(),
+            server.received_requests().await.unwrap().len(),
             before,
-            "an open breaker makes no call"
+            "an open breaker makes no request"
         );
     }
 
@@ -324,6 +323,29 @@ mod tests {
             attempts(&file),
             Some(1),
             "a plain failure keeps the attempt it had"
+        );
+    }
+
+    #[test]
+    fn a_first_run_that_stops_on_a_slow_server_keeps_attempt_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let cp =
+            checkpoint::Checkpoint::new(checkpoint::JobKind::IcmStore, serde_json::json!({}), None);
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        run_icm_store_with("{}", Some(&file), |_| {
+            Err(anyhow::Error::new(crate::hook_run::recall_breaker::Skipped))
+        })
+        .unwrap_err();
+        let attempts = checkpoint::list(dir.path())
+            .into_iter()
+            .find_map(|e| match e {
+                checkpoint::Entry::Ready(p, c) if p == file => Some(c.attempts),
+                _ => None,
+            });
+        assert_eq!(
+            attempts,
+            Some(1),
+            "no resume counted attempt 1, so none is given back"
         );
     }
 
