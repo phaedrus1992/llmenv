@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use llmenv_paths::{state_dir, write_owner_only_atomic};
 
 mod link;
-pub(crate) use link::{Link, claim_pending_at, clear_pending_at, link_at};
+pub(crate) use link::{Link, claim_pending_at, clear_pending_at, forget_icm_session_at, link_at};
 
 /// Cap on the correlation map's entry count (#509 item 2). Nothing ever
 /// removes an entry, so a long-lived install accumulates them forever
@@ -29,7 +29,12 @@ const MAX_CORRELATION_ENTRIES: usize = 1000;
 /// The state dir cannot be resolved, for example when `$HOME` is not set. A
 /// CWD-relative map would land in the user's project, so there is no fallback (#2668).
 pub(crate) fn state_path() -> anyhow::Result<PathBuf> {
-    Ok(state_dir()?.join("transcript-sessions.json"))
+    Ok(state_path_in(&state_dir()?))
+}
+
+/// The correlation map file in the state folder `dir`.
+pub(crate) fn state_path_in(dir: &Path) -> PathBuf {
+    dir.join("transcript-sessions.json")
 }
 
 /// Load the correlation map at `path`. A missing file is the normal

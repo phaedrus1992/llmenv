@@ -7,8 +7,8 @@ pub(crate) use llmenv_util::agent_notice::DETACHED_JOB_NOTICE;
 pub(crate) use llmenv_util::agent_notice::forget_containing;
 pub(crate) use llmenv_util::agent_notice::start_spool;
 pub(crate) use llmenv_util::agent_notice::{
-    Batch, current, mark_delivering, record, record_fixed_with_cause, record_job_notice_with_cause,
-    record_logged,
+    Batch, current, mark_delivering, mark_job_noticed, record, record_fixed_with_cause,
+    record_job_notice_with_cause, record_logged,
 };
 
 /// Test helper: every part is in the notices of this process, and the notices name a fix.

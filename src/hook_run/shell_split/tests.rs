@@ -111,3 +111,38 @@ proptest! {
         prop_assert_eq!(boundary(&command), Some("git push"));
     }
 }
+
+/// The number of segments of `command`. A command nested too deeply gives `usize::MAX`, which no
+/// property expects.
+fn segment_count(command: &str) -> usize {
+    shell_segments(command).map_or(usize::MAX, |segments| segments.len())
+}
+
+proptest! {
+    /// A `>&` that copies a descriptor stays in one segment, whatever the numbers (#4305).
+    #[test]
+    fn a_descriptor_copy_stays_in_one_segment(fd in 0_u8..10, target in 0_u16..1000) {
+        prop_assert_eq!(segment_count(&format!("cmd {fd}>&{target} next")), 1);
+    }
+
+    /// A `>&-` that closes a descriptor stays in one segment too.
+    #[test]
+    fn a_descriptor_close_stays_in_one_segment(fd in 0_u8..10) {
+        prop_assert_eq!(segment_count(&format!("cmd {fd}>&- next")), 1);
+    }
+
+    /// An `&` that is not part of a redirect always starts a new segment.
+    #[test]
+    fn a_bare_ampersand_starts_a_new_segment(left in "[a-z]{1,6}", right in "[a-z]{1,6}") {
+        prop_assert_eq!(segment_count(&format!("{left} & {right}")), 2);
+    }
+
+    /// A `>` that is escaped or quoted is text, so the `&` after it still ends the command (#4305).
+    #[test]
+    fn a_literal_gt_before_an_ampersand_starts_a_new_segment(
+        literal in prop::sample::select(vec!["\\>", "\">\"", "'>'"]),
+        next in "[a-z]{1,6}",
+    ) {
+        prop_assert_eq!(segment_count(&format!("echo {literal}& {next}")), 2);
+    }
+}

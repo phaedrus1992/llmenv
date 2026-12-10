@@ -53,7 +53,7 @@ mcp:
     url: "https://weather.example.com/mcp"
 ```
 
-(changed in v3.14.2) A server key that the transport does not use is an error.
+(changed in v3.15.0) A server key that the transport does not use is an error.
 A `stdio` server cannot have a `url`.
 An `http` or `sse` server cannot have a `command`, `args`, or `env`.
 Before, the adapters dropped these keys without a word.
@@ -517,7 +517,7 @@ When that directory is gone, the session start deletes the checkpoint and shows 
 A failed start of a resumed job uses up one of its 3 attempts.
 Consolidation keeps the model summary in its checkpoint, so a resume never pays for the model twice.
 The index job is not resumed, because every session start runs the indexer anyway.
-(added in v3.14.2) A second index job of one project stops at once while the first runs, because each job holds a lock file beside its checkpoint, and the lock ends with the job.
+(added in v3.15.0) A second index job of one project stops at once while the first runs, because each job holds a lock file beside its checkpoint, and the lock ends with the job.
 See [Background work](troubleshooting.md#background-work-that-did-not-finish).
 
 (added in v3.14.0) If llmenv cannot save a checkpoint, it shows a notice at every session start until the state folder is fixed.
@@ -684,7 +684,7 @@ A recall skipped for the budget counts in the "recall queries skipped" notice.
 When the budget is already full before the first recall, no recall runs for that prompt.
 When the first recalls take more than 1.5 seconds, the fanouts do not run, and the llmenv log records the skip.
 
-(added in v3.14.2) The recall calls of one hook run share a time budget.
+(added in v3.15.0) The recall calls of one hook run share a time budget.
 A session start has 5 seconds, and a prompt and a subagent start have 3 seconds each.
 A call that runs past the budget is cut, and the agent gets a notice that names the budget.
 A slow memory server therefore cannot hold a prompt or a subagent start for longer than the budget.
@@ -694,7 +694,7 @@ A call that the budget cut before it started is not counted.
 After three failed recall calls in a row, the breaker skips recall for five minutes and prints one notice.
 The budgets are fixed, and no config key sets them.
 
-(added in v3.14.2) The hook processes of one memory server share one MCP session.
+(added in v3.15.0) The hook processes of one memory server share one MCP session.
 The first process negotiates the session and saves its id in the state folder, in a file named `mcp-session-<hash>.json` that only the owner can read.
 Each later process reads the id for up to 10 minutes, so it skips the `initialize` round trip.
 A session that the server rejects is dropped from the file, and the call retries once with a new session.
