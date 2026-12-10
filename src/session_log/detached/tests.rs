@@ -325,3 +325,18 @@ fn a_second_record_job_on_one_checkpoint_stops_while_the_first_runs() {
 
     assert!(file.exists(), "a stopped job leaves the checkpoint");
 }
+
+/// One outage marker is set by a failed record and removed by a successful one. Removing a marker
+/// that is already gone is not an error (#4295).
+#[test]
+fn an_outage_marker_is_set_then_cleared_and_clearing_twice_is_fine() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join(OUTAGE_MARKER);
+    assert!(!marker.exists());
+    mark_outage_at(&marker);
+    assert!(marker.exists());
+    clear_outage_at(&marker);
+    assert!(!marker.exists());
+    clear_outage_at(&marker);
+    assert!(!marker.exists());
+}

@@ -67,10 +67,15 @@ fn session_id_from_reply(raw: &str) -> anyhow::Result<String> {
         _ if raw.starts_with(['{', '[']) => Err(anyhow::anyhow!(
             "{START_TOOL} returned a reply that is not a JSON object with a `session_id`: {raw:?}"
         )),
-        _ => Ok(raw.lines().next().unwrap_or_default().trim().to_string()),
+        _ => Ok(bare_id(raw.lines().next().unwrap_or_default().trim()).to_owned()),
     }
 }
 
+/// ICM answers the create-session tool with `ok:<ulid>` as plain text. The `ok:` part is the
+/// reply status, not part of the id, so it is removed before the id is stored (#4304).
+fn bare_id(line: &str) -> &str {
+    line.strip_prefix("ok:").unwrap_or(line)
+}
 /// The text ICM puts in its tool error when `session_id` is unknown. ICM has no typed
 /// not-found code, so this text is the only signal. The id is part of the text: ICM
 /// sends `session <id> not found` (icm-mcp `tool_transcript_show`).
@@ -186,6 +191,11 @@ mod tests {
             "sess-42"
         );
         assert_eq!(session_id_from_reply("12345").unwrap(), "12345");
+        // ICM's create-session text is `ok:<ulid>`. The status prefix is not part of the id (#4304).
+        assert_eq!(
+            session_id_from_reply("ok:01M8ZTMTZ3BK42RQH3AGX8G1CH").unwrap(),
+            "01M8ZTMTZ3BK42RQH3AGX8G1CH"
+        );
         assert_eq!(session_id_from_reply("").unwrap(), "");
     }
 

@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use llmenv_paths::{state_dir, write_owner_only_atomic};
 
 mod link;
-pub(crate) use link::{Link, claim_pending_at, clear_pending_at, link_at};
+pub(crate) use link::{Link, claim_pending_at, clear_pending_at, forget_icm_session_at, link_at};
 
 /// Cap on the correlation map's entry count (#509 item 2). Nothing ever
 /// removes an entry, so a long-lived install accumulates them forever

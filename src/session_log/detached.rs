@@ -78,8 +78,44 @@ pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPaylo
 
 /// The notice for a record that failed on the ICM call. It names the memory server, because this
 /// job writes to the transcript only and never to the file sink (#4216).
-const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
-     doctor` to check the memory server. The cause is in the llmenv log.";
+const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written: the memory \
+     server did not accept the transcript record. Fix: run `llmenv doctor` to check the memory \
+     server. The cause is in the llmenv log.";
+
+/// The marker that a record failed and no record has succeeded since. Every event in an outage
+/// would otherwise repeat the same notice (#4295).
+const OUTAGE_MARKER: &str = "session-log-record.outage";
+
+/// Mark the start of a record outage. The marker is empty, so only its presence is read.
+fn mark_outage_at(marker: &std::path::Path) {
+    if let Err(e) = std::fs::write(marker, b"") {
+        tracing::error!(
+            error = %e,
+            path = %marker.display(),
+            "cannot mark the session log record outage, so its notice may repeat"
+        );
+    }
+}
+
+/// Remove the outage marker after a record succeeds. A marker that is already gone is not an error.
+fn clear_outage_at(marker: &std::path::Path) {
+    match std::fs::remove_file(marker) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::error!(
+            error = %e,
+            path = %marker.display(),
+            "cannot clear the session log record outage marker, so its notice may be skipped"
+        ),
+    }
+}
+
+/// The outage marker in the state folder, or `None` when the folder cannot be resolved.
+fn outage_marker() -> Option<std::path::PathBuf> {
+    crate::paths::state_dir()
+        .ok()
+        .map(|dir| dir.join(OUTAGE_MARKER))
+}
 
 /// The notice for a record that failed before it reached the memory server: a payload or a
 /// checkpoint that cannot be read, or a config that cannot be loaded (#4216).
@@ -241,6 +277,8 @@ pub(crate) fn run_record(
     checkpoint: Option<&std::path::Path>,
 ) -> anyhow::Result<()> {
     let t0 = std::time::Instant::now();
+    // Read before the record, because this event's own failure sets the marker.
+    let outage_before = outage_marker().is_some_and(|marker| marker.exists());
     // The error is logged here and not in `run_record_with`: a test of that function would
     // otherwise reach this callsite outside a subscriber and break the capture test below.
     let result = match checkpoint {
@@ -262,9 +300,14 @@ pub(crate) fn run_record(
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    // The notice names the stage that failed (#4216). The cause stays in the log (#3507).
+    // The notice names the stage that failed (#4216). The cause stays in the log (#3507). An outage
+    // that already has its notice adds none, so each later event only logs the cause (#4295).
     result.map_err(|failure| {
-        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        if outage_before && failure.notice == RECORD_FAILED_NOTICE {
+            crate::agent_notice::mark_job_noticed();
+        } else {
+            crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        }
         failure.error
     })
 }
@@ -359,11 +402,47 @@ pub(crate) async fn record_payload(
         return Ok(());
     }
     let event = with_request_id(&payload.event, &payload.request_id);
-    dispatch::record(client, &payload.session_id, &event).await?;
+    if let Err(e) = dispatch::record(client, &payload.session_id, &event).await {
+        if let Some(marker) = outage_marker() {
+            mark_outage_at(&marker);
+        }
+        return Err(drop_gone_transcript(e, &payload.session_id));
+    }
+    if let Some(marker) = outage_marker() {
+        clear_outage_at(&marker);
+    }
     if let Some(guard) = &guard {
         guard.done();
     }
     Ok(())
+}
+
+/// The text ICM puts in its tool error when a record names an unknown session (#4304).
+fn record_gone_text(session_id: &str) -> String {
+    format!("session {session_id} does not exist")
+}
+
+/// When ICM says the transcript is gone, remove its links, so the next event does not fail the same
+/// way. The record error is kept, and a failed removal is added to it with its cause (#4304).
+fn drop_gone_transcript(error: anyhow::Error, icm_session_id: &str) -> anyhow::Error {
+    if !format!("{error:#}").contains(&record_gone_text(icm_session_id)) {
+        return error;
+    }
+    let dropped = crate::session_log::state::state_path()
+        .and_then(|path| crate::session_log::state::forget_icm_session_at(&path, icm_session_id));
+    match dropped {
+        Ok(removed) => {
+            tracing::error!(
+                session_id = %icm_session_id,
+                removed,
+                "ICM transcript no longer exists, so its links were removed"
+            );
+            error
+        }
+        Err(e) => error.context(format!(
+            "the links to transcript {icm_session_id} could not be removed: {e:#}"
+        )),
+    }
 }
 
 #[cfg(test)]
