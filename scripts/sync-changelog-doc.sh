@@ -2,7 +2,7 @@
 # Derive website/docs/changelog.md from per-major-version CHANGELOG-*.md files.
 #
 # Run this whenever a CHANGELOG-*.md changes and commit both files together.
-# The CI test in tests/docs_sync.rs fails if they drift.
+# The CI test in tests/it/docs_sync.rs fails if they drift.
 set -euo pipefail
 
 if [[ "${DRY_RUN:-}" == "true" ]]; then
@@ -60,7 +60,8 @@ while IFS= read -r -d '' f; do
     continue
   fi
 
-  v=$(echo "$f" | sed 's/CHANGELOG-\([0-9]*\)\.md/\1/')
+  v="${f#CHANGELOG-}"
+  v="${v%.md}"
 
   if [[ "$first" == "true" ]]; then
     first=false
@@ -73,9 +74,11 @@ while IFS= read -r -d '' f; do
       s/\n+$/\n/;
     ' "$f" >> "$OUT"
   else
-    echo "" >> "$OUT"
-    echo "## Version ${v}.x" >> "$OUT"
-    echo "" >> "$OUT"
+    {
+      echo ""
+      echo "## Version ${v}.x"
+      echo ""
+    } >> "$OUT"
     # Subsequent files: strip preamble, footer + sentinels
     perl -0777 -pe '
       s/<!--\s*next-url\s*-->.*$//ms;

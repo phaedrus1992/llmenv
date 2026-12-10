@@ -224,3 +224,11 @@ Design implications for a real `settings.json` generator:
 - Consider emitting `$schema` for editor validation.
 - `CLAUDE_CONFIG_DIR` is set by `env_vars`; verify managed-settings precedence
   does not silently override generated keys in the user's environment.
+
+## `modelPricing` rate keys
+
+Checked on 2026-12-07.
+The official settings reference lists four fields for a `modelPricing` override: `input`, `output`, `cacheRead`, and `cacheWrite`.
+`cacheWrite` covers both the five-minute and the one-hour cache write.
+The 2.1.337 binary also holds the keys `cacheWrite5m`, `cacheWrite1h`, and `longPrompt`, which 2.1.334 added.
+The official page does not document those three keys, so their rules are not known.

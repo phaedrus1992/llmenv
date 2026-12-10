@@ -1,7 +1,6 @@
 //! The Stop reminder for an open session with unfinished tasks and no resume context (#2339).
 
 use super::Session;
-use crate::TaskState;
 use crate::reminder_store::Stored;
 
 /// Stop text for each open session in `project` that has unfinished tasks and nothing recorded
@@ -24,7 +23,7 @@ pub(crate) fn missing_context_reminders(
             Ok(tasks)
                 if tasks.as_slice().iter().any(|task| {
                     task.session.as_deref() == Some(session.id.as_str())
-                        && task.state != TaskState::Done
+                        && !task.is_settled()
                 }) =>
             {
                 Some(missing_context_line(session))

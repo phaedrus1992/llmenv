@@ -38,13 +38,21 @@ fn spawn_record_writes_a_checkpoint_and_passes_its_path() {
     }
 }
 
+/// A record call that failed, as `run_record_inner` builds one.
+fn failed(cause: &str) -> Failure {
+    Failure {
+        notice: RECORD_FAILED_NOTICE,
+        error: anyhow::anyhow!(cause.to_string()),
+    }
+}
+
 #[test]
 fn a_failed_record_keeps_its_checkpoint_and_a_successful_one_deletes_it() {
     let dir = tempfile::tempdir().unwrap();
     let cp = checkpoint::Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
     let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
     let json = serde_json::to_string(&payload_with_id("abc")).unwrap();
-    run_record_with(&json, Some(&file), |_| anyhow::bail!("down")).unwrap_err();
+    run_record_with(&json, Some(&file), |_| Err(failed("down"))).unwrap_err();
     assert!(file.exists());
     run_record_with(&json, Some(&file), |_| Ok(())).unwrap();
     assert!(!file.exists());
@@ -115,6 +123,45 @@ fn run_record_rejects_malformed_payload_json_with_a_notice() {
     let notice = crate::agent_notice::DETACHED_JOB_NOTICE;
     assert!(notice.contains("Fix:"), "{notice}");
     assert!(!notice.contains(&err.to_string()), "{notice}");
+}
+
+/// The record goes to the ICM transcript, so a record call that fails points at the memory server.
+/// A payload or a checkpoint that cannot be read never reaches the server, so that failure points
+/// at the local parts instead. Neither notice names the file sink, which this job never reads
+/// (#4216).
+#[test]
+fn a_record_failure_notice_names_the_stage_that_failed() {
+    let json = serde_json::to_string(&payload_with_id("abc")).unwrap();
+
+    let failure = run_record_with(&json, None, |_| Err(failed("down"))).unwrap_err();
+    assert_eq!(failure.notice, RECORD_FAILED_NOTICE);
+    assert!(failure.notice.contains("check the memory server"));
+
+    let failure = run_record_with("not json", None, |_| Ok(())).unwrap_err();
+    assert_eq!(failure.notice, RECORD_STATE_NOTICE);
+    assert!(failure.notice.contains("check the llmenv installation"));
+    assert!(!failure.notice.contains("session_log.file.path"));
+}
+
+/// The notice reaches the agent. It is a fixed text, so the cause of the failure stays in the log
+/// and a payload cannot leak into another project's session (#3507).
+#[test]
+fn an_unreadable_record_tells_the_agent_where_to_look() {
+    crate::agent_notice::forget_containing(RECORD_STATE_NOTICE);
+    run_record("not json", None).unwrap_err();
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(notices.contains(RECORD_STATE_NOTICE), "{notices}");
+}
+
+/// A record that cannot start is a failure of the installation, not of the memory server.
+#[test]
+fn a_record_that_cannot_start_names_the_installation() {
+    super::record_lost("the record job cannot start");
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(
+        notices.contains("check the llmenv installation"),
+        "{notices}"
+    );
 }
 
 #[test]
@@ -221,10 +268,10 @@ async fn the_same_payload_records_once() {
         .await;
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+    record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
         .await
         .unwrap();
-    record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+    record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
         .await
         .unwrap();
     assert_eq!(tool_calls(&server).await, 1);
@@ -248,14 +295,33 @@ async fn a_failed_record_is_retried() {
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     assert!(
-        record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+        record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
             .await
             .is_err()
     );
     assert!(
-        record_once(&client, Some(dir.path()), &payload_with_id("abc"))
+        record_payload(&client, Some(dir.path()), &payload_with_id("abc"))
             .await
             .is_err()
     );
     assert_eq!(tool_calls(&server).await, 2);
+}
+
+/// #4040: a record job that finds the lock of its checkpoint held stops, and the first job settles
+/// the checkpoint.
+#[test]
+fn a_second_record_job_on_one_checkpoint_stops_while_the_first_runs() {
+    use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+    use crate::hook_run::job_lock;
+    let dir = tempfile::tempdir().unwrap();
+    let cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+    let _holder = job_lock::take(&job_lock::beside(&file), JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+
+    // The payload does not parse, so a job that did not stop would fail.
+    run_record("not json", Some(&file)).unwrap();
+
+    assert!(file.exists(), "a stopped job leaves the checkpoint");
 }

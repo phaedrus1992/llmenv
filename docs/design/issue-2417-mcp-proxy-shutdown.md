@@ -28,7 +28,7 @@ Issue #2358 now restarts a dead proxy at session start, but the cause is unknown
 | The SessionStart notice text from `effect_and_fix(MEMORY_MCP_NAME)` tells the agent: stop a proxy that "runs but does not answer" with `pkill -f 'mcp-proxy .*-- icm serve'`. It appears whenever the probe fails, including when `restart_note` reports `AlreadyRunning`. An agent that follows it sends SIGTERM to every matching proxy on the machine | `src/hook_run/mcp_health.rs` |
 | No `llmenv stop` command, no SessionEnd code touches the proxy, no signal handlers, no launchd or systemd unit | `src/`, repo root |
 | `rustix` is a dependency with the `process` feature; `rustix::process::setsid` is available without libc | `Cargo.toml` |
-| `tests/mcp_proxy.rs` and `tests/hook_run_failsoft.rs` use `kill -9` on stand-ins in temp dirs; they never reach a real proxy | tests |
+| `tests/it/mcp_proxy.rs` and `tests/it/hook_run_failsoft.rs` use `kill -9` on stand-ins in temp dirs; they never reach a real proxy | tests |
 
 ## Hypotheses, most likely first
 
@@ -102,7 +102,7 @@ Compare against the 2026-10-02 log entry.
 ## Tests
 
 1. The attribution line: a unit test on the formatter (pure) with each `SpawnSource`.
-2. `spawn_and_publish` writes the line: extend the existing stand-in proxy test in `tests/mcp_proxy.rs` to read the log after a spawn.
+2. `spawn_and_publish` writes the line: extend the existing stand-in proxy test in `tests/it/mcp_proxy.rs` to read the log after a spawn.
 3. Notice text: `effect_and_fix(MEMORY_MCP_NAME)` no longer contains `pkill`; it names the restart command.
 4. Restart path: with a stand-in proxy running, the restart command sends SIGTERM to the pidfile pid, waits for exit, respawns, and the pidfile holds the new pid.
 5. If `setsid` lands: a spawned stand-in reports a session id different from the test process (`ps -o sid=`), on Unix only.

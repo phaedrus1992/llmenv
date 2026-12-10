@@ -71,7 +71,7 @@ fn walk_ancestors(
     lookup: impl Fn(&str) -> anyhow::Result<Task>,
 ) -> anyhow::Result<Vec<Task>> {
     let mut promoted = Vec::new();
-    let mut seen = vec![child.slug.clone()];
+    let mut seen = std::collections::HashSet::from([child.slug.clone()]);
     let mut current = child.clone();
     while current.relation == Relation::Child {
         let Some(parent_slug) = current.parent.clone() else {
@@ -109,7 +109,7 @@ fn walk_ancestors(
                 )));
             }
         };
-        if parent.state == TaskState::Done && !force {
+        if parent.is_settled() && !force {
             anyhow::bail!(
                 "the parent '{parent_slug}' of '{}' is done. Reopen it with `llmenv task start \
                  --reopen {parent_slug}`, or pass --force.",
@@ -149,7 +149,7 @@ fn walk_ancestors(
             }
             promoted.push(parent.clone());
         }
-        seen.push(parent_slug);
+        seen.insert(parent_slug);
         current = parent;
     }
     Ok(promoted)

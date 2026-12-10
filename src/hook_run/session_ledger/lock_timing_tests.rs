@@ -1,7 +1,10 @@
 //! Lock timing of the ledger store: a busy lock, a skipped update, and a free lock.
 
 use crate::hook_run::session_ledger::tests::store;
-use crate::hook_run::session_state::LOCK_ATTEMPTS;
+
+/// A free lock is taken on the first poll or the second. The bound is loose, because a child
+/// process of a parallel test can hold the lock file for a moment.
+const LOCK_ATTEMPTS: u32 = 20;
 
 // A busy lock gives no update, but the timing still says how long it polled and that the
 // state is unsaved (#3012).

@@ -35,7 +35,14 @@ pub(crate) fn sweep_legacy_indexes(
     now: SystemTime,
 ) -> anyhow::Result<GcReport> {
     let mut report = GcReport::new(dry_run);
-    let Some(units) = scan_units_with(dir, rule.older_than, rule.source, now)? else {
+    let Some(units) = scan_units_with(
+        dir,
+        rule.older_than,
+        rule.source,
+        now,
+        crate::materialize::cache::Heal::for_dry_run(dry_run),
+    )?
+    else {
         return Ok(report);
     };
     for unit in units {

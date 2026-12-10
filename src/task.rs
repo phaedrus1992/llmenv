@@ -17,6 +17,10 @@ pub mod core_text {
     pub use llmenv_task::core_text::core_instruction_text;
 }
 
+pub mod retention {
+    pub use llmenv_task::retention::{Limits, Stale, Swept, apply, plan};
+}
+
 pub mod ownership {
     pub use llmenv_task::ownership::{
         Caller, OverrideNote, SessionOverride, caller_for_pick, caller_reason, caller_session,

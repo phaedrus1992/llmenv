@@ -81,21 +81,41 @@ pub(super) fn is_real_file(path: &Path) -> bool {
     }
 }
 
+/// The destinations that the inherit pass skipped because each is a symlink. A pass gives one
+/// notice for all of them when the batch is dropped, with the count and the first path, and the
+/// log keeps every path (#4197).
+pub(super) fn linked_destinations() -> crate::agent_notice::Batch {
+    crate::agent_notice::Batch::new(|count, first| {
+        let paths = if count == 1 {
+            "destination is"
+        } else {
+            "destinations are"
+        };
+        format!(
+            "llmenv: the inherit pass does not copy to {count} {paths} a symlink. The first is \
+             {first}, and the llmenv log lists each one. Fix: remove the link, so the next pass \
+             can copy the file."
+        )
+    })
+}
+
 /// True when something already exists at `path`, including a dangling
 /// symlink (`symlink_metadata`, not `exists()` — #1341 security-audit:
 /// `exists()` follows a symlink and reports `false` for a dangling one,
 /// which would fall through to a copy opening
 /// `O_CREAT|O_TRUNC` through the link and writing the copied content at
 /// the link's target instead of replacing the link itself).
-pub(super) fn dest_already_present(path: &Path) -> bool {
+pub(super) fn dest_already_present(path: &Path, links: &mut crate::agent_notice::Batch) -> bool {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                crate::agent_notice::record_logged(format!(
-                    "llmenv: the inherit pass does not copy to {}, because it is a symlink. Fix: \
-                     remove the link, so the next pass can copy the file.",
-                    path.display()
-                ));
+                links.add(
+                    format!(
+                        "the inherit pass does not copy to {}, because it is a symlink",
+                        path.display()
+                    ),
+                    path.display().to_string(),
+                );
             }
             true
         }
@@ -189,5 +209,44 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600, "the copy must be owner-only: {mode:o}");
+    }
+
+    /// #4197: a pass that meets several linked destinations gives one notice with the count and
+    /// the first path, and keeps the link and its target as they are.
+    #[test]
+    fn several_linked_destinations_give_one_notice() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let target = dir.path().join("target");
+        std::fs::write(&target, "t").expect("write the link target");
+        crate::agent_notice::forget_containing("does not copy to");
+        {
+            let mut links = linked_destinations();
+            for name in ["a-4197", "b-4197", "c-4197"] {
+                let link = dir.path().join(name);
+                std::os::unix::fs::symlink(&target, &link).expect("create a test link");
+                assert!(dest_already_present(&link, &mut links), "a link is present");
+            }
+        }
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        let ours: Vec<&str> = notices
+            .lines()
+            .filter(|line| line.contains("does not copy to"))
+            .collect();
+        assert_eq!(ours.len(), 1, "{notices}");
+        assert!(
+            ours[0].contains("3 destinations are a symlink"),
+            "{}",
+            ours[0]
+        );
+        assert!(
+            ours[0].contains("a-4197"),
+            "the first is the example: {}",
+            ours[0]
+        );
+        assert!(!ours[0].contains("c-4197"), "{}", ours[0]);
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read the target"),
+            "t"
+        );
     }
 }

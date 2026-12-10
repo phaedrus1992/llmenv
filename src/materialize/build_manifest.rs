@@ -5,6 +5,7 @@
 //! doesn't need to depend on `cli` for it (that dependency is exactly what
 //! the crate-coupling cycle work broke).
 
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -32,11 +33,39 @@ pub(crate) fn build_manifest(
     if refs.is_empty() {
         return Ok(None);
     }
+    let mut manifest = manifest_from_refs(config, &refs)?;
+    let host_tags = active.non_project_tags();
+    resolve_manifest_mcps(&mut manifest, config, active, &host_tags)?;
 
+    let cache_root = PathBuf::from(crate::paths::expand_tilde(&config.cache.cache_dir)?);
+    write_bundle_merge_cache(config, &refs, &manifest, &cache_root);
+    resolve_manifest_plugins(
+        &mut manifest,
+        config,
+        &cache_root,
+        &host_tags,
+        refresh_marketplaces,
+    )?;
+    resolve_manifest_throttle(&mut manifest, config, &host_tags)?;
+
+    manifest.session_log = config.session_log_resolved();
+    // Fold the root-level `config.features` into the merged manifest last, so the memory,
+    // throttle, and codebase_memory resolution above is not double-counted (#987).
+    manifest.capabilities.features = fold_root_features(
+        config.features.as_ref(),
+        manifest.capabilities.features.take(),
+    );
+    Ok(Some((manifest, cache_root)))
+}
+
+/// Merge the bundle refs, and chain the root-level lsp, skills, and output styles into the
+/// manifest capabilities (#661), as memory and throttle are.
+fn manifest_from_refs(
+    config: &Config,
+    refs: &[crate::merge::BundleRef],
+) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
-        crate::merge::merge(&config.capabilities, &config.native, &refs)?;
-
-    // Root-level lsp/skills: chain into manifest.capabilities (#661), mirroring memory/throttle.
+        crate::merge::merge(&config.capabilities, &config.native, refs)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
         .capabilities
@@ -46,64 +75,56 @@ pub(crate) fn build_manifest(
         .capabilities
         .output_styles
         .extend(config.output_styles.iter().cloned());
+    Ok(manifest)
+}
 
-    // Combine top-level memory + bundle-contributed memory for resolution.
-    let top_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
-    let bundle_memory = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
-    let mut all_memory: Vec<crate::config::Memory> = top_memory
-        .iter()
-        .chain(bundle_memory.iter())
-        .cloned()
-        .collect();
+/// Resolve the MCP servers of the manifest: the root and bundle entries, the project-scoped
+/// codebase_memory entries, and the cross-source name check.
+fn resolve_manifest_mcps(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    active: &ActiveScopes,
+    host_tags: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let mut all_memory: Vec<crate::config::Memory> = top_and_bundle(
+        config.features.as_ref().map(|f| f.memory.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.memory.as_slice()),
+    );
     crate::util::dedup(&mut all_memory);
 
-    // Combine host tables: bundle contributions first, top-level wins on collision.
+    // Bundle host contributions first; a top-level entry wins on collision.
     let mut all_host = manifest.capabilities.host.clone();
     for (k, v) in &config.host {
         all_host.insert(k.clone(), v.clone());
     }
 
-    // Non-project tags for host-level resolution — project-scoped tags must not
-    // leak into host plugin/MCP/throttle decisions (#696).
-    let host_tags = active.non_project_tags();
-
     manifest.mcps =
-        crate::mcp::resolve::resolve_mcps(&config.mcp, &all_memory, &all_host, &host_tags)
+        crate::mcp::resolve::resolve_mcps(&config.mcp, &all_memory, &all_host, host_tags)
             .context("resolving MCP servers")?;
     manifest.mcps.extend(
-        crate::mcp::resolve::resolve_bundle_mcps(&manifest.capabilities.mcp, &host_tags).context(
+        crate::mcp::resolve::resolve_bundle_mcps(&manifest.capabilities.mcp, host_tags).context(
             "resolving bundle MCP servers \
                  (check mcp: entries in active bundle.yaml files)",
         )?,
     );
-    // codebase_memory is inherently project-scoped (each entry indexes one
-    // project) and must activate on project tags, unlike the host_tags-only
-    // resolution above (#696) — resolved with the full active.tags instead.
-    let top_codebase_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    let bundle_codebase_memory = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    let mut all_codebase_memory: Vec<crate::config::CodebaseMemory> = top_codebase_memory
-        .iter()
-        .chain(bundle_codebase_memory.iter())
-        .cloned()
-        .collect();
+
+    // codebase_memory is project-scoped (each entry indexes one project), so it resolves with the
+    // full active tags, unlike the host-tags-only resolution above (#696).
+    let mut all_codebase_memory: Vec<crate::config::CodebaseMemory> = top_and_bundle(
+        config
+            .features
+            .as_ref()
+            .map(|f| f.codebase_memory.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.codebase_memory.as_slice()),
+    );
     crate::util::dedup(&mut all_codebase_memory);
     if !all_codebase_memory.is_empty() {
         let (project_root, state_dir) = crate::mcp::resolve::codebase_memory_paths()
@@ -118,106 +139,101 @@ pub(crate) fn build_manifest(
             .context("resolving codebase_memory servers")?,
         );
     }
-    // Detect cross-source name collisions (global vs bundle).
-    {
-        let mut seen = std::collections::HashSet::new();
-        for m in &manifest.mcps {
-            if !seen.insert(m.name.as_str()) {
-                anyhow::bail!(
-                    "mcp name '{}' declared in both config.mcp and a bundle mcp: — \
-                     rename one to avoid ambiguity",
-                    m.name
-                );
-            }
+    reject_mcp_name_collisions(&manifest.mcps)
+}
+
+/// The root and bundle slices of one capability list, cloned into one vector.
+fn top_and_bundle<T: Clone>(top: Option<&[T]>, bundle: Option<&[T]>) -> Vec<T> {
+    top.unwrap_or_default()
+        .iter()
+        .chain(bundle.unwrap_or_default().iter())
+        .cloned()
+        .collect()
+}
+
+/// Reject an MCP server name that both the config and a bundle declare.
+fn reject_mcp_name_collisions(mcps: &[crate::mcp::resolve::ResolvedMcp]) -> anyhow::Result<()> {
+    let mut seen = HashSet::new();
+    for server in mcps {
+        if !seen.insert(server.name.as_str()) {
+            anyhow::bail!(
+                "mcp name '{}' declared in both config.mcp and a bundle mcp: — \
+                 rename one to avoid ambiguity",
+                server.name
+            );
         }
     }
+    Ok(())
+}
 
-    let cache_root = PathBuf::from(crate::paths::expand_tilde(&config.cache.cache_dir)?);
-
-    // #920: persist the bundle-only memory/host slice so `hook_run::memory_url`
-    // can reuse it instead of redoing this merge on every hook-run invocation.
-    // Recomputed here rather than captured earlier (neither `manifest.capabilities
-    // .features`/`.host` is mutated between the `bundle_memory`/`all_host`
-    // computation above and here — verified: only `manifest.mcps`/`.plugins`/
-    // `.marketplaces` are assigned in between). Best-effort — a write failure
-    // only costs a cache miss on the hook-run side (it falls back to a live
-    // merge), never a correctness issue, so it must not fail `regenerate`/`export`.
-    let bundle_memory_slice = manifest
+/// Persist the bundle-only memory and host slice, so `hook_run::memory_url` can reuse it instead
+/// of redoing the merge on every hook run (#920). Best-effort: a failed write only costs a cache
+/// miss, so it never fails the render.
+fn write_bundle_merge_cache(
+    config: &Config,
+    refs: &[crate::merge::BundleRef],
+    manifest: &MergedManifest,
+    cache_root: &Path,
+) {
+    let bundle_memory = manifest
         .capabilities
         .features
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    match crate::merge::merge_signature(&config.capabilities, &config.native, &refs) {
-        Ok(key) => {
-            if let Err(e) = crate::materialize::merge_cache::write(
-                &cache_root,
-                &key,
-                bundle_memory_slice,
-                &manifest.capabilities.host,
-            ) {
-                tracing::error!("failed to persist bundle-merge cache: {e}");
-            }
+    let key = match crate::merge::merge_signature(&config.capabilities, &config.native, refs) {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::error!("failed to compute merge signature for cache: {e}");
+            return;
         }
-        Err(e) => tracing::error!("failed to compute merge signature for cache: {e}"),
+    };
+    if let Err(e) = crate::materialize::merge_cache::write(
+        cache_root,
+        &key,
+        bundle_memory,
+        &manifest.capabilities.host,
+    ) {
+        tracing::error!("failed to persist bundle-merge cache: {e}");
     }
+}
 
-    let resolved = crate::plugins::resolve::resolve_plugins(config, &host_tags, true)
+/// Resolve the plugins and marketplaces of the manifest. `remote_sync = false` means "do not touch
+/// the network", not "ignore the clones already on disk": the install location still resolves from
+/// a local clone, because opencode and Crush materialize plugin files from it.
+fn resolve_manifest_plugins(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    cache_root: &Path,
+    host_tags: &BTreeSet<String>,
+    refresh_marketplaces: bool,
+) -> anyhow::Result<()> {
+    let resolved = crate::plugins::resolve::resolve_plugins(config, host_tags, true)
         .context("resolving plugins")?;
-    manifest.plugins = sync_plugin_payloads(&cache_root, resolved.plugins);
-    // `remote_sync = false` means "don't touch the network", not "ignore the
-    // clones already on disk". Always resolve `install_location` from existing
-    // clones (refresh=false does no git fetch/pull/clone — it only reads local
-    // HEAD); just force refresh off when remote sync is disabled. Skipping the
-    // call entirely left `install_location = None`, which Claude Code tolerates
-    // (reserved marketplaces render as a github source) but opencode/crush do
-    // not — they materialize plugin files from the local clone and fail without
-    // a path. Mirrors `sync_plugin_payloads`, which already resolves local
-    // clones unconditionally.
-    let refresh_marketplaces = refresh_marketplaces && config.cache.remote_sync;
-    manifest.marketplaces = sync_marketplaces(
-        config,
-        &cache_root,
-        resolved.marketplaces,
-        refresh_marketplaces,
-    )?;
+    manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
+    let refresh = refresh_marketplaces && config.cache.remote_sync;
+    manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
+    Ok(())
+}
 
-    // Resolve the active throttle entry (tag intersection, single-active).
-    let top_throttle = config
-        .features
-        .as_ref()
-        .map(|f| f.throttle.as_slice())
-        .unwrap_or_default();
-    let bundle_throttle = manifest
-        .capabilities
-        .features
-        .as_ref()
-        .map(|f| f.throttle.as_slice())
-        .unwrap_or_default();
-    let mut all_throttle: Vec<crate::config::Throttle> = top_throttle
-        .iter()
-        .chain(bundle_throttle.iter())
-        .cloned()
-        .collect();
-    crate::util::dedup(&mut all_throttle);
-    manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, &host_tags)
-        .context("resolving throttle config")?;
-
-    manifest.session_log = config.session_log_resolved();
-
-    // Fold the root-level `config.features` into the merged manifest. `merge()`
-    // above is fed only `config.capabilities`, so a root `features:` block never
-    // reaches `manifest.capabilities.features` on its own — and renderers gate on
-    // the manifest (slippage fragments, the built-in skill docs, the task-tracker
-    // hooks, `mcp_permissions` overrides). Done last so the memory/throttle/
-    // codebase_memory resolution above (which reads the pre-fold manifest plus
-    // root config directly) isn't double-counted (#987).
-    manifest.capabilities.features = fold_root_features(
-        config.features.as_ref(),
-        manifest.capabilities.features.take(),
+/// Resolve the active throttle entry (tag intersection, single-active).
+fn resolve_manifest_throttle(
+    manifest: &mut MergedManifest,
+    config: &Config,
+    host_tags: &BTreeSet<String>,
+) -> anyhow::Result<()> {
+    let mut all_throttle: Vec<crate::config::Throttle> = top_and_bundle(
+        config.features.as_ref().map(|f| f.throttle.as_slice()),
+        manifest
+            .capabilities
+            .features
+            .as_ref()
+            .map(|f| f.throttle.as_slice()),
     );
-
-    Ok(Some((manifest, cache_root)))
+    crate::util::dedup(&mut all_throttle);
+    manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, host_tags)
+        .context("resolving throttle config")?;
+    Ok(())
 }
 
 /// Sync one marketplace and fill `rm.install_location` + `rm.head`.

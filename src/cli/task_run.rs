@@ -3,10 +3,11 @@
 
 use std::path::Path;
 
+use super::task_batch;
 use super::task_guard::{guard_task, guard_tasks, record_override};
 use super::{
     ColorMode, ShowTarget, TaskCommand, caller_session_for_task, run_task_session_command,
-    run_task_show_current_or_next, task_add, task_clear, task_done, task_ls,
+    run_task_show_current_or_next, task_add, task_clear, task_ls,
 };
 use crate::task::ownership::{Caller, OverrideNote};
 use crate::task::{self, Task, with_store_lock};
@@ -18,10 +19,11 @@ pub(super) fn run(state_dir: &Path, command: TaskCommand, color: ColorMode) -> a
         c @ TaskCommand::Add { .. } => add(state_dir, c),
         c @ TaskCommand::Start { .. } => start(state_dir, c),
         TaskCommand::Done {
-            id,
+            ids,
             force,
+            next,
             other_session,
-        } => task_done::run(state_dir, &id, force, other_session.as_deref()),
+        } => task_batch::done(state_dir, &ids, force, next, other_session.as_deref()),
         c @ TaskCommand::Reopen { .. } => reopen(state_dir, c),
         rest => run_reads_and_notes(state_dir, rest, color),
     }
@@ -99,7 +101,7 @@ fn text_or_stdin(text: Option<String>) -> anyhow::Result<String> {
 
 fn add(state_dir: &Path, command: TaskCommand) -> anyhow::Result<()> {
     let TaskCommand::Add {
-        title,
+        titles,
         parent,
         no_parent,
         child_of,
@@ -113,23 +115,25 @@ fn add(state_dir: &Path, command: TaskCommand) -> anyhow::Result<()> {
         return Err(misrouted("add"));
     };
     let detail = detail.resolve()?;
-    let args = task_add::AddArgs {
-        title: &title,
-        parent: parent.as_deref(),
-        no_parent,
-        child_of: child_of.as_deref(),
-        parallel,
-        after: after.as_deref(),
-        session: session.as_deref(),
-        other_session: other_session.as_deref(),
-        detail: detail.as_deref(),
-    };
-    with_store_lock(state_dir, || task_add::run(state_dir, &args))
+    task_batch::each("add", &titles, |title| {
+        let args = task_add::AddArgs {
+            title,
+            parent: parent.as_deref(),
+            no_parent,
+            child_of: child_of.as_deref(),
+            parallel,
+            after: after.as_deref(),
+            session: session.as_deref(),
+            other_session: other_session.as_deref(),
+            detail: detail.as_deref(),
+        };
+        with_store_lock(state_dir, || task_add::run(state_dir, &args))
+    })
 }
 
 fn start(state_dir: &Path, command: TaskCommand) -> anyhow::Result<()> {
     let TaskCommand::Start {
-        id,
+        ids,
         force,
         reopen,
         other_session,
@@ -137,13 +141,15 @@ fn start(state_dir: &Path, command: TaskCommand) -> anyhow::Result<()> {
     else {
         return Err(misrouted("start"));
     };
-    with_store_lock(state_dir, || {
-        start_guarded(state_dir, &id, (force, reopen), other_session.as_deref())
+    task_batch::each("start", &ids, |id| {
+        with_store_lock(state_dir, || {
+            start_guarded(state_dir, id, (force, reopen), other_session.as_deref())
+        })
     })
 }
 
 /// The start of one task, under the store lock. `flags` holds `--force` and `--reopen`.
-fn start_guarded(
+pub(super) fn start_guarded(
     state_dir: &Path,
     id: &str,
     flags: (bool, bool),

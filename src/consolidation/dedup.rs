@@ -82,9 +82,14 @@ pub(super) async fn is_stored(
         "limit": RECALL_LIMIT,
         "format": crate::memory::recall_json::FORMAT,
     });
-    // A detached job runs this and no hook waits for it, so it has neither the hook recall
-    // budget nor the recall breaker.
-    let output = client.call_tool("icm_memory_recall", args).await?;
+    // No hook waits for a detached job, so it has no recall budget. A dead server would still cost
+    // one call timeout for each rule, so the recall runs under the breaker (#4041).
+    let output = crate::hook_run::recall_breaker::guard_recall(
+        client.recall_breaker(),
+        None,
+        client.call_tool("icm_memory_recall", args),
+    )
+    .await?;
     let stored = crate::memory::recall_json::parse(&output)?;
     let in_topic = stored
         .iter()
@@ -212,6 +217,69 @@ mod tests {
                 .iter()
                 .any(|r| String::from_utf8_lossy(&r.body).contains(r#""format":"json""#)),
             "the recall must ask for JSON"
+        );
+    }
+
+    // #4041: a dead server costs three failed calls, then the breaker skips the recall.
+    #[tokio::test]
+    async fn a_dead_server_is_not_called_after_three_failed_rechecks() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2))
+            .unwrap()
+            .with_recall_breaker(Some(dir.path().join("recall-breaker.json")));
+        for _ in 0..3 {
+            assert!(
+                is_stored(&client, "p", "Always run cargo fmt")
+                    .await
+                    .is_err()
+            );
+        }
+        let calls = server.received_requests().await.unwrap().len();
+        let err = is_stored(&client, "p", "Always run cargo fmt")
+            .await
+            .unwrap_err();
+        assert!(
+            err.downcast_ref::<crate::hook_run::recall_breaker::Skipped>()
+                .is_some(),
+            "{err:#}"
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), calls);
+    }
+
+    // #4041: once the breaker is open, the rule loop stops. No rule prints a "could not check"
+    // notice, and no rule counts as stored or as a duplicate, so the checkpoint stays for a retry.
+    #[tokio::test]
+    async fn an_open_breaker_stops_the_rule_loop_without_a_notice_per_rule() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2))
+            .unwrap()
+            .with_recall_breaker(Some(dir.path().join("recall-breaker.json")));
+        for _ in 0..3 {
+            assert!(is_stored(&client, "p", "open the breaker").await.is_err());
+        }
+        crate::agent_notice::forget_containing("could not check a rule for duplicates");
+        let run = crate::consolidation::RunScope {
+            project: "p",
+            run_id: "run-1",
+        };
+        let rules = ["Rule one about formatting", "Rule two about commits"];
+        let counts =
+            crate::consolidation::store_new::store_new_rules(&client, None, &run, &rules).await;
+        assert_eq!(counts, (0, 0));
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            !notices.contains("could not check a rule for duplicates"),
+            "{notices}"
         );
     }
 

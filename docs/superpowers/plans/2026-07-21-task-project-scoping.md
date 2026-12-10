@@ -1476,9 +1476,9 @@ git commit -m "feat(task): make sessions mandatory and project-tagged"
   `TaskSessionCommand` gains `Start`'s new flags, `Finish`/`Show` take an
   optional `id`, plus new `Ls`; `run_task_command`/`run_task_session_command`
   updated to match)
-- Test: `tests/task_cli.rs` (Task 9 covers the full integration suite; this
+- Test: `tests/it/task_cli.rs` (Task 9 covers the full integration suite; this
   task's own step just needs the CLI to compile and the existing smoke test
-  at the top of `tests/task_cli.rs` — `full_lifecycle_add_start_note_done` —
+  at the top of `tests/it/task_cli.rs` — `full_lifecycle_add_start_note_done` —
   to keep passing, updated for the new mandatory-session requirement)
 
 **Interfaces:**
@@ -1489,12 +1489,12 @@ git commit -m "feat(task): make sessions mandatory and project-tagged"
 
 - [ ] **Step 1: Update the failing smoke test first**
 
-`tests/task_cli.rs`'s existing `full_lifecycle_add_start_note_done` predates
+`tests/it/task_cli.rs`'s existing `full_lifecycle_add_start_note_done` predates
 mandatory sessions and will now fail (no open session for a fresh temp
 store). Update it to start a session first:
 
 ```rust
-// tests/task_cli.rs — inside full_lifecycle_add_start_note_done, before the
+// tests/it/task_cli.rs — inside full_lifecycle_add_start_note_done, before the
 // existing "task add" call, insert:
 llmenv(dir.path())
     .args(["task", "session", "start", "sprint"])
@@ -1747,7 +1747,7 @@ introduce an actual function with that name.
 - [ ] **Step 5: Run the tests to verify they pass**
 
 ```bash
-cargo test --test task_cli
+cargo nextest run -E 'test(/^task_cli::/)'
 ```
 
 Expected: `full_lifecycle_add_start_note_done` passes with the session-start
@@ -1758,7 +1758,7 @@ line added in Step 1.
 ```bash
 cargo fmt
 cargo clippy --all-targets --all-features -- -D warnings
-git add src/cli/mod.rs tests/task_cli.rs
+git add src/cli/mod.rs tests/it/task_cli.rs
 git commit -m "feat(task): wire mandatory sessions into the task/session CLI"
 ```
 
@@ -2433,12 +2433,12 @@ sites.
 
 - [ ] **Step 6: Add one cross-engine assertion per adapter**
 
-Add to each of `tests/claude_code_adapter.rs`, and the equivalent opencode/
+Add to each of `tests/it/claude_code_adapter.rs`, and the equivalent opencode/
 crush adapter test files, a test confirming the skill is gated correctly for
 that engine, e.g.:
 
 ```rust
-// tests/claude_code_adapter.rs
+// tests/it/claude_code_adapter.rs
 #[test]
 fn llmenv_skill_materializes_when_task_tracker_enabled() {
     let (manifest, out) = /* existing test harness pattern for this file —
@@ -2482,17 +2482,17 @@ cargo fmt
 cargo clippy --all-targets --all-features -- -D warnings
 git add src/adapter/llmenv_skill.rs src/adapter/mod.rs src/adapter/claude_code.rs \
         src/adapter/opencode.rs src/adapter/crush.rs \
-        tests/claude_code_adapter.rs
+        tests/it/claude_code_adapter.rs
 git commit -m "feat(adapter): materialize the llmenv skill, replacing the task-tracker CLAUDE.md fragment"
 ```
 
 ---
 
-### Task 8: Full integration test pass (`tests/task_cli.rs`)
+### Task 8: Full integration test pass (`tests/it/task_cli.rs`)
 
 **Files:**
 
-- Modify: `tests/task_cli.rs`
+- Modify: `tests/it/task_cli.rs`
 
 **Interfaces:**
 
@@ -2503,7 +2503,7 @@ git commit -m "feat(adapter): materialize the llmenv skill, replacing the task-t
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-// tests/task_cli.rs — append
+// tests/it/task_cli.rs — append
 #[test]
 fn task_add_without_a_session_errors() {
     let dir = TempDir::new().unwrap();
@@ -2626,7 +2626,7 @@ fn session_finish_by_id_closes_it_out() {
 - [ ] **Step 2: Run the tests to verify they fail, then pass**
 
 ```bash
-cargo test --test task_cli
+cargo nextest run -E 'test(/^task_cli::/)'
 ```
 
 Expected: fails first (behavior not wired for the reworked CLI edge cases
@@ -2639,7 +2639,7 @@ before moving on, not a plan error to route around.
 ```bash
 cargo fmt
 cargo clippy --all-targets --all-features -- -D warnings
-git add tests/task_cli.rs
+git add tests/it/task_cli.rs
 git commit -m "test(task): integration-test the mandatory-session CLI flow end to end"
 ```
 

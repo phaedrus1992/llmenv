@@ -38,6 +38,20 @@ fn step_boundary_ignores_other_git_and_gh_calls() {
     assert_eq!(boundary("echo git push"), None);
 }
 
+// #4061 review: a global git option that takes a value must not hide the subcommand.
+#[test]
+fn step_boundary_reads_the_subcommand_after_a_global_option() {
+    assert_eq!(boundary("git --namespace foo push"), Some("git push"));
+    assert_eq!(
+        boundary("git --exec-path /x -C /repo push"),
+        Some("git push")
+    );
+    assert_eq!(
+        git_subcommand(&["--namespace", "foo", "commit"]),
+        Some("commit")
+    );
+}
+
 #[test]
 fn step_boundary_names_the_first_boundary_of_a_chain() {
     assert_eq!(

@@ -16,6 +16,15 @@ pub(super) fn validate_cache(config: &Config) -> Result<(), ValidateError> {
     if config.cache.tmp_retention_hours == Some(0) {
         return Err(ValidateError::TmpRetentionInvalid);
     }
+    if let Some((key, _)) = config
+        .cache
+        .task_retention
+        .limits()
+        .into_iter()
+        .find(|(_, hours)| *hours == Some(0))
+    {
+        return Err(ValidateError::TaskRetentionInvalid(key));
+    }
     if let Some(days) = config
         .session_log
         .as_ref()
@@ -38,4 +47,5 @@ pub(super) fn is_safe_cache_dir(dir: &str) -> bool {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;

@@ -364,6 +364,28 @@ fn run_outcomes(outcomes: Vec<Option<String>>) -> String {
     text
 }
 
+/// #4226: several actions that fail give one notice with the count, and the notice holds no part of
+/// the error.
+#[test]
+fn several_failed_actions_give_one_notice_with_the_count() {
+    crate::agent_notice::forget_containing("memory actions, so their text");
+    run_outcomes(vec![None, None, None, Some("kept".to_string()), None]);
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    let ours: Vec<&str> = notices
+        .lines()
+        .filter(|line| line.contains("could not run 4 memory actions"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{notices}");
+    assert!(ours[0].contains("Fix:"), "{}", ours[0]);
+    assert!(ours[0].contains("The first cause is boom"), "{}", ours[0]);
+    assert_eq!(
+        ours[0].matches("boom").count(),
+        1,
+        "only the first cause: {}",
+        ours[0]
+    );
+}
+
 proptest! {
     /// A failed action changes nothing else: the text equals the run without that action.
     #[test]

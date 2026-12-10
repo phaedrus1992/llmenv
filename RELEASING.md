@@ -99,7 +99,7 @@ changelog file:
 
 No wiring is needed beyond the file itself: `scripts/roll-changelog.sh` targets
 `CHANGELOG-<major>.md` for the version being released (#1003), and
-`scripts/sync-changelog-doc.sh` plus `tests/docs_sync.rs` discover
+`scripts/sync-changelog-doc.sh` plus `tests/it/docs_sync.rs` discover
 `CHANGELOG-*.md` dynamically and emit each as a `## Version N.x` section on the
 docs site, newest major first.
 
@@ -281,6 +281,13 @@ So the commit also changes `Cargo.lock`, each crate's `Cargo.toml`, and the gene
 The new crate versions in `Cargo.lock` make both attribution files stale.
 After the bump, run `scripts/gen-attribution.sh` and commit `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`.
 
+Then run `scripts/publish-check.sh` on the release branch.
+It fails when a crate lists itself as a dependency with a version.
+It also fails when `cargo publish --workspace --dry-run` cannot package a crate.
+Fix the cause before the tag, because a failed publish leaves some crates on crates.io and others not (#3936).
+The `publish-check` job of CI runs the same script on every pull request that changes a Cargo manifest.
+That job is not a required status check, so `release.yml` runs the script again before the first upload.
+
 ### 1a. Write the release summary
 
 Before the bump, write a prose summary at the top of `[Unreleased]`, above the first `###` section.
@@ -344,7 +351,7 @@ you're shipping — every user-facing change since the last tag must be listed
 under its `[Unreleased]` section. This applies equally to pre-releases (see below).
 
 Also confirm that the release binary refuses `llmenv task done` on an unstarted task (#2416). The
-integration test `done_without_start_is_refused_and_force_completes_it` in `tests/task_cli.rs` runs
+integration test `done_without_start_is_refused_and_force_completes_it` in `tests/it/task_cli.rs` runs
 that against the built binary, so a green `cargo nextest run` on the tagged commit is the check. An
 installed alpha that predates the fix would hide the refusal.
 

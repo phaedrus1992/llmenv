@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use anyhow::Context as _;
 
-use super::skip_vanished;
+use super::{Heal, skip_vanished};
 
 /// Which timestamp judges the age of a file under a GC candidate.
 ///
@@ -32,9 +32,10 @@ pub enum AgeSource {
 pub(crate) fn newest_file_mtime_or_record(
     p: &Path,
     source: AgeSource,
+    heal: Heal,
     record: impl FnOnce(PathBuf, String),
 ) -> Option<SystemTime> {
-    match newest_file_mtime(p, source) {
+    match newest_file_mtime(p, source, heal) {
         Ok(m) => Some(m),
         Err(e) if super::is_vanished(&e) && super::is_gone(p) => {
             tracing::debug!(path = %p.display(), "cache gc: entry removed during the walk");
@@ -52,10 +53,34 @@ pub(crate) fn newest_file_mtime_or_record(
     }
 }
 
-/// The newest mtimes under one folder: of any entry, and of entries that are not folders.
+/// The newest mtimes under one folder: of any entry, and of entries that are not folders. Stamps
+/// that are more than [`FAR_FUTURE`](crate::materialize::expiry) ahead of the clock are left out
+/// and counted, so one file from the year 2096 cannot keep a tree alive (#4132).
 struct Newest {
     any: SystemTime,
     non_dir: Option<SystemTime>,
+    far_future: usize,
+    first_far: Option<(PathBuf, std::time::Duration)>,
+}
+
+impl Newest {
+    /// Count `stamp` of `path` for the tree, or leave it out when it is far in the future.
+    fn see(&mut self, path: &Path, stamp: SystemTime, is_dir: bool) {
+        if crate::materialize::expiry::is_far_future(stamp) {
+            self.far_future += 1;
+            self.first_far.get_or_insert_with(|| {
+                let ahead = stamp
+                    .duration_since(SystemTime::now())
+                    .unwrap_or(std::time::Duration::ZERO);
+                (path.to_path_buf(), ahead)
+            });
+            return;
+        }
+        self.any = self.any.max(stamp);
+        if !is_dir {
+            self.non_dir = Some(self.non_dir.map_or(stamp, |n| n.max(stamp)));
+        }
+    }
 }
 
 /// Newest age stamp of an entry under `dir` that is not a folder. A folder mtime changes when a
@@ -69,45 +94,77 @@ struct Newest {
 /// Under `MtimeOrCtime` a folder also counts its change time, so an unpacked tree of only folders
 /// reads as used. A child add or remove already moves the folder mtime, so the change time adds no
 /// new reset for a partial delete (#3184).
-pub(crate) fn newest_file_mtime(dir: &Path, age: AgeSource) -> anyhow::Result<SystemTime> {
-    let newest = walk_from(dir, age)?;
+pub(crate) fn newest_file_mtime(
+    dir: &Path,
+    age: AgeSource,
+    heal: Heal,
+) -> anyhow::Result<SystemTime> {
+    let newest = walk_from(dir, age, heal)?;
+    if let Some((first, ahead)) = &newest.first_far {
+        crate::materialize::expiry::report_far_future(dir, newest.far_future, first, *ahead);
+    }
     Ok(newest.non_dir.unwrap_or(newest.any))
 }
 
-fn walk_from(dir: &Path, age: AgeSource) -> anyhow::Result<Newest> {
+fn walk_from(dir: &Path, age: AgeSource, heal: Heal) -> anyhow::Result<Newest> {
     let meta = dir
         .metadata()
         .with_context(|| format!("stat {}", dir.display()))?;
-    let any = file_stamp(&meta, age).with_context(|| format!("stat {}", dir.display()))?;
-    let mut newest = Newest { any, non_dir: None };
-    walk_mtime(dir, &mut newest, age)?;
+    let root = file_stamp(&meta, age).with_context(|| format!("stat {}", dir.display()))?;
+    // The root stamp starts the walk like any other, and a far-future one is left out, so the
+    // verdict never rests on it alone (#4132).
+    let mut newest = Newest {
+        any: SystemTime::UNIX_EPOCH,
+        non_dir: None,
+        far_future: 0,
+        first_far: None,
+    };
+    newest.see(dir, root, true);
+    walk_mtime(dir, &mut newest, age, heal)?;
     Ok(newest)
 }
 
 /// A child that another tool removes during the walk is skipped, not an error (#2835).
-fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource) -> anyhow::Result<()> {
-    let Some(entries) = skip_vanished(std::fs::read_dir(dir))
+///
+/// With [`Heal::Fix`], a folder that llmenv owns and cannot read or search is healed before it is
+/// listed (#4200). With [`Heal::Report`], it is reported and its mode stays (#4238). The
+/// walk starts at a GC candidate under the cache or state root, so every folder it reaches is
+/// llmenv's own, and a link is never descended or changed.
+fn walk_mtime(dir: &Path, newest: &mut Newest, age: AgeSource, heal: Heal) -> anyhow::Result<()> {
+    let Some(entries) = super::write_bits::read_dir_healing(dir, heal)
         .with_context(|| format!("reading {}", dir.display()))?
     else {
         return Ok(());
     };
+    let mut healed_for_search = false;
     for entry in entries {
         let entry = entry.with_context(|| format!("reading entry under {}", dir.display()))?;
         let p = entry.path();
         // `DirEntry::metadata` does not follow a symlink, so one stat gives both the type and
         // the mtime. A symlink counts by its own mtime and is never descended, the same as the
         // other GC sweeps (#3076).
-        let Some(meta) =
-            skip_vanished(entry.metadata()).with_context(|| format!("stat {}", p.display()))?
-        else {
+        let stat = match skip_vanished(entry.metadata()) {
+            // A folder with the read bit and no search bit lists, and then every stat in it is
+            // refused. It is healed once and the stat is tried again.
+            Err(e)
+                if heal == Heal::Fix
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && !healed_for_search =>
+            {
+                healed_for_search = true;
+                super::write_bits::heal_mode(dir)
+                    .with_context(|| format!("stat {}: {e}; the heal failed", p.display()))?;
+                skip_vanished(entry.metadata())
+            }
+            other => other,
+        };
+        let Some(meta) = stat.with_context(|| format!("stat {}", p.display()))? else {
             continue;
         };
         let stamp = file_stamp(&meta, age).with_context(|| format!("mtime {}", p.display()))?;
-        newest.any = newest.any.max(stamp);
+        newest.see(&p, stamp, meta.is_dir());
         if meta.is_dir() {
-            walk_mtime(&p, newest, age)?;
-        } else {
-            newest.non_dir = Some(newest.non_dir.map_or(stamp, |n| n.max(stamp)));
+            walk_mtime(&p, newest, age, heal)?;
         }
     }
     Ok(())
@@ -121,6 +178,37 @@ pub(crate) fn file_stamp(meta: &std::fs::Metadata, age: AgeSource) -> std::io::R
         AgeSource::MtimeOnly => modified,
         AgeSource::MtimeOrCtime => modified.max(change_time(meta)),
     })
+}
+
+/// [`file_stamp`] for a file that is judged without a tree around it, where no other file can
+/// outvote a stamp that was set far into the future. A modification time more than the far-future
+/// limit ahead of `now` is replaced by the change time, which the kernel sets from its own clock
+/// when the stamp is set, so the file ages from the day it was stamped and does not stay for ever
+/// (#4227). The mtime stays when there is no usable change time: the `MtimeOnly` rule, a platform
+/// with no change time, or a change time that is far in the future too, as after a clock that was
+/// set ahead and then corrected. A removal on a bad clock cannot be undone, so such a file is kept.
+pub(crate) fn file_stamp_trusted(
+    meta: &std::fs::Metadata,
+    age: AgeSource,
+    now: SystemTime,
+) -> std::io::Result<SystemTime> {
+    let modified = meta.modified()?;
+    if matches!(age, AgeSource::MtimeOrCtime) && cfg!(unix) {
+        return Ok(trusted_stamp(modified, change_time(meta), now));
+    }
+    file_stamp(meta, age)
+}
+
+/// The stamp that judges a file with the modification time `modified` and the change time
+/// `changed` under `MtimeOrCtime`. A far-future `modified` gives way to a `changed` that is not
+/// far in the future too.
+fn trusted_stamp(modified: SystemTime, changed: SystemTime, now: SystemTime) -> SystemTime {
+    use crate::materialize::expiry::is_far_future_at;
+    if is_far_future_at(now, modified) && !is_far_future_at(now, changed) {
+        changed
+    } else {
+        modified.max(changed)
+    }
 }
 
 #[cfg(unix)]
@@ -174,7 +262,7 @@ mod tests {
         let old = set(&file, 1_000_000);
         std::fs::create_dir(dir.path().join("lock")).unwrap();
         assert_eq!(
-            newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap(),
+            newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap(),
             old
         );
     }
@@ -186,7 +274,7 @@ mod tests {
         let file = dir.path().join("f");
         std::fs::write(&file, b"x").unwrap();
         set(&file, 1_000_000);
-        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
         assert!(
             got > SystemTime::now() - Duration::from_secs(60),
             "got {got:?}"
@@ -202,10 +290,10 @@ mod tests {
         let old = set(&sub, 1_000_000);
         set(dir.path(), 1_000_000);
         assert_eq!(
-            newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap(),
+            newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap(),
             old
         );
-        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+        let got = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
         assert!(
             got > SystemTime::now() - Duration::from_secs(60),
             "got {got:?}"
@@ -218,28 +306,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let gone = dir.path().join("removed-after-listing");
         let mut recorded = Vec::new();
-        let got = newest_file_mtime_or_record(&gone, AgeSource::MtimeOrCtime, |path, cause| {
-            recorded.push((path, cause));
-        });
+        let got = newest_file_mtime_or_record(
+            &gone,
+            AgeSource::MtimeOrCtime,
+            Heal::Fix,
+            |path, cause| {
+                recorded.push((path, cause));
+            },
+        );
         assert_eq!(got, None);
         assert!(recorded.is_empty(), "{recorded:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_unreadable_entry_is_still_recorded() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let locked = dir.path().join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let mut recorded = Vec::new();
-        let got = newest_file_mtime_or_record(&locked, AgeSource::MtimeOrCtime, |path, _| {
-            recorded.push(path);
-        });
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(got, None);
-        assert_eq!(recorded, vec![locked]);
     }
 
     #[cfg(unix)]
@@ -313,7 +389,7 @@ mod tests {
                     newest_folder = newest_folder.max(set(&path, 3_000_000));
                 }
             }
-            let got = newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
+            let got = newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
             prop_assert_eq!(got, newest_file.unwrap_or(newest_folder));
         }
 
@@ -329,8 +405,8 @@ mod tests {
                 std::fs::write(&path, b"x").unwrap();
                 set(&path, *s);
             }
-            let only = newest_file_mtime(dir.path(), AgeSource::MtimeOnly).unwrap();
-            let both = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime).unwrap();
+            let only = newest_file_mtime(dir.path(), AgeSource::MtimeOnly, Heal::Fix).unwrap();
+            let both = newest_file_mtime(dir.path(), AgeSource::MtimeOrCtime, Heal::Fix).unwrap();
             prop_assert!(both >= only, "ctime rule {both:?} is older than mtime rule {only:?}");
         }
 
@@ -364,9 +440,92 @@ mod tests {
                 expected = expected.max(*own);
             }
 
-            let got = newest_file_mtime(&tree, AgeSource::MtimeOnly).unwrap();
+            let got = newest_file_mtime(&tree, AgeSource::MtimeOnly, Heal::Fix).unwrap();
 
             prop_assert_eq!(got, std::time::UNIX_EPOCH + std::time::Duration::from_secs(expected));
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod heal_tests;
+
+#[cfg(test)]
+mod trusted_stamp_props;
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod trusted_stamp_tests {
+    use super::*;
+    use std::time::Duration;
+
+    const DAY: Duration = Duration::from_secs(86_400);
+
+    fn at(now: SystemTime, ahead_days: u64) -> SystemTime {
+        now + DAY * u32::try_from(ahead_days).unwrap_or(0)
+    }
+
+    /// #4227: a stamp years ahead gives way to the change time, which is the day it was set.
+    #[test]
+    fn a_far_future_mtime_gives_way_to_the_change_time() {
+        let now = SystemTime::now();
+        let changed = now - 3 * DAY;
+        assert_eq!(trusted_stamp(at(now, 90), changed, now), changed);
+    }
+
+    /// After a clock that was set ahead and corrected, both stamps are far ahead. The file is
+    /// kept, so a removal on a bad clock never happens.
+    #[test]
+    fn a_far_future_change_time_keeps_the_far_mtime() {
+        let now = SystemTime::now();
+        let (modified, changed) = (at(now, 90), at(now, 60));
+        assert_eq!(trusted_stamp(modified, changed, now), modified);
+    }
+
+    /// A stamp a few days ahead is a small skew, and it is kept as the newest.
+    #[test]
+    fn a_near_future_mtime_is_kept() {
+        let now = SystemTime::now();
+        let modified = at(now, 5);
+        assert_eq!(trusted_stamp(modified, now - DAY, now), modified);
+    }
+
+    #[test]
+    fn a_past_mtime_with_a_newer_change_time_gives_the_change_time() {
+        let now = SystemTime::now();
+        assert_eq!(trusted_stamp(now - 9 * DAY, now - DAY, now), now - DAY);
+    }
+
+    #[test]
+    fn the_mtime_only_rule_keeps_the_far_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let far = SystemTime::now() + 60 * DAY;
+        std::fs::File::open(&file)
+            .unwrap()
+            .set_modified(far)
+            .unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOnly, SystemTime::now()).unwrap();
+        assert!(stamp > SystemTime::now() + 50 * DAY);
+    }
+
+    /// On a real file: the far mtime gives way to the change time, which is now.
+    #[cfg(unix)]
+    #[test]
+    fn a_real_file_with_a_far_mtime_ages_from_its_change_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"x").unwrap();
+        let now = SystemTime::now();
+        std::fs::File::open(&file)
+            .unwrap()
+            .set_modified(now + 60 * DAY)
+            .unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        let stamp = file_stamp_trusted(&meta, AgeSource::MtimeOrCtime, now).unwrap();
+        assert!(stamp <= now + Duration::from_secs(5));
     }
 }

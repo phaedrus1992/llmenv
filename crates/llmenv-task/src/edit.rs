@@ -137,7 +137,7 @@ fn change_blockers(
         if on_slug == slug {
             anyhow::bail!("task '{slug}' cannot be blocked on itself");
         }
-        block_cycle::reject_block_cycle(ctx.all_tasks.as_slice(), slug, &on_slug)?;
+        cycle_walk::reject_block_cycle(ctx.all_tasks.as_slice(), slug, &on_slug)?;
         if !task.blocked_on.contains(&on_slug) {
             task.blocked_on.push(on_slug);
         }

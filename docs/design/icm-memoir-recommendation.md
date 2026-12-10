@@ -91,7 +91,7 @@ Per the issue's acceptance criteria, here is every ICM touchpoint in the repo id
 | `src/icm.rs` — `store_tag_memory()` | Stores tag/bundle context via `icm_memory_store` | No (Q1) |
 | `src/adapter/claude_code.rs` | SessionStart injects context chunk; SessionEnd triggers store+consolidation | No |
 | `src/hook_run/action.rs` | `Action::Store` and `Action::Recall*` dispatch to `icm_memory_store`/`icm_memory_recall` | No |
-| `tests/icm_tag_mapping.rs` | Integration test for tag→keyword mapping | N/A (test only) |
+| `tests/it/icm_tag_mapping.rs` | Integration test for tag→keyword mapping | N/A (test only) |
 | `src/hook_run/detached_store.rs` | Background store of session context | No |
 
 No touchpoint is a good candidate for memoir replacement.

@@ -65,76 +65,13 @@ pub(crate) fn reject_hardcoded_config_path(content: &str, label: &str) -> anyhow
     Ok(())
 }
 
-/// `name`/`description` are freeform one-line text per the SKILL.md spec, never
-/// nested mappings — so a plain scalar value containing `: ` (e.g. `description:
-/// Do X. Triggers on: Y, Z.`) is valid *intent* even though it isn't valid plain
-/// YAML (an unquoted `: ` mid-scalar reads as a nested mapping key). Auto-quote
-/// those two fields' values before reparsing so real-world descriptions aren't
-/// rejected for using a colon (#568).
-///
-/// C0 control characters other than `\n`/`\r`/`\t` are not valid unescaped
-/// inside a YAML double-quoted scalar, so they're hex-escaped (`\uXXXX`)
-/// rather than passed through literally. Unicode noncharacters (see
-/// [`is_yaml_noncharacter`]) get the same treatment.
-pub(crate) fn quote_yaml_scalar(value: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() || is_yaml_noncharacter(c) => {
-                let cp = c as u32;
-                // YAML's `\u` escape is fixed at 4 hex digits; code points
-                // above the BMP (only reachable via noncharacters here, since
-                // `is_control()` never exceeds U+009F) need the 8-digit `\U`
-                // form instead, or the extra digits leak out as literal text.
-                if cp > 0xFFFF {
-                    let _ = write!(out, "\\U{cp:08x}");
-                } else {
-                    let _ = write!(out, "\\u{cp:04x}");
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// Unicode noncharacters (`U+FDD0..=U+FDEF` and `U+xFFFE`/`U+xFFFF` for every
-/// plane `0..=0x10`, per the Unicode standard). Not `char::is_control()`, but
-/// `serde_yaml`'s parser rejects at least U+FFFE as a bare control character
-/// (#873), so `quote_yaml_scalar` hex-escapes them too.
-fn is_yaml_noncharacter(c: char) -> bool {
-    let cp = c as u32;
-    matches!(cp, 0xFDD0..=0xFDEF) || (cp & 0xFFFE) == 0xFFFE
-}
-
-fn requote_name_and_description(frontmatter: &str) -> String {
-    frontmatter
-        .lines()
-        .map(|line| {
-            for key in ["name", "description"] {
-                let Some(value) = line.strip_prefix(key).and_then(|r| r.strip_prefix(':')) else {
-                    continue;
-                };
-                let value = value.trim_start();
-                if value.is_empty() || matches!(value.as_bytes()[0], b'"' | b'\'' | b'|' | b'>') {
-                    return line.to_string();
-                }
-                return format!("{key}: {}", quote_yaml_scalar(value));
-            }
-            line.to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+#[cfg(test)]
+mod written_tests;
+#[cfg(test)]
+pub(crate) use written_tests::validate_skills;
+mod yaml_quote;
+pub(crate) use yaml_quote::quote_yaml_scalar;
+use yaml_quote::requote_name_and_description;
 
 /// Validate a single skill's `SKILL.md` frontmatter (name + description present).
 fn validate_skill_frontmatter(skill_md: &Path, skill_dir: &Path) -> anyhow::Result<()> {
@@ -177,7 +114,12 @@ fn validate_skill_frontmatter(skill_md: &Path, skill_dir: &Path) -> anyhow::Resu
 /// non-UTF-8 files (binaries) are skipped — only text can carry a flaggable path.
 fn scan_skill_files_for_hardcoded_paths(dir: &Path) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        // A cache that an older llmenv wrote can still hold tool output (#4198).
+        if crate::paths::is_tool_output_name(&entry.file_name()) {
+            continue;
+        }
         let meta = std::fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
             continue;
@@ -193,11 +135,34 @@ fn scan_skill_files_for_hardcoded_paths(dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Validates that all skills in the materialized directory have SKILL.md with
-/// required frontmatter and carry no hardcoded `~/.claude` paths (#311).
-///
-/// Called by both `ClaudeCodeAdapter` and `CrushAdapter` after writing skills.
-pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
+/// The names of the skill folders that `owned` names: each path `skills/<name>` or
+/// `skills/<name>/...`. A path outside `skills/` names none.
+fn written_skill_names(owned: &[PathBuf]) -> std::collections::BTreeSet<std::ffi::OsString> {
+    owned
+        .iter()
+        .filter_map(|path| {
+            let mut parts = path.components();
+            let (first, name) = (parts.next()?, parts.next()?);
+            (first.as_os_str() == "skills").then(|| name.as_os_str().to_owned())
+        })
+        .collect()
+}
+
+/// Validates the skills that a render wrote, named by `owned` (#4184). A reused cache folder can
+/// hold a `skills/<name>` folder that this render did not write, such as the leftover of a bundle
+/// that is no longer active. It is not llmenv's to validate, and it used to stop every adapter
+/// with "missing SKILL.md" before the reconcile step could remove its files.
+/// Each skill must have a `SKILL.md` with the required frontmatter, and no hardcoded `~/.claude`
+/// path (#311).
+pub(crate) fn validate_written_skills(out: &Path, owned: &[PathBuf]) -> anyhow::Result<()> {
+    validate_skills_in(out, &written_skill_names(owned))
+}
+
+/// The walk of [`validate_written_skills`]: a folder whose name is not in `written` is skipped.
+fn validate_skills_in(
+    out: &Path,
+    written: &std::collections::BTreeSet<std::ffi::OsString>,
+) -> anyhow::Result<()> {
     let skills_dir = out.join("skills");
     // #918: a missing skills dir → nothing to validate; a permission error on
     // it propagates instead of an exists() stat masking it as absent, which
@@ -229,6 +194,13 @@ pub(crate) fn validate_skills(out: &Path) -> anyhow::Result<()> {
             }
         };
         if !is_dir {
+            continue;
+        }
+        if !path.file_name().is_some_and(|name| written.contains(name)) {
+            tracing::debug!(
+                "skipping the skill folder {}: this render did not write it",
+                path.display()
+            );
             continue;
         }
         let canonical = path.canonicalize()?;
@@ -452,209 +424,12 @@ pub(crate) fn discover_plugin_skills(
     Ok(skills)
 }
 
-/// Small string→string map for arbitrary environment/header fuzzing, shared
-/// by adapter test modules. Keys are mixed-case — this codebase's proptest
-/// string generators default to lowercase-only unless a field's real-world
-/// values are meaningfully non-lowercase, and env var names (`API_TOKEN`)
-/// and HTTP header names (`X-Api-Key`) join that list alongside URLs and
-/// tool names like `Bash`. Values stay lowercase-only: unlike keys, map
-/// values have no real-world casing convention to exercise.
 #[cfg(test)]
-pub(crate) fn arb_string_map()
--> impl proptest::prelude::Strategy<Value = std::collections::BTreeMap<String, String>> {
-    proptest::collection::btree_map("[a-zA-Z][a-zA-Z0-9_-]{0,7}", "[a-z0-9_ ]{0,12}", 0..3)
-}
-
-/// Strategy for one `ResolvedMcp`'s kind/headers/timeout, keyed separately by
-/// name so callers can build a name-unique list (see
-/// [`arb_distinct_resolved_mcps`]) without the name generated here colliding
-/// with a key generated elsewhere.
+mod test_strategies;
 #[cfg(test)]
-fn arb_resolved_mcp_body() -> impl proptest::prelude::Strategy<
-    Value = (
-        crate::mcp::resolve::ResolvedKind,
-        std::collections::BTreeMap<String, String>,
-        Option<u32>,
-    ),
-> {
-    use proptest::prelude::*;
-
-    use crate::mcp::resolve::ResolvedKind;
-
-    let stdio = (
-        "[a-z]{1,8}",
-        proptest::collection::vec("[a-z]{1,6}", 0..3),
-        arb_string_map(),
-    )
-        .prop_map(|(command, args, env)| ResolvedKind::Stdio { command, args, env });
-    let remote = (
-        "https?://[a-z0-9.]{3,20}",
-        prop_oneof![
-            Just(crate::config::McpTransport::Http),
-            Just(crate::config::McpTransport::Sse),
-        ],
-    )
-        .prop_map(|(url, transport)| ResolvedKind::Remote { url, transport });
-
-    (
-        prop_oneof![stdio, remote],
-        arb_string_map(),
-        proptest::option::of(0u32..10_000),
-    )
-}
-
-/// A list of arbitrary `ResolvedMcp` with distinct names, keyed by name so
-/// duplicates collapse naturally rather than needing a filter pass. Shared by
-/// adapter test modules whose consuming code (`merge_mcp_into_claude_json`,
-/// opencode's MCP-assembly loop) keys servers by name and can't handle
-/// same-name-different-content collisions.
-#[cfg(test)]
-pub(crate) fn arb_distinct_resolved_mcps()
--> impl proptest::prelude::Strategy<Value = Vec<crate::mcp::resolve::ResolvedMcp>> {
-    use proptest::prelude::*;
-
-    use crate::mcp::resolve::ResolvedMcp;
-
-    proptest::collection::btree_map("[a-z][a-z0-9_-]{0,10}", arb_resolved_mcp_body(), 0..5)
-        .prop_map(|map| {
-            map.into_iter()
-                .map(|(name, (kind, headers, timeout))| ResolvedMcp {
-                    always_load: None,
-                    name,
-                    kind,
-                    headers,
-                    timeout,
-                    disabled_tools: vec![],
-                    mcp_permissions: None,
-                    memory_hook: None,
-                })
-                .collect()
-        })
-}
-
-/// Strategy for a structured [`crate::config::PermissionRule`], shared by adapter
-/// test modules (`claude_code.rs`, `opencode.rs`) that fuzz permission rendering.
-/// Tool names are mixed-case (`Bash`, `WebFetch`) because real tool names are.
-/// Patterns and paths stay paren-free so a generated value never resembles the
-/// native `Tool(pattern)` grammar the renderers emit, which would make a
-/// round-trip assertion pass for the wrong reason. The pattern may be an empty
-/// string: `Some("")` is reachable from user config and both renderers must
-/// handle it.
-#[cfg(test)]
-pub(crate) fn arb_permission_rule()
--> impl proptest::prelude::Strategy<Value = crate::config::PermissionRule> {
-    use proptest::prelude::Strategy;
-
-    (
-        "[A-Za-z]{1,8}",
-        proptest::option::of("[^()]{0,10}"),
-        proptest::collection::vec("[^()]{1,8}", 0..3),
-    )
-        .prop_map(|(tool, pattern, paths)| crate::config::PermissionRule {
-            tool,
-            pattern,
-            paths,
-        })
-}
-
-/// Strategy for a single [`crate::config::HookHandler`], covering both handler
-/// kinds — `Command` (a shell command string) and `McpTool` (an MCP tool
-/// name) — since a hook config can be either. Shared by adapter test modules.
-///
-/// The field strategies come from `llmenv_util::testkit` (#1281): their
-/// character classes deliberately include JSON/shell/template-escaping-
-/// relevant characters (`"`, `\`, newline, `$`, `` ` ``, `{`, `}`, `'`) —
-/// found missing during #1265's pre-pr-review: the plain-alnum-only charset
-/// this replaced could never stress the JSON escaping `generate_shim_js`
-/// (opencode) and the `settings.json` renderer (claude_code) both rely on
-/// when splicing a hook command into their output. Shared so
-/// `llmenv-config`'s schema round-trip tests exercise the same charset.
-#[cfg(test)]
-fn arb_hook_handler() -> impl proptest::prelude::Strategy<Value = crate::config::HookHandler> {
-    use proptest::prelude::*;
-
-    prop_oneof![
-        llmenv_util::testkit::arb_hook_command_str().prop_map(|command| {
-            crate::config::HookHandler {
-                kind: crate::config::HookHandlerKind::Command,
-                command: Some(command),
-                tool: None,
-                on_failure: None,
-            }
-        }),
-        llmenv_util::testkit::arb_hook_tool_str().prop_map(|tool| crate::config::HookHandler {
-            kind: crate::config::HookHandlerKind::McpTool,
-            command: None,
-            tool: Some(tool),
-            on_failure: None,
-        }),
-    ]
-}
-
-/// Strategy for a single [`crate::config::Hook`], shared by adapter test
-/// modules (`claude_code.rs`, `opencode.rs`). Hoisted for #1265: the two
-/// adapters used to define their own `arb_hook`, and they had already
-/// drifted — opencode's covered strictly less of `Hook`'s shape (command-only
-/// handler, no matcher, unconstrained event names) than claude_code's
-/// (both handler kinds, optional matcher, a fixed list of real event names).
-/// This generates the union of both: real event names *and* arbitrary alpha
-/// event strings, both handler kinds, and an optional matcher.
-#[cfg(test)]
-pub(crate) fn arb_hook() -> impl proptest::prelude::Strategy<Value = crate::config::Hook> {
-    use proptest::prelude::*;
-
-    let event = prop_oneof![
-        proptest::sample::select(vec![
-            "SessionStart",
-            "PreToolUse",
-            "PostToolUse",
-            "UserPromptSubmit",
-            "Stop",
-        ])
-        .prop_map(str::to_owned),
-        "[A-Za-z]{3,16}",
-    ];
-    (
-        event,
-        proptest::option::of(llmenv_util::testkit::arb_hook_matcher()),
-        arb_hook_handler(),
-    )
-        .prop_map(|(event, matcher, handler)| crate::config::Hook {
-            event,
-            matcher,
-            handler,
-            bundle_origin: None,
-        })
-}
-
-/// Recursively-shaped arbitrary YAML for fragment fuzzing, shared by adapter test
-/// modules (`claude_code.rs`, `crush.rs`) that need to fuzz native-fragment merging.
-/// Bounded depth keeps generation cheap while still exercising nested
-/// mappings/sequences.
-#[cfg(test)]
-pub(crate) fn arb_yaml_value(
-    depth: u32,
-) -> impl proptest::prelude::Strategy<Value = serde_yaml::Value> {
-    use proptest::prelude::*;
-    let leaf = prop_oneof![
-        Just(serde_yaml::Value::Null),
-        any::<bool>().prop_map(serde_yaml::Value::Bool),
-        any::<i64>().prop_map(|n| serde_yaml::Value::Number(n.into())),
-        "[a-z]{0,8}".prop_map(serde_yaml::Value::String),
-    ];
-    leaf.prop_recursive(depth, 16, 4, |inner| {
-        prop_oneof![
-            proptest::collection::vec(inner.clone(), 0..4).prop_map(serde_yaml::Value::Sequence),
-            proptest::collection::vec(("[a-z]{1,6}", inner), 0..4).prop_map(|pairs| {
-                let mut m = serde_yaml::Mapping::new();
-                for (k, v) in pairs {
-                    m.insert(serde_yaml::Value::String(k), v);
-                }
-                serde_yaml::Value::Mapping(m)
-            }),
-        ]
-    })
-}
+pub(crate) use test_strategies::{
+    arb_distinct_resolved_mcps, arb_hook, arb_permission_rule, arb_string_map, arb_yaml_value,
+};
 
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "test code")]
@@ -662,6 +437,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use proptest::prelude::*;
 
+    use super::yaml_quote::is_yaml_noncharacter;
     use super::*;
 
     // #918: an unreadable skills dir must make validation FAIL LOUDLY, not be

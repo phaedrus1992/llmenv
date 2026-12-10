@@ -21,6 +21,14 @@ pub(super) async fn store_new_rules(
                 duplicates += 1;
                 continue;
             }
+            // The breaker told the agent when it opened, and every later rule would skip too. The
+            // rules left over keep the checkpoint, so the next run tries them again (#4041).
+            Err(e)
+                if e.downcast_ref::<crate::hook_run::recall_breaker::Skipped>()
+                    .is_some() =>
+            {
+                break;
+            }
             Err(e) => {
                 // The agent is told here, because the summary names the notices (#3507).
                 crate::agent_notice::record_fixed_with_cause(

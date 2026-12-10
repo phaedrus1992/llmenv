@@ -65,6 +65,7 @@ pub(super) fn parse_plugin_hooks(
                         command: Some(resolved),
                         tool: None,
                         on_failure: None,
+                        timeout: plugin_hook_timeout(entry.timeout.as_ref(), plugin_name, event),
                     },
                     bundle_origin: None,
                 });
@@ -73,6 +74,24 @@ pub(super) fn parse_plugin_hooks(
     }
 
     Ok(Some(hooks))
+}
+
+/// The timeout of a plugin hook entry, in seconds. A value that is not a whole number of seconds
+/// is dropped with a warning, so the hook runs with the default timeout (#4228).
+fn plugin_hook_timeout(
+    raw: Option<&serde_json::Value>,
+    plugin_name: &str,
+    event: &str,
+) -> Option<u32> {
+    let raw = raw?;
+    let seconds = raw.as_u64().and_then(|n| u32::try_from(n).ok());
+    if seconds.is_none() {
+        eprintln!(
+            "warning: plugin '{plugin_name}' hook for event '{event}' has a 'timeout' that is not \
+             a whole number of seconds, so it runs with the default timeout."
+        );
+    }
+    seconds
 }
 
 /// Read and parse a plugin's `LLM_PROVIDER_MCP_JSON` file into MCP server

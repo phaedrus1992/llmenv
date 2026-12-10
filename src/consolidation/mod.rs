@@ -36,8 +36,12 @@ use llmenv_mcp::mcp_client::McpHttpClient;
 
 mod bullets;
 mod phase;
+mod recent;
 mod store_new;
-use phase::{note_phase, notice, notice_with_fix, saved_summary, settle};
+use phase::{
+    LLM_NOTICE, RECALL_NOTICE, RECALL_REPLY_NOTICE, note_phase, notice, notice_with_fix,
+    record_fixed_with_cause, saved_summary, settle,
+};
 mod dedup;
 use store_new::store_new_rules;
 
@@ -273,8 +277,10 @@ fn kill_process_group(pid: u32) {
         match rustix::process::kill_process_group(pid, rustix::process::Signal::KILL) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => {}
             Err(e) => {
-                notice(&format!(
-                    "consolidation: cannot kill the process group {pid_i32}, so it can still run: {e}"
+                // The cause goes to the log below, and the agent gets a fixed text (#4217).
+                notice_with_fix(&format!(
+                    "consolidation cannot stop the process group {pid_i32}, so it can still run. \
+                     Fix: stop that process group by hand. The cause is in the llmenv log."
                 ));
                 tracing::error!(
                     pid = pid_i32,
@@ -465,12 +471,7 @@ fn run_id(checkpoint: Option<&std::path::Path>) -> String {
             // An empty id on a resumed run makes the rule request ids differ from the first
             // run, so the seen-set misses a repeat.
             checkpoint::load(p)
-                .inspect_err(|e| {
-                    phase::notice(&format!(
-                        "consolidation: the run tag is lost, so a repeated rule may be stored \
-                         again: {e:#}"
-                    ));
-                })
+                .inspect_err(|e| phase::record_fixed_with_cause(phase::RUN_TAG_NOTICE, e))
                 .ok()
         })
         .and_then(|c| c.inputs["run_tag"].as_str().map(str::to_string))
@@ -548,28 +549,14 @@ async fn distill(
     checkpoint: Option<&std::path::Path>,
 ) -> Distilled {
     let recall_result = tracing::debug_span!("consolidation_recall")
-        .in_scope(|| async {
-            client
-                .call_tool(
-                    "icm_memory_recall",
-                    serde_json::json!({
-                        "query": "",
-                        "project": project,
-                        "limit": 50,
-                        // Without a budget icm clamps the limit to 20 (#3419).
-                        "max_tokens": crate::memory::recall_json::MAX_TOKENS,
-                        "format": crate::memory::recall_json::FORMAT,
-                    }),
-                )
-                .await
-        })
+        .in_scope(|| recent::recall_recent(client, project))
         .await;
 
     let output = match recall_result {
         Ok(out) => out,
         Err(e) => {
             let msg = format!("consolidation: recall failed (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(RECALL_NOTICE, &e);
             return Distilled::Stop {
                 msg,
                 settled: false,
@@ -581,7 +568,7 @@ async fn distill(
         Ok(records) => records,
         Err(e) => {
             let msg = format!("consolidation: recall reply unreadable (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(RECALL_REPLY_NOTICE, &e);
             return Distilled::Stop {
                 msg,
                 settled: false,
@@ -624,7 +611,7 @@ async fn distill(
         }
         Err(e) => {
             let msg = format!("consolidation: LLM call failed (fail-soft): {e}");
-            notice(&msg);
+            record_fixed_with_cause(LLM_NOTICE, &e);
             Distilled::Stop {
                 msg,
                 settled: false,
@@ -1207,8 +1194,13 @@ mod tests {
         assert!(msg.contains("Fix: upgrade icm to 0.11.5 or later"), "{msg}");
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(
-            notices.contains("recall reply unreadable"),
+            notices.contains("could not read the reply of the memory server"),
             "the agent is told: {notices}"
+        );
+        // #4233: the error chain stays in the log.
+        assert!(
+            !notices.contains("invalid type"),
+            "no error text: {notices}"
         );
         let asked = server.received_requests().await.expect("recorded");
         assert!(
@@ -1216,6 +1208,78 @@ mod tests {
                 .iter()
                 .any(|r| String::from_utf8_lossy(&r.body).contains(r#""format":"json""#)),
             "the recall must ask for JSON"
+        );
+    }
+
+    /// #4237: a recall that fails gives a fixed notice, and the error text stays in the log line.
+    #[tokio::test]
+    async fn a_failed_recall_gives_a_notice_with_no_error_text() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, ResponseTemplate};
+        let server = wiremock::MockServer::start().await;
+        let error = serde_json::json!({"jsonrpc":"2.0","id":1,
+            "error":{"code":-32000,"message":"cause-4237-recall"}});
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(error))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");
+        let Distilled::Stop { msg, settled } = distill(&cc(), &client, "proj", None).await else {
+            unreachable!("a failed recall must stop the run");
+        };
+        assert!(!settled);
+        assert!(
+            msg.contains("cause-4237-recall"),
+            "the log line keeps it: {msg}"
+        );
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("could not recall the memories from the memory server"),
+            "the agent is told: {notices}"
+        );
+        assert!(
+            !notices.contains("cause-4237-recall"),
+            "no error text: {notices}"
+        );
+    }
+
+    /// #4237: a model call that fails gives a fixed notice, and the error text stays in the log.
+    /// The call fails at the missing key, so the test skips when the key is set.
+    #[tokio::test]
+    async fn a_failed_model_call_gives_a_notice_with_no_error_text() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, ResponseTemplate};
+        if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
+            return;
+        }
+        let records: Vec<serde_json::Value> = (0..MIN_RECORDS + 1)
+            .map(|n| {
+                serde_json::json!({"id": format!("r{n}"), "topic": "t",
+                    "summary": format!("rule {n}"), "importance": "high"})
+            })
+            .collect();
+        let reply = serde_json::to_string(&records).expect("json");
+        let server = wiremock::MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body(&reply)))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");
+        let mut config = cc();
+        config.backend = crate::config::ConsolidationBackend::AnthropicApi;
+        let Distilled::Stop { msg, settled } = distill(&config, &client, "proj", None).await else {
+            unreachable!("a failed model call must stop the run");
+        };
+        assert!(!settled);
+        assert!(msg.contains("ANTHROPIC_API_KEY is not set"), "{msg}");
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("could not get a reply from the model"),
+            "the agent is told: {notices}"
+        );
+        assert!(
+            !notices.contains("ANTHROPIC_API_KEY is not set"),
+            "no error text: {notices}"
         );
     }
 

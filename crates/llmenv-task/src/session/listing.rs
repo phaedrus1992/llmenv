@@ -8,22 +8,21 @@ use super::SESSION_READS;
 use super::{Session, filter, sessions_dir};
 use llmenv_util::time::RecordId;
 
-/// Parse the JSON of one session file, then check its `started_at`. `sort_listing` orders on that
-/// field, so a value that does not parse would sort first with no cue (#3882). Every strict read
-/// of a session file uses this, so one file gets one verdict.
+/// Parse the JSON of one session file, then heal its `started_at`. `sort_listing` orders on that
+/// field, so a value that does not parse reads as the time of the file, with one notice (#3882,
+/// #3910). Every strict read of a session file uses this, so one file gets one value.
 ///
 /// # Errors
-/// Errors if `content` is not session JSON, or the `started_at` is not RFC 3339. The message names
-/// the file and the fix.
+/// Errors if `content` is not session JSON. The message names the file and the fix.
 pub(super) fn parse_session(content: &str, path: &Path) -> anyhow::Result<Session> {
-    let session: Session = serde_json::from_str(content).with_context(|| {
+    let mut session: Session = serde_json::from_str(content).with_context(|| {
         format!(
             "session file {} is not valid session JSON. Repair or delete the file, then retry",
             path.display()
         )
     })?;
-    let record = format!("session '{}' at {}", session.id, path.display());
-    llmenv_util::time::validate_stored_field("started_at", &session.started_at, &record)?;
+    let record = format!("session '{}'", session.id);
+    llmenv_util::time::heal_stored_field(&mut session.started_at, "started_at", &record, path);
     Ok(session)
 }
 
@@ -133,18 +132,34 @@ mod tests {
     }
 
     #[test]
-    fn the_strict_read_fails_on_an_unreadable_started_at_and_names_the_fix() {
+    fn the_strict_read_heals_an_unreadable_started_at_and_says_so() {
         let dir = TempDir::new().expect("test");
         std::fs::create_dir_all(sessions_dir(dir.path())).expect("test");
-        let path = sessions_dir(dir.path()).join("bad.json");
-        let bad = serde_json::to_string(&session("bad", "p", "yesterday")).expect("serialize");
-        std::fs::write(&path, bad).expect("test");
+        let path = sessions_dir(dir.path()).join("heal-3910.json");
+        let bad =
+            serde_json::to_string(&session("heal-3910", "p", "yesterday")).expect("serialize");
+        std::fs::write(&path, &bad).expect("test");
 
-        let err = list_sessions_strict(dir.path()).expect_err("a bad started_at must fail");
-        let text = format!("{err:#}");
-        assert!(text.contains(&path.display().to_string()), "{text}");
-        assert!(text.contains("unreadable started_at"), "{text}");
-        assert!(text.contains("Fix: rewrite it as RFC 3339"), "{text}");
+        let sessions = list_sessions_strict(dir.path()).expect("a bad started_at is healed");
+        let read = sessions.iter().find(|s| s.id == "heal-3910").expect("kept");
+        assert!(llmenv_util::time::validate_stored(&read.started_at).is_ok());
+        assert_ne!(read.started_at, "yesterday");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("test"),
+            bad,
+            "a read does not write"
+        );
+        let notices = llmenv_util::agent_notice::current().unwrap_or_default();
+        for part in [
+            "heal-3910",
+            "started_at",
+            "\"yesterday\"",
+            &path.display().to_string(),
+            &read.started_at,
+            "Fix:",
+        ] {
+            assert!(notices.contains(part), "{part:?} is missing from {notices}");
+        }
     }
 
     /// Code 0 is an unreadable start time. Codes 1 to 3 are readable instants.
@@ -161,7 +176,7 @@ mod tests {
         fn a_written_session_reads_back(
             id in "[a-z0-9]{1,8}",
             project in "[a-z]{1,6}",
-            secs in 0i64..4_000_000_000,
+            secs in 0i64..1_700_000_000,
         ) {
             let at = jiff::Timestamp::from_second(secs).expect("in range").to_string();
             let written = session(&id, &project, &at);
@@ -170,8 +185,8 @@ mod tests {
             prop_assert_eq!(read, written);
         }
 
-        // Any text gives a result and never a panic. It is a session only when it parses and
-        // its `started_at` is RFC 3339.
+        // Any text gives a result and never a panic. A session that parses always has a start
+        // time that is RFC 3339.
         #[test]
         fn any_text_gives_a_result_and_a_session_has_a_valid_start(text in "\\PC{0,200}") {
             if let Ok(read) = parse_session(&text, std::path::Path::new("s.json")) {
@@ -179,9 +194,10 @@ mod tests {
             }
         }
 
-        // The strict read fails exactly when `started_at` is not RFC 3339 (#3882).
+        // The strict read keeps the session. A start time that was good and not in the future
+        // stays as it is, and any other value reads as a readable time (#3882, #3910).
         #[test]
-        fn the_strict_read_agrees_with_the_timestamp_validator(
+        fn the_strict_read_keeps_a_good_start_and_heals_any_other(
             started_at in prop_oneof![
                 (0i64..4_000_000_000).prop_map(|s| jiff::Timestamp::from_second(s)
                     .expect("in range")
@@ -193,8 +209,15 @@ mod tests {
             std::fs::create_dir_all(sessions_dir(dir.path())).expect("test");
             let body = serde_json::to_string(&session("p1", "p", &started_at)).expect("serialize");
             std::fs::write(sessions_dir(dir.path()).join("p1.json"), body).expect("test");
-            let valid = llmenv_util::time::validate_stored(&started_at).is_ok();
-            prop_assert_eq!(list_sessions_strict(dir.path()).is_ok(), valid);
+            let read = list_sessions_strict(dir.path()).expect("the read keeps the session");
+            prop_assert_eq!(read.len(), 1);
+            prop_assert!(llmenv_util::time::validate_stored(&read[0].started_at).is_ok());
+            let past = started_at
+                .parse::<jiff::Timestamp>()
+                .is_ok_and(|ts| ts <= jiff::Timestamp::now());
+            if past {
+                prop_assert_eq!(&read[0].started_at, &started_at);
+            }
         }
 
         // The listing must not depend on the order of the input. Unreadable start times compare

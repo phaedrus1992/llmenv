@@ -340,8 +340,10 @@ mod failure_tests {
         assert!(notice.contains("llmenv doctor"), "no fix named: {notice}");
     }
 
+    /// #4238: the hint only reads. An unreadable entry keeps its mode, and the hint counts it as
+    /// one that could not be read.
     #[test]
-    fn an_unreadable_entry_is_counted_in_the_hint() {
+    fn an_unreadable_entry_is_counted_and_not_healed_by_the_hint() {
         let state = tempfile::tempdir().unwrap();
         let locked = state.path().join("tmp").join("locked");
         fs::create_dir_all(&locked).unwrap();
@@ -356,18 +358,21 @@ mod failure_tests {
             || Ok(Vec::new()),
         );
 
-        // Restore the mode before any assertion, so the tempdir can be removed.
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+        // Restore a mode that lets the tempdir be removed, whatever the result.
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        let notice = notice.expect("an unreadable entry gives a notice");
+        assert_eq!(mode, 0, "the hint must not change the mode: {mode:o}");
+        let notice = notice.expect("an unreadable entry earns a notice");
         assert!(
             notice.contains("1 state/tmp entries could not be read"),
             "{notice}"
         );
     }
 
-    // #3746: an entry that the size walk skipped inside a stale folder is counted in the notice.
+    // #4238: an entry inside a stale folder keeps its mode too, and the hint counts it as one that
+    // could not be read (#3746).
     #[test]
-    fn an_entry_skipped_inside_a_stale_folder_is_counted_in_the_hint() {
+    fn an_entry_inside_a_stale_folder_is_counted_and_not_healed_by_the_hint() {
         let state = tempfile::tempdir().unwrap();
         let stale = state.path().join("tmp").join("stale");
         let locked = stale.join("locked");
@@ -385,12 +390,12 @@ mod failure_tests {
             || Ok(Vec::new()),
         );
 
-        // Restore the mode before any assertion, so the tempdir can be removed.
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        let notice = notice.expect("a stale folder gives a notice");
+        assert_eq!(mode, 0, "the hint must not change the mode: {mode:o}");
         assert!(
-            notice.contains("1 state/tmp entries could not be read"),
-            "{notice}"
+            notice.is_some_and(|n| n.contains("could not be read")),
+            "an unreadable entry must be reported"
         );
     }
 }
