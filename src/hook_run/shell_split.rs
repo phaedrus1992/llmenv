@@ -79,7 +79,7 @@ fn split_at_depth(command: &str, depth: usize) -> Result<String, NestingTooDeep>
                 segment_start = out.len();
                 continue;
             }
-            ';' | '|' | '&' | '\n' if top => {
+            ';' | '|' | '&' | '\n' if top && !is_descriptor_copy(c, &out) => {
                 out.insert_str(segment_start, &hoisted);
                 hoisted.clear();
                 out.push(c);
@@ -92,6 +92,13 @@ fn split_at_depth(command: &str, depth: usize) -> Result<String, NestingTooDeep>
     }
     out.insert_str(segment_start, &hoisted);
     Ok(out)
+}
+
+/// Whether the `&` at this point is the second character of `>&`, a descriptor copy such as `2>&1`.
+/// That pair is one redirect operator, so it does not end the command. Without this, `2>&1` splits
+/// into `2 >` and `1`, and the `1` reads as a file (#4305).
+fn is_descriptor_copy(c: char, out: &str) -> bool {
+    c == '&' && out.ends_with('>')
 }
 
 /// Whether `command` ends with a substitution and nothing after it, as in `ls && $(cd /x)`. The
@@ -216,7 +223,9 @@ fn split_words(command: &str) -> Vec<Vec<String>> {
                     word.get_or_insert_default().push(next);
                 }
             }
-            (None, ';' | '|' | '&' | '\n') => {
+            (None, ';' | '|' | '&' | '\n')
+                if !is_descriptor_copy(c, word.as_deref().unwrap_or_default()) =>
+            {
                 words.extend(word.take());
                 if !words.is_empty() {
                     segments.push(std::mem::take(&mut words));
@@ -239,7 +248,10 @@ pub(super) fn program(word: &str) -> &str {
 }
 
 mod scan;
+mod subcommands;
 pub(super) use scan::take_until_close;
+pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
+use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
 mod wrappers;
 use wrappers::WRAPPERS;
 
@@ -335,70 +347,6 @@ fn takes_value(word: &str, value_opts: &[&str]) -> bool {
             .chars()
             .last()
             .is_some_and(|last| value_opts.contains(&format!("-{last}").as_str())),
-        _ => false,
-    }
-}
-
-/// Whether one segment starts a commit or a pull request.
-/// The first two subcommand words of a `gh` call. A `-R` or `--repo` value is skipped with its flag.
-fn gh_subcommands<'a>(tail: &[&'a str]) -> Vec<&'a str> {
-    let mut iter = tail.iter();
-    let mut subcommands: Vec<&str> = Vec::new();
-    while let Some(word) = iter.next() {
-        match *word {
-            "-R" | "--repo" => {
-                iter.next();
-            }
-            w if w.starts_with('-') => {}
-            w => subcommands.push(w),
-        }
-        if subcommands.len() == 2 {
-            break;
-        }
-    }
-    subcommands
-}
-
-/// The global options of `git` that take a value in the next word, before the subcommand. `-C`
-/// is separate, because it also moves the working folder.
-pub(crate) const GIT_GLOBAL_VALUE_OPTIONS: [&str; 8] = [
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--exec-path",
-    "--config-env",
-    "--attr-source",
-    "--super-prefix",
-];
-
-/// The first subcommand word of a `git` call. The value of a global option is skipped with its
-/// flag, so `git --namespace x commit` still names `commit`.
-fn git_subcommand<'a>(tail: &[&'a str]) -> Option<&'a str> {
-    let mut iter = tail.iter();
-    while let Some(word) = iter.next() {
-        match *word {
-            "-C" => {
-                iter.next();
-            }
-            w if GIT_GLOBAL_VALUE_OPTIONS.contains(&w) => {
-                iter.next();
-            }
-            w if w.starts_with('-') => {}
-            w => return Some(w),
-        }
-    }
-    None
-}
-
-fn starts_commit_or_pr(words: &[String]) -> bool {
-    let words = program_words(words);
-    let Some((first, tail)) = words.split_first() else {
-        return false;
-    };
-    match program(first) {
-        "gh" => gh_subcommands(tail) == ["pr", "create"],
-        "git" => git_subcommand(tail) == Some("commit"),
         _ => false,
     }
 }
