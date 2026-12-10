@@ -45,7 +45,7 @@ This will recur every week.
 
 On a branch `forward-merge/release/3.x-to-release/4.x` from `origin/release/4.x`, run `git merge origin/release/3.x` and resolve:
 
-- `Cargo.toml`: keep `release/4.x`'s side (`4.0.0-alpha.1` path versions, `clap =4.6.7`, `clap_complete =4.6.11`); check that every other 3.x change in the file is already present on 4.x.
+- `Cargo.toml`: keep the target's side (the path versions of the target line, such as `4.0.0-alpha.1` on `release/4.x` and `5.0.0-alpha.1` on `main`, and its `clap` and `clap_complete` pins); check that every other change of the source in the file is already present on the target.
 - `Cargo.lock`: `git checkout --ours Cargo.lock`, then `cargo update --workspace`.
 - `website/package-lock.json`: `git checkout --ours website/package-lock.json`, then `npm install --package-lock-only --ignore-scripts` in `website/`.
 - Build, test, open the PR against `release/4.x`, merge when checks pass. The 4.x → `main` step then runs from 4.x's own workflow.
