@@ -27,7 +27,7 @@ mod copy;
 mod fold;
 mod link_site;
 mod stranded;
-use copy::{copy_file_no_follow, dest_already_present, is_real_file};
+use copy::{copy_file_no_follow, dest_already_present, is_real_file, linked_destinations};
 use fold::move_dir_newest_wins;
 use link_site::clear_link_site;
 pub(crate) use stranded::migrate_stranded_projects;
@@ -200,10 +200,11 @@ fn inherit_copied_files_named(
     config_dir: &Path,
     files: &[&str],
 ) -> anyhow::Result<()> {
+    let mut links = linked_destinations();
     for name in files {
         let src = state_dir.join(name);
         let dst = config_dir.join(name);
-        if dest_already_present(&dst) || !is_real_file(&src) {
+        if dest_already_present(&dst, &mut links) || !is_real_file(&src) {
             continue;
         }
         copy_file_no_follow(&src, &dst)
@@ -241,10 +242,11 @@ fn capture_copied_files_named(
     config_dir: &Path,
     files: &[&str],
 ) -> anyhow::Result<()> {
+    let mut links = linked_destinations();
     for name in files {
         let src = config_dir.join(name);
         let dst = state_dir.join(name);
-        if dest_already_present(&dst) || !is_real_file(&src) {
+        if dest_already_present(&dst, &mut links) || !is_real_file(&src) {
             continue;
         }
         copy_file_no_follow(&src, &dst)
@@ -292,7 +294,8 @@ fn copy_owner_only(src: &Path, dst: &Path) -> anyhow::Result<()> {
 pub(crate) fn inherit_codex_auth(state_dir: &Path, config_dir: &Path) -> anyhow::Result<()> {
     let src = state_dir.join(CODEX_AUTH_FILE);
     let dst = config_dir.join(CODEX_AUTH_FILE);
-    if dest_already_present(&dst) || !is_real_file(&src) {
+    let mut links = linked_destinations();
+    if dest_already_present(&dst, &mut links) || !is_real_file(&src) {
         return Ok(());
     }
     copy_owner_only(&src, &dst)
@@ -346,7 +349,7 @@ fn capture_codex_auth_with_hook(
     if !is_real_file(&src) {
         return Ok(());
     }
-    if dest_already_present(&dst) && !src_is_newer(&src, &dst) {
+    if dest_already_present(&dst, &mut linked_destinations()) && !src_is_newer(&src, &dst) {
         return Ok(());
     }
     let Some(bytes) = read_auth_stable(&src, after_initial_stat) else {
@@ -1934,7 +1937,7 @@ mod tests {
         let under_a_file = file.join("child");
         let mut present = false;
         let logs = crate::test_log_capture::capture_logs(|| {
-            present = dest_already_present(&under_a_file);
+            present = dest_already_present(&under_a_file, &mut linked_destinations());
         });
         assert!(present, "an unreadable destination must not look absent");
         assert!(logs.contains("cannot read the destination"), "{logs}");
@@ -1946,7 +1949,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut present = true;
         let logs = crate::test_log_capture::capture_logs(|| {
-            present = dest_already_present(&dir.path().join("absent"));
+            present = dest_already_present(&dir.path().join("absent"), &mut linked_destinations());
         });
         assert!(!present);
         assert!(logs.is_empty(), "{logs}");

@@ -23,6 +23,7 @@ fn task(slug: &str, state: TaskState, parent: Option<&str>, blocked_on: &[&str])
         session: Some("s".to_string()),
         created_at: "2026-10-02T00:00:00Z".to_string(),
         updated_at: "2026-10-02T00:00:00Z".to_string(),
+        abandoned_at: None,
     }
 }
 
@@ -729,7 +730,7 @@ fn a_blocker_that_does_not_exist_gets_a_remove_fix_and_a_real_one_a_finish_fix()
 // #3773: `task done` on an open task names a start only when the start would be accepted, and
 // `task show --next` offers only a task that the start accepts.
 #[test]
-fn the_done_refusal_names_a_start_only_when_the_start_works() {
+fn the_done_refusal_names_the_blocker_and_the_head_of_the_queue_closes() {
     let dir = TempDir::new().expect("tempdir");
     let first = saved(dir.path(), "First", "s");
     let second = saved(dir.path(), "Second", "s");
@@ -741,12 +742,9 @@ fn the_done_refusal_names_a_start_only_when_the_start_works() {
         "{text}"
     );
     assert!(!text.contains("Run `llmenv task start"), "{text}");
-    let err = complete_task(dir.path(), &first.slug, false).expect_err("an open task is refused");
-    let text = format!("{err:#}");
-    assert!(
-        text.contains(&format!("Run `llmenv task start {}`", first.slug)),
-        "{text}"
-    );
+    // The head of the queue has a start that works, so its close stands for the start (#4253).
+    let completed = complete_task(dir.path(), &first.slug, false).expect("the head closes");
+    assert_eq!(completed.prior, TaskState::Open);
 }
 
 fn queued(slug: &str, state: TaskState, at: u8) -> Task {

@@ -9,6 +9,7 @@ pub mod ssid;
 pub(crate) mod tags;
 #[cfg(test)]
 pub(crate) mod test_log_capture;
+mod unread_notice;
 
 pub use matcher::Env;
 
@@ -282,7 +283,7 @@ pub fn evaluate(cfg: &Config, env: &Env) -> ActiveScopes {
             // A stat error is not an absent folder. Each content scope is unknown, and the notice
             // says why (#3793).
             if !cfg.scope.content.is_empty() {
-                llmenv_util::agent_notice::record_logged(format!(
+                unread_notice::show_once_per_day(format!(
                     "llmenv: cannot check the working directory {} for content scopes ({e}), so \
                      they are unknown. Fix: check the permissions of the parent folders.",
                     cwd.display()
@@ -298,11 +299,10 @@ pub fn evaluate(cfg: &Config, env: &Env) -> ActiveScopes {
         if !found.unknown.is_empty() {
             // An unknown scope stays inactive, as before. The notice names it, so the missing
             // scope has a cause (#3330).
-            llmenv_util::agent_notice::record_logged(format!(
-                "llmenv: the content scopes {:?} did not match, and part of the working directory \
-                 cannot be read, so they may match there. Fix: check the permissions of the \
-                 folders that the log names.",
-                found.unknown
+            unread_notice::show_once_per_day(unread_notice::text(
+                &found.unknown,
+                &found.unread,
+                found.unread_total,
             ));
         }
         for s in &cfg.scope.content {

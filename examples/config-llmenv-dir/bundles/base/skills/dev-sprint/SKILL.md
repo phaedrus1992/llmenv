@@ -291,7 +291,10 @@ fi
 
 declare -a GH_ARGS=(issue create --title "$TITLE" --body "$BODY" --milestone "$MILESTONE")
 if [[ -n "${LABEL:-}" ]]; then
-  if gh label list --limit 200 --json name --jq '.[].name' | grep -Fxq "$LABEL"; then
+  # The list is read in full first: with `grep -q` on a pipe, grep can exit at the first match,
+  # gh then gets SIGPIPE, and pipefail reads the pipe as "label not found".
+  LABELS="$(gh label list --limit 200 --json name --jq '.[].name')"
+  if grep -Fxq "$LABEL" <<<"$LABELS"; then
     GH_ARGS+=(--label "$LABEL")
   else
     echo "Warning: label '$LABEL' not found in repo; creating without it." >&2

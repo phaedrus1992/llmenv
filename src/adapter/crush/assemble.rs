@@ -23,7 +23,7 @@ pub(super) fn materialize(manifest: &MergedManifest, out: &Path) -> anyhow::Resu
     let hooks = compatible_hooks(manifest);
     let (owned, has_skills) = write_skills(manifest, out)?;
     // The gate that the Claude Code adapter runs too: frontmatter and the hardcoded-path scan.
-    crate::adapter::skills::validate_skills(out)?;
+    crate::adapter::skills::validate_written_skills(out, &owned)?;
     let doc = build_doc(manifest, out, has_skills, &hooks)?;
     let json_bytes = serde_json::to_vec_pretty(&doc)?;
     crate::paths::write_owner_only(&out.join(CRUSH_JSON_FILE), &json_bytes)?;
@@ -238,7 +238,16 @@ fn render_hooks(
     pre_tool_use.push(json!({ "command": hook_command("hook-run --engine crush pre_tool_use")? }));
     // #4052: deny a write under /tmp. The command reads the tool name itself, so it takes no
     // matcher. A deny from either guard blocks the call, so the order of the two does not matter.
+    // #4057: the command also reads Crush's `download` tool, and Crush has no fail-closed setting
+    // for a hook, so a missing binary prints the shell's error and the call runs.
     pre_tool_use.push(json!({ "command": hook_command("tmp-guard --engine crush")? }));
+    // #4211: warn a write that targets the managed cache. The guard reads `tool_input.file_path`
+    // for any tool, and finds the Crush cache root from `CRUSH_GLOBAL_CONFIG`. The matcher keeps
+    // it off a read, which also carries a `file_path` on Crush.
+    pre_tool_use.push(json!({
+        "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$",
+        "command": hook_command("config-guard --engine crush")?,
+    }));
     let mut value =
         serde_json::Value::Object(by_event.into_iter().map(|(k, v)| (k, json!(v))).collect());
     crate::adapter::overlay_native_json(
@@ -246,6 +255,8 @@ fn render_hooks(
         manifest.capabilities.native_hooks.get("crush"),
         "native_hooks.crush",
     )?;
+    // An overlay entry that repeats a rendered hook with another timeout replaces it (#4218).
+    crate::adapter::hook_identity::dedup_tuned_twins(&mut value);
     reject_unsupported_events(&value)?;
     Ok(value
         .as_object()

@@ -54,6 +54,8 @@ pub(super) fn run_login_capture(
         .map_err(|e| anyhow::anyhow!("creating temp dir for login: {e}"))?;
 
     let mut cmd = crate::cli::command_for_binary("claude")?;
+    // The login diagnosis names the program that ran.
+    let claude = PathBuf::from(cmd.get_program());
     cmd.args(["auth", "login"])
         .env("CLAUDE_CONFIG_DIR", tmp.path())
         .stdin(std::process::Stdio::inherit())
@@ -74,7 +76,7 @@ pub(super) fn run_login_capture(
         anyhow::bail!("`claude auth login` exited with status {status}");
     }
 
-    store_login(adapter_root, tmp.path(), current_folder)
+    store_login(adapter_root, tmp.path(), current_folder, &claude)
 }
 
 /// Save the account from a finished login, then the folder that the session runs in.
@@ -82,13 +84,10 @@ fn store_login(
     adapter_root: &Path,
     login_dir: &Path,
     current_folder: Option<&Path>,
+    claude: &Path,
 ) -> anyhow::Result<()> {
-    let entry = crate::auth::read_auth_from_dir(login_dir)?.ok_or_else(|| {
-        anyhow::anyhow!(
-            "`claude auth login` completed but no oauthAccount found in the result. \
-             Try running `claude auth login` directly."
-        )
-    })?;
+    let entry = crate::auth::read_auth_from_dir(login_dir)?
+        .ok_or_else(|| anyhow::anyhow!(diagnose::no_account_message(claude, login_dir)))?;
 
     crate::auth::save_auth_entry(adapter_root, &entry)?;
     eprintln!("[llmenv] login: saved auth for {}", entry.email);
@@ -182,6 +181,8 @@ fn drop_login_entry(
         crate::auth::credentials::Backend::Keychain => crate::auth::credentials::forget(login_dir),
     }
 }
+
+mod diagnose;
 
 #[cfg(test)]
 mod capture_tests;

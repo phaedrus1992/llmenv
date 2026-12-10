@@ -24,7 +24,7 @@ pub(super) fn emit_session_log(ev: SessionLogEvent, cfg: &SessionLog, session_id
     }
     if let Some(sid) = session_id.filter(|_| wants_transcript(cfg, ev.scope, level)) {
         // Detached: process-group-detached and outlives us regardless.
-        let _detached_child = crate::session_log::detached::spawn_record(sid, &ev);
+        crate::session_log::detached::dispatch(sid, &ev, cfg.transcript_queue());
     }
 }
 
@@ -86,6 +86,7 @@ mod tests {
                 enabled,
                 level: LogLevel::Info,
                 retention_days: None,
+                queue: false,
             }),
             max_content_bytes: None,
         }
@@ -169,6 +170,7 @@ mod tests {
                 enabled: true,
                 level: LogLevel::Info,
                 retention_days: Some(1),
+                queue: false,
             }),
             max_content_bytes: None,
         };

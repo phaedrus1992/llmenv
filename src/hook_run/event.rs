@@ -49,11 +49,17 @@ pub enum HookEvent {
     /// The model changed (Claude Code: `PostModelSwitch`); updates the session's
     /// agent-config document (#2398). Emits nothing.
     PostModelSwitch,
+    /// The engine asks the user to approve a tool call (Claude Code: `PermissionRequest`).
+    /// The session log records it (#4286). Emits nothing.
+    PermissionRequest,
+    /// The engine or the user refused a tool call (Claude Code: `PermissionDenied`).
+    /// The session log records it (#4286). Emits nothing.
+    PermissionDenied,
 }
 
 /// Every event name that `hook-run` accepts. A test keeps this list in step with the parser, and
 /// the `hook-run` help text lists the same names.
-pub(crate) const HOOK_EVENT_NAMES: [&str; 16] = [
+pub(crate) const HOOK_EVENT_NAMES: [&str; 18] = [
     "session_start",
     "turn_start",
     "session_end",
@@ -70,6 +76,8 @@ pub(crate) const HOOK_EVENT_NAMES: [&str; 16] = [
     "subagent_start",
     "subagent_task",
     "post_model_switch",
+    "permission_request",
+    "permission_denied",
 ];
 
 impl FromStr for HookEvent {
@@ -92,6 +100,8 @@ impl FromStr for HookEvent {
             "subagent_start" => Ok(HookEvent::SubagentStart),
             "subagent_task" => Ok(HookEvent::SubagentTask),
             "post_model_switch" => Ok(HookEvent::PostModelSwitch),
+            "permission_request" => Ok(HookEvent::PermissionRequest),
+            "permission_denied" => Ok(HookEvent::PermissionDenied),
             other => Err(anyhow::anyhow!(
                 "unknown hook event '{other}' (expected {})",
                 HOOK_EVENT_NAMES.join("|")
@@ -119,6 +129,8 @@ impl std::fmt::Display for HookEvent {
             HookEvent::SubagentStart => "subagent_start",
             HookEvent::SubagentTask => "subagent_task",
             HookEvent::PostModelSwitch => "post_model_switch",
+            HookEvent::PermissionRequest => "permission_request",
+            HookEvent::PermissionDenied => "permission_denied",
         };
         f.write_str(s)
     }
@@ -137,6 +149,8 @@ impl HookEvent {
             HookEvent::PreToolUse => Some("PreToolUse"),
             HookEvent::PostToolUse => Some("PostToolUse"),
             HookEvent::PostToolUseFailure => Some("PostToolUseFailure"),
+            HookEvent::PermissionRequest => Some("PermissionRequest"),
+            HookEvent::PermissionDenied => Some("PermissionDenied"),
             HookEvent::Notification => Some("Notification"),
             HookEvent::Stop => Some("Stop"),
             HookEvent::SubagentStart => Some("SubagentStart"),
@@ -160,6 +174,39 @@ mod tests {
     #[test]
     fn events_without_a_native_name_return_none() {
         assert_eq!(HookEvent::PostSession.engine_name(), None);
+    }
+
+    /// Every event name that `hook-run` accepts has a row, so a new event fails here until its
+    /// native name is stated.
+    #[test]
+    fn each_event_maps_to_its_native_name() {
+        use super::HOOK_EVENT_NAMES;
+        use std::str::FromStr as _;
+        let table: [(&str, Option<&str>); 18] = [
+            ("session_start", Some("SessionStart")),
+            ("turn_start", Some("UserPromptSubmit")),
+            ("session_end", Some("SessionEnd")),
+            ("user_prompt_submit", Some("UserPromptSubmit")),
+            ("post_session", None),
+            ("pre_tool_use", Some("PreToolUse")),
+            ("post_tool_use", Some("PostToolUse")),
+            ("notification", Some("Notification")),
+            ("stop", Some("Stop")),
+            ("subagent_stop", Some("SubagentStop")),
+            ("pre_compact", Some("PreCompact")),
+            ("post_tool_batch", None),
+            ("post_tool_use_failure", Some("PostToolUseFailure")),
+            ("subagent_start", Some("SubagentStart")),
+            ("subagent_task", None),
+            ("post_model_switch", Some("PostModelSwitch")),
+            ("permission_request", Some("PermissionRequest")),
+            ("permission_denied", Some("PermissionDenied")),
+        ];
+        for name in HOOK_EVENT_NAMES {
+            let want = table.iter().find(|(n, _)| *n == name).map(|(_, w)| *w);
+            let event = HookEvent::from_str(name).ok();
+            assert_eq!(event.map(HookEvent::engine_name), want, "{name}");
+        }
     }
 }
 

@@ -62,7 +62,8 @@ proptest! {
                 prop_assert_eq!(now.session.as_deref(), Some(id.as_str()));
                 prop_assert!(now.notes.is_empty());
             } else {
-                prop_assert!(now.session.is_none());
+                prop_assert!(now.abandoned_at.is_some());
+                prop_assert_eq!(now.session.as_deref(), Some(id.as_str()));
                 prop_assert_eq!(now.notes.len(), 1);
             }
         }
@@ -96,7 +97,8 @@ proptest! {
         for (task, in_abandoned) in &added {
             let now = load_task(dir.path(), &task.slug).unwrap();
             if *in_abandoned && task.state != TaskState::Done {
-                prop_assert!(now.session.is_none(), "{} kept its tag", task.slug);
+                prop_assert!(now.abandoned_at.is_some(), "{} was not abandoned", task.slug);
+                prop_assert_eq!(&now.session, &task.session);
                 prop_assert_eq!(now.notes.len(), 1);
             } else {
                 prop_assert_eq!(&now.session, &task.session);
@@ -117,7 +119,7 @@ fn a_failed_second_untag_returns_the_task_already_untagged() {
     let second = add_in(dir.path(), 2, &session, TaskState::Open);
     let tasks = vec![first.clone(), second.clone()];
     let mut saves = 0;
-    let err = super::untag_with(&session, tasks, "2026-01-01T00:00:00Z", "dropped", |task| {
+    let err = super::abandon_with(&session, tasks, "2026-01-01T00:00:00Z", "dropped", |task| {
         saves += 1;
         if saves == 2 {
             anyhow::bail!("disk full")
@@ -129,7 +131,12 @@ fn a_failed_second_untag_returns_the_task_already_untagged() {
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].slug, first.slug);
     assert!(format!("{err:#}").contains("disk full"));
-    assert_eq!(load_task(dir.path(), &first.slug).unwrap().session, None);
+    assert!(
+        load_task(dir.path(), &first.slug)
+            .unwrap()
+            .abandoned_at
+            .is_some()
+    );
     assert_eq!(
         load_task(dir.path(), &second.slug)
             .unwrap()
@@ -174,7 +181,7 @@ proptest! {
             .map(|t| t.slug.clone())
             .collect();
         let mut saves = 0usize;
-        let result = super::untag_with("s", tasks, "now", "note", |_| {
+        let result = super::abandon_with("s", tasks, "now", "note", |_| {
             saves += 1;
             if saves == fail_at + 1 { anyhow::bail!("disk full") }
             Ok(())

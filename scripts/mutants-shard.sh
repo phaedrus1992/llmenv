@@ -16,8 +16,9 @@
 # Environment:
 #   JOB_START           Unix time at the start of the job. The setup steps before this script
 #                       count against the budget. Unset, the budget starts with the script.
-#   MUTANTS_BUDGET      Seconds from the job start to the stop. Default 2400 (the job limit is
-#                       45 minutes, and 5 minutes stay free for the artifact upload).
+#   MUTANTS_BUDGET      Seconds from the job start to the stop. Keep it at least 5 minutes below
+#                       the job limit, so the artifact upload and the incomplete-shard report
+#                       still run. Default 2400 (a 45 minute job limit).
 #   MUTANTS_MIN_BUDGET  Seconds below which a shard does not start. Default 120.
 #   MUTANTS_KILL_AFTER  Seconds between the TERM at the budget and the KILL of a process that
 #                       ignores TERM. Default 60.
@@ -122,6 +123,9 @@ runs the scoped set, not this diff, and it is report-only."
 fi
 
 status=0
+# The rust-cache action sets CARGO_INCREMENTAL=0 for the whole job. A shard builds the same crate
+# once for each mutant, in one target folder (--in-place), so an incremental build pays back (#4073).
+export CARGO_INCREMENTAL=1
 # --test-tool nextest stops a mutant at its first failing test. --in-place reuses the cached
 # target directory of the checkout, which is disposable in CI. -k sends KILL $kill_after seconds
 # after the TERM, so a child that ignores TERM cannot hold the shard until the job limit.

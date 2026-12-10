@@ -16,6 +16,9 @@ tools Claude can run without asking. Sandbox config lives under `sandbox`.
 | `deny` | Array of rules to block (use for secrets). `["Read(./.env)"]` |
 | `defaultMode` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `manual`, `bypassPermissions`. |
 | `additionalDirectories` | Extra working dirs for file access (most `.claude/` config is *not* discovered from these). |
+| `denyInsteadOfPrompting` | Boolean. A tool call that would wait on a prompt is denied, and the turn goes on. Honored when `true` from `~/.claude/settings.json` or `--settings`, even over a managed `false` (Claude Code 2.1.319). llmenv: `capabilities.permissions.deny_instead_of_prompting`. |
+| `blockWritesOutsideWorkingDirectories` | Boolean. Write, Edit and NotebookEdit refuse a path outside the working directories in every permission mode. `true` from any scope is honored (Claude Code 2.1.314). llmenv: `capabilities.permissions.block_writes_outside_working_directories`. |
+| `blockReadsOutsideWorkingDirectories` | Boolean. The read-side twin of the key above. `true` from any scope is honored (Claude Code 2.1.257). llmenv: `capabilities.permissions.block_reads_outside_working_directories`. |
 | `disableBypassPermissionsMode` | (M) `"disable"` to block bypass mode + `--dangerously-skip-permissions`. |
 | `skipDangerousModePermissionPrompt` | Skip the bypass-mode confirmation. |
 | `allowManagedPermissionRulesOnly` | (M) Only managed allow/ask/deny apply. |

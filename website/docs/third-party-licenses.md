@@ -654,7 +654,7 @@ limitations under the License.
 Used by:
 - [aws-lc-sys 0.47.0](https://github.com/aws/aws-lc-rs)
 - [ryu 1.0.23](https://github.com/dtolnay/ryu)
-- [sync_wrapper 1.0.2](https://github.com/Actyx/sync_wrapper)
+- [sync_wrapper 1.0.3](https://github.com/Actyx/sync_wrapper)
 
 ```
 Apache License
@@ -1062,7 +1062,7 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [form_urlencoded 1.2.2](https://github.com/servo/rust-url)
+- [form_urlencoded 1.2.3](https://github.com/servo/rust-url)
 
 ```
 Copyright (c) 2013-2016 The rust-url developers
@@ -1098,7 +1098,7 @@ DEALINGS IN THE SOFTWARE.
 Used by:
 - [idna 1.1.0](https://github.com/servo/rust-url/)
 - [percent-encoding 2.3.2](https://github.com/servo/rust-url/)
-- [url 2.5.8](https://github.com/servo/rust-url)
+- [url 2.5.9](https://github.com/servo/rust-url)
 
 ```
 Copyright (c) 2013-2025 The rust-url developers
@@ -1132,11 +1132,11 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [cc 1.11.2](https://github.com/rust-lang/cc-rs)
+- [cc 1.13.0](https://github.com/rust-lang/cc-rs)
 - [cfg-if 1.0.5](https://github.com/rust-lang/cfg-if)
 - [cmake 0.1.58](https://github.com/rust-lang/cmake-rs)
 - [filetime 0.2.29](https://github.com/alexcrichton/filetime)
-- [find-msvc-tools 0.1.15](https://github.com/rust-lang/cc-rs)
+- [find-msvc-tools 0.1.17](https://github.com/rust-lang/cc-rs)
 - [jobserver 0.1.35](https://github.com/rust-lang/jobserver-rs)
 - [js-sys 0.3.107](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys)
 - [openssl-probe 0.2.2](https://github.com/rustls/openssl-probe)
@@ -1749,7 +1749,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [hashbrown 0.17.1](https://github.com/rust-lang/hashbrown)
+- [hashbrown 0.17.2](https://github.com/rust-lang/hashbrown)
 
 ```
 Copyright (c) 2016 Amanieu d'Antras
@@ -1854,7 +1854,7 @@ DEALINGS IN THE SOFTWARE.
 Used by:
 - [hyper-rustls 0.27.10](https://github.com/rustls/hyper-rustls)
 - [rustls-native-certs 0.8.5](https://github.com/rustls/rustls-native-certs)
-- [rustls 0.23.46](https://github.com/rustls/rustls)
+- [rustls 0.23.48](https://github.com/rustls/rustls)
 
 ```
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -2220,7 +2220,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [h2 0.4.20](https://github.com/hyperium/h2)
+- [h2 0.4.21](https://github.com/hyperium/h2)
 
 ```
 Copyright (c) 2017 h2 authors
@@ -2322,7 +2322,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [signal-hook-registry 1.4.8](https://github.com/vorner/signal-hook)
+- [signal-hook-registry 1.4.9](https://github.com/vorner/signal-hook)
 
 ```
 Copyright (c) 2017 tokio-jsonrpc developers
@@ -2642,7 +2642,7 @@ THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [block-buffer 0.12.1](https://github.com/RustCrypto/utils)
+- [block-buffer 0.12.2](https://github.com/RustCrypto/utils)
 
 ```
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -3332,7 +3332,7 @@ THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [ctutils 0.4.8](https://github.com/RustCrypto/utils)
+- [ctutils 0.4.9](https://github.com/RustCrypto/utils)
 
 ```
 Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -3394,10 +3394,10 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [anstream 1.0.0](https://github.com/rust-cli/anstyle.git)
-- [anstyle-parse 1.0.0](https://github.com/rust-cli/anstyle.git)
-- [anstyle-query 1.1.5](https://github.com/rust-cli/anstyle.git)
-- [anstyle-wincon 3.0.11](https://github.com/rust-cli/anstyle.git)
+- [anstream 1.0.1](https://github.com/rust-cli/anstyle.git)
+- [anstyle-parse 1.0.1](https://github.com/rust-cli/anstyle.git)
+- [anstyle-query 1.1.6](https://github.com/rust-cli/anstyle.git)
+- [anstyle-wincon 3.0.12](https://github.com/rust-cli/anstyle.git)
 - [anstyle 1.0.14](https://github.com/rust-cli/anstyle.git)
 - [assert_cmd 2.2.2](https://github.com/assert-rs/assert_cmd.git)
 - [clap 4.6.7](https://github.com/clap-rs/clap)
@@ -3405,7 +3405,7 @@ Used by:
 - [clap_complete 4.6.11](https://github.com/clap-rs/clap)
 - [clap_derive 4.6.7](https://github.com/clap-rs/clap)
 - [clap_lex 1.1.2](https://github.com/clap-rs/clap)
-- [colorchoice 1.0.5](https://github.com/rust-cli/anstyle.git)
+- [colorchoice 1.0.6](https://github.com/rust-cli/anstyle.git)
 - [is_terminal_polyfill 1.70.2](https://github.com/polyfill-rs/is_terminal_polyfill)
 - [once_cell_polyfill 1.70.2](https://github.com/polyfill-rs/once_cell_polyfill)
 - [predicates-core 1.0.10](https://github.com/assert-rs/predicates-rs)
@@ -3415,7 +3415,7 @@ Used by:
 - [termtree 0.5.1](https://github.com/rust-cli/termtree)
 - [toml 1.2.1+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_datetime 1.1.3+spec-1.1.0](https://github.com/toml-rs/toml)
-- [toml_parser 1.1.5+spec-1.1.0](https://github.com/toml-rs/toml)
+- [toml_parser 1.1.7+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_writer 1.2.0+spec-1.1.0](https://github.com/toml-rs/toml)
 
 ```
@@ -3597,8 +3597,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## MIT License (MIT)
 
 Used by:
-- [zerocopy-derive 0.8.63](https://github.com/google/zerocopy)
-- [zerocopy 0.8.63](https://github.com/google/zerocopy)
+- [zerocopy-derive 0.8.66](https://github.com/google/zerocopy)
+- [zerocopy 0.8.66](https://github.com/google/zerocopy)
 
 ```
 Copyright 2023 The Fuchsia Authors
@@ -3870,7 +3870,9 @@ Used by:
 - [rustls-platform-verifier-android 0.2.0](https://github.com/rustls/rustls-platform-verifier)
 - [winapi-i686-pc-windows-gnu 0.4.0](https://github.com/retep998/winapi-rs)
 - [winapi-x86_64-pc-windows-gnu 0.4.0](https://github.com/retep998/winapi-rs)
+- [windows-link 0.101.0](https://github.com/microsoft/windows-rs)
 - [windows-link 0.2.1](https://github.com/microsoft/windows-rs)
+- [windows-sys 0.101.0](https://github.com/microsoft/windows-rs)
 - [windows-sys 0.61.2](https://github.com/microsoft/windows-rs)
 
 ```
@@ -4024,7 +4026,7 @@ Used by:
 - [lazy_static 1.5.1](https://github.com/rust-lang-nursery/lazy-static.rs)
 - [linux-raw-sys 0.12.1](https://github.com/sunfishcode/linux-raw-sys)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
-- [pin-project-lite 0.2.17](https://github.com/taiki-e/pin-project-lite)
+- [pin-project-lite 0.2.19](https://github.com/taiki-e/pin-project-lite)
 - [portable-atomic-util 0.2.8](https://github.com/taiki-e/portable-atomic-util)
 - [portable-atomic 1.15.0](https://github.com/taiki-e/portable-atomic)
 - [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2)
@@ -4034,12 +4036,12 @@ Used by:
 - [rustix 1.1.6](https://github.com/bytecodealliance/rustix)
 - [rustversion 1.0.23](https://github.com/dtolnay/rustversion)
 - [semver 1.0.28](https://github.com/dtolnay/semver)
-- [serde 1.0.229](https://github.com/serde-rs/serde)
-- [serde_core 1.0.229](https://github.com/serde-rs/serde)
-- [serde_derive 1.0.229](https://github.com/serde-rs/serde)
+- [serde 1.0.230](https://github.com/serde-rs/serde)
+- [serde_core 1.0.230](https://github.com/serde-rs/serde)
+- [serde_derive 1.0.230](https://github.com/serde-rs/serde)
 - [serde_derive_internals 0.30.0](https://github.com/serde-rs/serde)
-- [serde_json 1.0.154](https://github.com/serde-rs/json)
-- [simd_cesu8 1.2.0](https://github.com/seancroach/simd_cesu8)
+- [serde_json 1.0.157](https://github.com/serde-rs/json)
+- [simd_cesu8 1.2.1](https://github.com/seancroach/simd_cesu8)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
 - [syn 3.0.10](https://github.com/dtolnay/syn)
 - [thiserror-impl 2.0.21](https://github.com/dtolnay/thiserror)
@@ -4229,7 +4231,7 @@ Used by:
 - [globset 0.4.21](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - [jiff-core 0.1.8](https://github.com/BurntSushi/jiff)
 - [jiff 0.2.46](https://github.com/BurntSushi/jiff)
-- [memchr 2.8.3](https://github.com/BurntSushi/memchr)
+- [memchr 2.8.4](https://github.com/BurntSushi/memchr)
 - [walkdir 2.5.0](https://github.com/BurntSushi/walkdir)
 
 ```
@@ -4445,7 +4447,7 @@ THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [console 0.16.6](https://github.com/console-rs/console)
+- [console 0.16.8](https://github.com/console-rs/console)
 - [dialoguer 0.12.0](https://github.com/console-rs/dialoguer)
 
 ```

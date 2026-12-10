@@ -8,6 +8,7 @@
 //! synchronous in the SessionStart hook — only the per-event records, which
 //! fire on every turn, are detached.
 
+use anyhow::Context as _;
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::hook_run::idempotency::{self, Guard};
+use crate::session_log::Failure;
 use crate::session_log::dispatch;
 use crate::session_log::event::SessionLogEvent;
 use llmenv_mcp::mcp_client::McpHttpClient;
@@ -28,9 +30,9 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(5);
 /// visible to any local user via `ps`/`/proc/<pid>/cmdline` for the life of
 /// the child).
 #[derive(Serialize, Deserialize)]
-struct RecordPayload {
+pub(crate) struct RecordPayload {
     session_id: String,
-    event: SessionLogEvent,
+    pub(crate) event: SessionLogEvent,
     /// Derived from the event so a re-spawn or a resumed job sends the same id (#2397). Empty in
     /// a payload from an older llmenv: the child then records without a guard.
     #[serde(default)]
@@ -64,12 +66,43 @@ fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
     ev
 }
 
+/// The payload of one record job, with its request id. `run_tag` is new for each event, so a
+/// re-spawn or a resume of the same event sends the same id only when the payload is reused.
+pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPayload {
+    RecordPayload {
+        session_id: session_id.to_string(),
+        event: ev.clone(),
+        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
+    }
+}
+
+/// The notice for a record that failed on the ICM call. It names the memory server, because this
+/// job writes to the transcript only and never to the file sink (#4216).
+const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
+     doctor` to check the memory server. The cause is in the llmenv log.";
+
+/// The notice for a record that failed before it reached the memory server: a payload or a
+/// checkpoint that cannot be read, or a config that cannot be loaded (#4216).
+const RECORD_STATE_NOTICE: &str = "llmenv: a session log record was not written. Fix: run `llmenv \
+     doctor` to check the llmenv installation, the config, and the state folder. The cause is in \
+     the llmenv log.";
+
+/// The notice for a record job with no state folder (#4233). The cause is in the log only.
+const NO_STATE_NOTICE: &str = "llmenv: the session log record job has no state folder, so it \
+     skips the duplicate check and an event can be recorded twice. Fix: set HOME, or set \
+     LLMENV_STATE_DIR to a valid absolute path. The cause is in the llmenv log.";
+
 /// Tell the agent that one session log record was not written, and why. The hook's stderr never
 /// reaches the agent, so a log line alone is lost (#3398).
+///
+/// `cause` is a fixed text, never an error, because the notice spools to whichever project runs the
+/// next hook (#3507).
 fn record_lost(cause: &str) {
+    // This job only writes to the ICM transcript, so a spawn or serialize failure names the
+    // llmenv installation, not the file sink (#4216).
     crate::agent_notice::record_logged(format!(
         "llmenv: a session log record was not written: {cause}. Fix: run `llmenv doctor` to \
-         check session_log.file.path."
+         check the llmenv installation, the config, and the state folder."
     ));
 }
 
@@ -85,7 +118,7 @@ fn record_lost(cause: &str) {
 /// (#1095) — production intentionally drops it unwaited, identical to the
 /// previous behavior, since the child is process-group-detached and outlives
 /// this process regardless.
-pub(crate) fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
+fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
     spawn_record_in(checkpoint::spawner_state_dir().as_deref(), session_id, ev)
 }
 
@@ -101,11 +134,7 @@ fn spawn_record_in(
         record_lost("llmenv cannot find its own program");
         return None;
     };
-    let payload = RecordPayload {
-        session_id: session_id.to_string(),
-        event: ev.clone(),
-        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
-    };
+    let payload = payload_for(session_id, ev);
     let Ok(payload_json) = serde_json::to_string(&payload) else {
         record_lost("the event cannot be serialized");
         return None;
@@ -129,7 +158,9 @@ fn spawn_record_in(
     if let Some(mut stdin) = child.stdin.take()
         && let Err(e) = stdin.write_all(payload_json.as_bytes())
     {
-        record_lost(&format!("the event cannot be sent to the record job: {e}"));
+        // The error text stays in the log, because the notice spools to another project (#3507).
+        tracing::error!(error = %e, "cannot send the event to the record job");
+        record_lost("the event cannot be sent to the record job");
         // The child would read no event and record a second notice of its own, so it is stopped.
         if let Err(kill) = child.kill() {
             tracing::error!(error = %kill, "cannot stop the record job that got no event");
@@ -156,6 +187,39 @@ pub(crate) fn record_command(
     cmd
 }
 
+/// Send one event to the transcript: through the queue when `queue` is set and the job has a
+/// durable checkpoint, else through one detached child for the event. The queue is the path that
+/// keeps the transcript calls off the turn (#4035).
+pub(crate) fn dispatch(session_id: &str, ev: &SessionLogEvent, queue: bool) {
+    if queue && crate::session_log::queue::enqueue(session_id, ev) {
+        return;
+    }
+    // Not waited on by the caller: the child is process-group-detached and outlives us.
+    let _detached_child = spawn_record(session_id, ev);
+}
+
+/// Start the detached drainer of the transcript queue. It records every pending job, paced, and
+/// exits when the queue is empty. The drainer keeps the queue's lock, so a second drainer exits at
+/// once.
+///
+/// # Errors
+/// The program image cannot be found, or the child cannot start.
+pub(crate) fn spawn_drainer() -> anyhow::Result<Child> {
+    // Spawns this same binary as a detached child. The path is this process's own image, not input.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let exe = std::env::current_exe().context("llmenv cannot find its own program")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("session-log-drain")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    crate::session_log::detached_log::redirect_stderr_to_detached_log(
+        &mut cmd,
+        crate::session_log::detached_log::detached_child_log_path,
+    );
+    crate::mcp::proxy::detach_process_group(&mut cmd);
+    crate::trace::spawn_counted("session_log_drain", &mut cmd).map_err(anyhow::Error::from)
+}
+
 /// Child entrypoint: parse the `{session_id, event}` stdin payload, resolve
 /// the active memory backend the same way a hook process would, and record
 /// the event. There's no terminal to write to, so on error this logs via
@@ -179,49 +243,96 @@ pub(crate) fn run_record(
     let t0 = std::time::Instant::now();
     // The error is logged here and not in `run_record_with`: a test of that function would
     // otherwise reach this callsite outside a subscriber and break the capture test below.
-    let result = run_record_with(payload_json, checkpoint, run_record_inner);
+    let result = match checkpoint {
+        // A second job on one checkpoint stops while the first runs, and the first settles it
+        // (#4040). A lock that cannot be taken is a failure of the state folder.
+        Some(path) => crate::hook_run::job_lock::run_locked(
+            &crate::hook_run::job_lock::beside(path),
+            crate::hook_run::checkpoint::JobKind::SessionLogRecord,
+            Some(path),
+            || run_record_with(payload_json, checkpoint, run_record_inner),
+        )
+        .map_err(state_failure)
+        .and_then(|ran| ran.unwrap_or(Ok(()))),
+        None => run_record_with(payload_json, checkpoint, run_record_inner),
+    };
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "session-log-record",
         request_id: crate::trace::json_str(payload_json, "request_id").as_deref(),
         started: t0,
         exit: i32::from(result.is_err()),
     });
-    // The notice names the setting to check. The cause stays in the log (#3507).
-    result.inspect_err(|e| {
-        crate::agent_notice::record_job_notice_with_cause(
-            "llmenv: a session log record was not written. Fix: run `llmenv doctor` to check \
-             session_log.file.path. The cause is in the llmenv log.",
-            e,
-        );
+    // The notice names the stage that failed (#4216). The cause stays in the log (#3507).
+    result.map_err(|failure| {
+        crate::agent_notice::record_job_notice_with_cause(failure.notice, &failure.error);
+        failure.error
     })
 }
 
 /// [`run_record`] with the record call injected, so a test needs no memory backend. A payload that
 /// does not parse cannot succeed on a retry, so its checkpoint is deleted with a successful one's.
+///
+/// The failure carries the notice of the stage that failed: a payload or checkpoint that cannot be
+/// read never reaches the memory server (#4216).
 fn run_record_with(
     payload_json: &str,
     checkpoint: Option<&std::path::Path>,
-    record: impl FnOnce(RecordPayload) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+    record: impl FnOnce(RecordPayload) -> Result<(), Failure>,
+) -> Result<(), Failure> {
     // The parent can fail to pipe all of the payload, so the checkpoint backs it up.
-    let parsed = checkpoint::inputs_or_checkpoint::<RecordPayload>(payload_json, checkpoint);
-    // A checkpoint that could not be read may succeed on a retry, so its file stays (#2779).
-    let unparseable = parsed.as_ref().err().is_some_and(|e| !e.keep_checkpoint);
-    let result = parsed
-        .map_err(checkpoint::InputsError::into_error)
-        .and_then(record);
-    match &result {
-        Ok(()) => checkpoint::finish(checkpoint),
-        Err(_) => {
-            if unparseable {
+    let payload = match checkpoint::inputs_or_checkpoint::<RecordPayload>(payload_json, checkpoint)
+    {
+        Ok(payload) => payload,
+        Err(e) => {
+            // A checkpoint that could not be read may succeed on a retry, so its file stays (#2779).
+            if !e.keep_checkpoint {
                 checkpoint::finish(checkpoint);
             }
+            return Err(Failure {
+                notice: RECORD_STATE_NOTICE,
+                error: e.into_error(),
+            });
         }
-    }
-    result
+    };
+    // The record call decides its own notice: a config that cannot be loaded never reaches the
+    // memory server (#4216).
+    record(payload).inspect(|()| checkpoint::finish(checkpoint))
 }
 
-fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
+/// The record call, which decides its own notice: a config or a runtime that cannot be set up
+/// never reaches the memory server (#4216).
+fn run_record_inner(payload: RecordPayload) -> Result<(), Failure> {
+    let client = client_for_cwd().map_err(state_failure)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| state_failure(e.into()))?;
+    let state_dir = crate::paths::state_dir()
+        .inspect_err(|e| {
+            crate::agent_notice::record_fixed_with_cause(NO_STATE_NOTICE, e);
+        })
+        .ok();
+    rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))
+        .map_err(|error| Failure {
+            notice: RECORD_FAILED_NOTICE,
+            error,
+        })
+}
+
+/// A failure before the memory server is contacted, so the notice names the local parts (#4216).
+fn state_failure(error: anyhow::Error) -> Failure {
+    Failure {
+        notice: RECORD_STATE_NOTICE,
+        error,
+    }
+}
+
+/// The memory client for the working directory of this process: the project and the backend
+/// come from there.
+///
+/// # Errors
+/// The config cannot be read, no memory backend is active, or its URL is not valid.
+pub(crate) fn client_for_cwd() -> anyhow::Result<McpHttpClient> {
     let config_path = crate::paths::config_path()?;
     let config = crate::config::Config::load(&config_path)?;
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;
@@ -231,28 +342,14 @@ fn run_record_inner(payload: RecordPayload) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
     let url = crate::memory::memory_url(&config, config_dir, &active)?.into_url()?;
     let cache = llmenv_mcp::mcp_client::SessionCache::for_url(&url);
-    let client = McpHttpClient::new(url, RECORD_TIMEOUT)
+    Ok(McpHttpClient::new(url, RECORD_TIMEOUT)
         .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e}"))?
-        .with_session_cache(cache);
-
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let state_dir = crate::paths::state_dir()
-        .inspect_err(|e| {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: the session log record job has no state folder, so it skips the \
-                 duplicate check and an event can be recorded twice: {e:#}. Fix: set HOME, or set \
-                 LLMENV_STATE_DIR to a valid absolute path."
-            ));
-        })
-        .ok();
-    rt.block_on(record_once(&client, state_dir.as_deref(), &payload))
+        .with_session_cache(cache))
 }
 
 /// Record the event unless its request id was already recorded, and record the id after the call
 /// succeeds.
-async fn record_once(
+pub(crate) async fn record_payload(
     client: &McpHttpClient,
     state_dir: Option<&std::path::Path>,
     payload: &RecordPayload,

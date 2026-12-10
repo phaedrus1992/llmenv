@@ -157,7 +157,13 @@ pub(super) fn render_usage(
         marker,
     };
     let (pct_str, bar) = pct_and_bar(pct, width, &style, args.use_color);
-    let delta = usage_delta(args.state_dir, args.state_key, pct, args.now);
+    // The zone is the reset window: it starts one window length before the reset and ends at it.
+    // A reset already in the past names no current window, so no zone is known.
+    let zone = window
+        .resets_at
+        .filter(|&reset| args.now < reset)
+        .map(|reset| (reset - args.window_secs, reset));
+    let delta = usage_delta(args.state_dir, args.state_key, pct, args.now, zone);
     let format = cfg
         .and_then(|c| c.format.as_deref())
         .unwrap_or(default_format);

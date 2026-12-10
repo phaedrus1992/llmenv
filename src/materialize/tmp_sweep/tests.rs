@@ -206,9 +206,11 @@ fn an_entry_with_a_future_mtime_is_kept() {
     assert!(future.exists());
 }
 
+/// #4200: an unreadable folder in the sweep is set to 0o700 and read, so it is no failure and the
+/// rest of the sweep still runs.
 #[cfg(unix)]
 #[test]
-fn an_unreadable_entry_is_recorded_and_the_rest_are_still_swept() {
+fn an_unreadable_entry_is_healed_and_the_rest_are_still_swept() {
     use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let locked = root.path().join("locked");
@@ -221,16 +223,9 @@ fn an_unreadable_entry_is_recorded_and_the_rest_are_still_swept() {
 
     let report = sweep_week(root.path(), false).unwrap();
 
-    // Restore the mode before any assertion, so the tempdir can be removed.
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    let locked_path = root.path().canonicalize().unwrap().join("locked");
-    assert_eq!(report.failed.keys().collect::<Vec<_>>(), vec![&locked_path]);
-    // The doctor line names the cause, so the report must carry one for each failed path.
-    let cause = report
-        .failed
-        .get(&locked_path)
-        .expect("a cause for the failed entry");
-    assert!(!cause.is_empty(), "cause: {cause:?}");
+    let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "the folder is healed: {mode:o}");
+    assert!(report.failed.is_empty(), "failed: {:?}", report.failed);
     assert_eq!(report.removed.len(), 1, "removed: {:?}", report.removed);
     assert!(!old_file.exists());
 }
@@ -276,7 +271,7 @@ fn a_future_mtime_entry_is_kept_and_its_clock_skew_is_logged() {
         .set_modified(SystemTime::now() + DAY)
         .unwrap();
 
-    let mut scan = super::Scan::default();
+    let mut scan = super::Scan::new(crate::materialize::cache::Heal::Fix);
     let logs = crate::test_log_capture::capture_logs(|| {
         super::judge_entry(
             &file,
@@ -452,23 +447,39 @@ proptest::proptest! {
     }
 }
 
-/// An unreadable entry in the bound scan also makes the shortcut read the in-use list (#3041).
+/// #4238: a summary is read-only. An unreadable entry is counted as unreadable, and its mode stays.
 #[cfg(unix)]
 #[test]
-fn an_unreadable_entry_makes_the_shortcut_read_lsof() {
+fn an_unreadable_entry_is_counted_and_not_healed_by_the_summary() {
     use std::os::unix::fs::PermissionsExt as _;
     let state = tempfile::tempdir().unwrap();
     let locked = state.path().join("tmp").join("locked");
     fs::create_dir_all(locked.join("inner")).unwrap();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let calls = std::cell::Cell::new(0);
-    let summary = stale_summary_with(state.path(), mtime_rule(DAY), || {
-        calls.set(calls.get() + 1);
-        Ok(Vec::new())
-    });
+    let summary = stale_summary_with(state.path(), mtime_rule(DAY), || Ok(Vec::new()));
+    let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     let summary = summary.unwrap();
-    assert_eq!(calls.get(), 1);
+    assert_eq!(mode, 0, "the summary must not change the mode: {mode:o}");
     assert_eq!(summary.unreadable, 1);
     assert_eq!(summary.count, 0);
+}
+
+/// #4238: a dry run of the sweep reports the unreadable entry and keeps its mode. A real sweep
+/// heals it (#4200).
+#[cfg(unix)]
+#[test]
+fn a_dry_run_sweep_does_not_heal_and_a_real_sweep_does() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (dry_run, expected_mode) in [(true, 0o000), (false, 0o700)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        fs::create_dir_all(locked.join("inner")).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let report = sweep(tmp.path(), mtime_rule(DAY), &[], dry_run, SystemTime::now());
+        let mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        report.unwrap();
+        assert_eq!(mode, expected_mode, "dry_run={dry_run}: {mode:o}");
+    }
 }

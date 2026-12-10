@@ -195,6 +195,18 @@ fn entries_that_could_skip_the_gate_are_refused() {
             "permissions.preset",
         ),
         (
+            "bundles: [{name: a, capabilities: {permissions: {deny_instead_of_prompting: false}}}]",
+            "permissions.deny_instead_of_prompting",
+        ),
+        (
+            "bundles: [{name: a, capabilities: {permissions: {block_writes_outside_working_directories: false}}}]",
+            "permissions.block_writes_outside_working_directories",
+        ),
+        (
+            "bundles: [{name: a, capabilities: {permissions: {block_reads_outside_working_directories: false}}}]",
+            "permissions.block_reads_outside_working_directories",
+        ),
+        (
             "bundles: [{name: a, capabilities: {env: {BASH_ENV: /tmp/x}}}]",
             "cannot set `env`",
         ),

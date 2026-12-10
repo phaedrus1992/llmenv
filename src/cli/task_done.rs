@@ -6,12 +6,17 @@ use super::{caller_session_for_task, record_override};
 
 /// Close task `id` and print what the close left behind: a skipped start, undone sub-tasks, or
 /// the hint for the last open task in its session (#2987).
+///
+/// # Errors
+/// Returns the error of a check or a close that failed. A close that is saved and whose audit note
+/// failed is not an error here: the slug comes back with the audit error, so a batch records the
+/// close and goes on (#4273).
 pub(super) fn run(
     state_dir: &Path,
     id: &str,
     force: bool,
     other_session: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Closed> {
     // The check and the close run under one store lock, so the checked task is the task that
     // closes (#3478).
     let completed = crate::task::with_store_lock(state_dir, || {
@@ -48,5 +53,16 @@ pub(super) fn run(
     if let Some(hint) = crate::task::last_task_hint(&completed) {
         println!("{hint}");
     }
-    audit_result
+    Ok(Closed {
+        slug: completed.task.slug,
+        audit_error: audit_result.err(),
+    })
+}
+
+/// A task that `run` closed.
+pub(super) struct Closed {
+    /// The slug of the closed task.
+    pub(super) slug: String,
+    /// The error of the audit note of `--other-session`, when it could not be saved.
+    pub(super) audit_error: Option<anyhow::Error>,
 }

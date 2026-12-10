@@ -1,0 +1,79 @@
+---
+source: tests/it/claude_code_adapter.rs
+expression: stable_parsed
+---
+autoMode:
+  allow:
+    - $defaults
+    - Spawning a subagent from a plugin or a skill that llmenv installed is allowed.
+    - "Running a script under <CACHE_DIR>/skills is allowed, because llmenv rendered it from the user's own config."
+  environment:
+    - $defaults
+    - "Trusted folders: <CACHE_DIR>/agents, <CACHE_DIR>/commands, <CACHE_DIR>/hooks, <CACHE_DIR>/output-styles, <CACHE_DIR>/rules, <CACHE_DIR>/skills. llmenv rendered the skills and scripts there from the user's own config, and the user installed the plugins there."
+hooks:
+  PermissionDenied:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code permission_denied
+          type: command
+  PermissionRequest:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code permission_request
+          type: command
+  PostModelSwitch:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code post_model_switch
+          type: command
+  PreToolUse:
+    - hooks:
+        - command: "<CACHE_DIR>/hooks/guard.sh"
+          type: command
+      matcher: Bash
+    - hooks:
+        - command: "<CACHE_DIR>/hooks/fmt.sh"
+          type: command
+      matcher: Edit
+    - hooks:
+        - command: llmenv config-guard --engine claude_code
+          type: command
+      matcher: ^(Write|Edit|MultiEdit)$
+    - hooks:
+        - command: llmenv tmp-guard --engine claude_code
+          type: command
+      matcher: ^(Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit)$
+    - hooks:
+        - command: llmenv hook-run --engine claude_code pre_tool_use
+          type: command
+      matcher: ^Read$
+  SessionEnd:
+    - hooks:
+        - command: llmenv hook-run --engine claude_code session_end
+          type: command
+  SessionStart:
+    - hooks:
+        - command: llmenv config-context --engine claude_code
+          type: command
+    - hooks:
+        - command: llmenv hook-run --engine claude_code session_start
+          type: command
+permissions:
+  allow:
+    - Bash(cargo *)
+    - Read(./src)
+    - Bash(llmenv doctor --replay-jobs)
+    - Bash(llmenv doctor)
+    - Bash(llmenv permissions suggest *)
+    - Bash(llmenv regenerate)
+    - Bash(llmenv task *)
+    - Read(/<CACHE_DIR>/agents/**)
+    - Read(/<CACHE_DIR>/commands/**)
+    - Read(/<CACHE_DIR>/hooks/**)
+    - Read(/<CACHE_DIR>/output-styles/**)
+    - Read(/<CACHE_DIR>/rules/**)
+    - Read(/<CACHE_DIR>/skills/**)
+  ask: []
+  deny:
+    - Read(./.env)
+    - "WebFetch(domain:internal.example.com)"
+    - "WebFetch(domain:other.example.com)"
+syncClaudeAiPlugins: false
+syncClaudeAiSkills: false

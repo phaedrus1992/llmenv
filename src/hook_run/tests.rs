@@ -90,6 +90,8 @@ const ALL_HOOK_EVENTS: &[&str] = &[
     "subagent_start",
     "subagent_task",
     "post_model_switch",
+    "permission_request",
+    "permission_denied",
 ];
 
 #[test]
@@ -473,7 +475,7 @@ fn all_hook_events_covers_every_variant() {
     }
     // `HookEvent` derives no variant count, so this guards the list
     // against a variant added to the enum but not to `from_str`.
-    assert_eq!(ALL_HOOK_EVENTS.len(), 16);
+    assert_eq!(ALL_HOOK_EVENTS.len(), 18);
 }
 
 // The gate is fed `AgentAdapter::name` (hyphenated), not `engine_id`

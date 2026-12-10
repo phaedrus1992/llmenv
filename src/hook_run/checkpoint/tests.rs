@@ -210,7 +210,7 @@ fn a_checkpoint_that_stays_after_its_job_finished_is_a_notice() {
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(
         notices.contains("its checkpoint stays")
-            && notices.contains(&format!("Fix: remove {}", stuck.display())),
+            && notices.contains(&format!("The file is {}", stuck.display())),
         "{notices}"
     );
 }
@@ -336,6 +336,20 @@ fn describe_names_kind_age_attempts_phase_and_log() {
         text,
         "consolidation started 2h 1m 40s ago, 3/3 attempts, phase started; log: /s/detached-hook.log"
     );
+}
+
+/// A start time later than now reads as clock skew, not as an age of zero, so a clock that stepped
+/// back is visible in `llmenv doctor` (#4043).
+#[test]
+fn describe_names_a_start_time_in_the_future_as_clock_skew() {
+    let mut c = cp(JobKind::Consolidation, 1);
+    c.started_at = 200;
+    let text = describe(&c, 100, Path::new("/s/detached-hook.log"));
+    assert!(
+        text.contains("started 1m 40s ahead of the current time (clock skew)"),
+        "{text}"
+    );
+    assert!(!text.contains("started 0s ago"), "{text}");
 }
 
 proptest! {

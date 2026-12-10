@@ -9,6 +9,7 @@ pub use llmenv_util::trace;
 pub(crate) mod pid_state;
 pub mod proxy;
 pub(crate) mod proxy_command;
+pub mod proxy_kill;
 pub mod proxy_ops;
 pub mod recall_deadline;
 pub mod resolve;

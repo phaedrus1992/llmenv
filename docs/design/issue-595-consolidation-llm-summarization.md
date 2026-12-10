@@ -80,7 +80,7 @@ of `src/consolidation/mod.rs`.
 - **Fail-soft everywhere:** consolidation runs post-session; a failure
   must never surface as a hook error to the engine. Catch, `tracing::warn`,
   return `Ok` with a diagnostic string — mirror the fail-soft policy in
-  `tests/hook_run_failsoft.rs`.
+  `tests/it/hook_run_failsoft.rs`.
 - **Output hygiene:** parse only bullet lines from the model output;
   discard prose/preamble; reject rules over ~500 chars (false
   generalization guard).

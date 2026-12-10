@@ -1,5 +1,6 @@
 //! Content-scope matching: one walk of the working directory for every content scope (#703).
 
+use super::unread_notice::{NAMED_FOLDERS, UnreadFolder};
 use llmenv_config::ContentScope;
 
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
@@ -12,7 +13,7 @@ fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
             }
             _ => "Fix: check the permissions of the working directory",
         };
-        llmenv_util::agent_notice::record_logged(format!(
+        super::unread_notice::show_once_per_day(format!(
             "llmenv: content scopes cannot read the working directory {}, so none of them match \
              ({err}). {fix}.",
             cwd.display()
@@ -75,6 +76,8 @@ pub fn matches_content_all<'a>(
     // The shallowest depth at which the walk could not read an entry. A scope whose `depth` limit
     // stops above the entries below that depth cannot have matched there, so it is not unknown.
     let mut shallowest_failure: Option<usize> = None;
+    let mut unread: Vec<UnreadFolder> = Vec::new();
+    let mut unread_total = 0usize;
     for entry in walker {
         if pending.is_empty() {
             break;
@@ -83,6 +86,16 @@ pub fn matches_content_all<'a>(
             Ok(entry) => entry,
             Err(e) => {
                 report_walk_error(&e, cwd);
+                unread_total += 1;
+                if unread.len() < NAMED_FOLDERS {
+                    unread.push(UnreadFolder {
+                        path: e.path().unwrap_or(cwd).to_path_buf(),
+                        reason: e
+                            .io_error()
+                            .map_or_else(|| e.to_string(), ToString::to_string),
+                        os_error: e.io_error().and_then(std::io::Error::raw_os_error),
+                    });
+                }
                 shallowest_failure =
                     Some(shallowest_failure.map_or(e.depth(), |d| d.min(e.depth())));
                 continue;
@@ -121,7 +134,12 @@ pub fn matches_content_all<'a>(
             .map(|(id, _, _)| *id)
             .collect()
     });
-    ContentMatches { matched, unknown }
+    ContentMatches {
+        matched,
+        unknown,
+        unread,
+        unread_total,
+    }
 }
 
 /// The result of one content walk: each scope is matched, unmatched, or unknown (#3330).
@@ -131,6 +149,10 @@ pub struct ContentMatches<'a> {
     pub matched: std::collections::BTreeSet<&'a str>,
     /// Scopes that did not match, while part of the tree could not be read.
     pub unknown: std::collections::BTreeSet<&'a str>,
+    /// The first folders that the walk could not read, with the reason of each (#4254).
+    pub unread: Vec<UnreadFolder>,
+    /// How many folders the walk could not read in all.
+    pub unread_total: usize,
 }
 
 #[cfg(test)]
@@ -277,6 +299,15 @@ mod tests {
         }
         assert_eq!(found.matched, BTreeSet::from(["rs"]));
         assert_eq!(found.unknown, BTreeSet::from(["md"]));
+        // #4254: the notice can name the folder and the error.
+        assert_eq!(found.unread_total, 1);
+        assert_eq!(found.unread.len(), 1);
+        assert_eq!(found.unread[0].path, locked);
+        assert!(
+            found.unread[0].reason.to_lowercase().contains("denied"),
+            "{:?}",
+            found.unread[0]
+        );
     }
 
     // #3330: an unreadable folder at depth 1 hides entries at depth 2 and below. A scope whose depth

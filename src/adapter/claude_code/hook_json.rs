@@ -22,6 +22,9 @@ pub(super) fn hook_handler_value(
             serde_json::Value::String("block".into()),
         );
     }
+    if let Some(seconds) = hook.handler.timeout {
+        m.insert("timeout".into(), serde_json::Value::from(seconds));
+    }
     if let Some(cmd) = resolved_command {
         m.insert("command".into(), serde_json::Value::String(cmd));
     }
@@ -41,27 +44,16 @@ pub(super) fn hook_handler_value(
     serde_json::Value::Object(m)
 }
 
-/// Whether the render writes `onFailure` for the hooks that set `on_failure`. Claude Code reads
-/// the key from 2.1.295 (#3101).
+/// Whether the render writes `onFailure` for the named hooks. Claude Code reads the key from
+/// 2.1.295 (#3101).
 ///
 /// - A known older version gets no key, and an error names the hooks that then fail open.
-/// - An unknown version gets the key, because the user asked the hook to fail closed. A warning
-///   says that the version was not read.
+/// - An unknown version gets the key, because the user asked the hook to fail closed. An error
+///   line says that the version was not read. The person sees the error on the render's stderr,
+///   and in the log; the agent does not, because a render is not a hook.
 ///
-/// `version` runs only when a hook sets `on_failure`, so a render with no such hook, such as each
-/// test render, never runs `claude --version`.
-pub(super) fn on_failure_allowed(
-    hooks: &[crate::config::Hook],
-    version: impl FnOnce() -> Option<String>,
-) -> bool {
-    let named: Vec<String> = hooks
-        .iter()
-        .filter(|h| h.handler.on_failure.is_some())
-        .map(|h| {
-            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
-            format!("{} ({})", h.event, what.unwrap_or("no command"))
-        })
-        .collect();
+/// `named` is empty when no hook asks for the key, and the version is not read then.
+fn write_on_failure_for(named: &[String], version: impl FnOnce() -> Option<String>) -> bool {
     if named.is_empty() {
         return false;
     }
@@ -72,7 +64,9 @@ pub(super) fn on_failure_allowed(
     {
         Some(true) => true,
         Some(false) => {
-            // The agent sees the drop too, because it changes what the hooks do (#3506).
+            // The person sees this on the render's stderr and in the log, because dropping the
+            // key changes what the hooks do (#3506). A render is not a hook, so the agent does
+            // not see it.
             crate::agent_notice::record_logged(format!(
                 "llmenv: the hooks {} set on_failure: block, but Claude Code {} does not read \
                  onFailure before 2.1.295, so llmenv leaves it out and these hooks fail open. Fix: \
@@ -96,6 +90,41 @@ pub(super) fn on_failure_allowed(
     }
 }
 
+/// Whether the render writes `onFailure` on the built-in /tmp guard (#4062).
+///
+/// Only a version known to read the key gets it. An unknown version may be older than 2.1.295,
+/// and that engine may refuse the settings file, which would drop every llmenv hook. The guard
+/// then fails open, as it does on Crush, and one notice names the reason and the fix.
+pub(super) fn builtin_on_failure_allowed(version: Option<&str>) -> bool {
+    let allowed = version.and_then(super::version::supports_on_failure) == Some(true);
+    if !allowed {
+        crate::agent_notice::record_logged(format!(
+            "llmenv: the /tmp guard does not block a call when its command cannot start, because \
+             Claude Code {} does not read onFailure before 2.1.295. Fix: upgrade Claude Code, \
+             then run `llmenv regenerate`.",
+            version.unwrap_or("(version not read)")
+        ));
+    }
+    allowed
+}
+
+/// Whether the render writes `onFailure` for the named hooks of the manifest. See
+/// [`write_on_failure_for`].
+pub(super) fn on_failure_allowed(
+    hooks: &[crate::config::Hook],
+    version: impl FnOnce() -> Option<String>,
+) -> bool {
+    let named: Vec<String> = hooks
+        .iter()
+        .filter(|h| h.handler.on_failure.is_some())
+        .map(|h| {
+            let what = h.handler.command.as_deref().or(h.handler.tool.as_deref());
+            format!("{} ({})", h.event, what.unwrap_or("no command"))
+        })
+        .collect();
+    write_on_failure_for(&named, version)
+}
+
 #[cfg(test)]
 #[expect(
     clippy::unwrap_used,
@@ -114,6 +143,7 @@ mod tests {
                 command: Some("guard.sh".into()),
                 tool: None,
                 on_failure,
+                timeout: None,
             },
             bundle_origin: None,
         }
@@ -243,5 +273,52 @@ mod tests {
             proptest::prop_assert_eq!(object.get("tool").and_then(|v| v.as_str()), tool.as_deref());
             proptest::prop_assert_eq!(object.contains_key("onFailure"), write && block && is_command);
         }
+    }
+
+    /// #3931: every key of a handler reaches the generated entry, so a key that the config
+    /// accepts is never dropped without a word. Add a key to `HookHandler`, and this test names
+    /// the entry key that must carry it.
+    #[test]
+    fn every_handler_key_reaches_the_generated_entry() {
+        let full = Hook {
+            event: "PreToolUse".into(),
+            matcher: Some("Bash".into()),
+            handler: HookHandler {
+                kind: HookHandlerKind::Command,
+                command: Some("guard.sh".into()),
+                tool: None,
+                on_failure: Some(HookOnFailure::Block),
+                timeout: Some(10),
+            },
+            bundle_origin: None,
+        };
+        let value = hook_handler_value(&full, Some("guard.sh".into()), true);
+        assert_eq!(value["type"], "command", "{value}");
+        assert_eq!(value["command"], "guard.sh", "{value}");
+        assert_eq!(value["onFailure"], "block", "{value}");
+        assert_eq!(value["timeout"], 10, "{value}");
+
+        let tool = Hook {
+            handler: HookHandler {
+                kind: HookHandlerKind::McpTool,
+                command: None,
+                tool: Some("srv:check".into()),
+                on_failure: None,
+                timeout: Some(7),
+            },
+            ..full
+        };
+        let value = hook_handler_value(&tool, None, true);
+        assert_eq!(value["type"], "mcp_tool", "{value}");
+        assert_eq!(value["tool"], "srv:check", "{value}");
+        assert_eq!(value["timeout"], 7, "{value}");
+    }
+
+    /// #3931: a handler with no timeout writes no `timeout` key, so the engine default holds and a
+    /// re-render does not see a changed entry.
+    #[test]
+    fn a_handler_without_a_timeout_writes_no_key() {
+        let value = hook_handler_value(&hook(None), Some("guard.sh".into()), true);
+        assert!(value.get("timeout").is_none(), "{value}");
     }
 }

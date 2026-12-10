@@ -13,6 +13,7 @@ mod autocompact;
 mod background;
 pub(super) mod cache_gc;
 mod cbm_index;
+mod claude_config_dir;
 mod dependent_tools;
 use dependent_tools::run_doctor_dependent_tools;
 mod hook_command;
@@ -26,10 +27,10 @@ mod marketplace_pins;
 mod mcp_text;
 mod network;
 mod opencode;
-pub(super) use opencode::claude_only_colon_permission_patterns;
+pub(super) mod permission_hits;
 mod task_text;
 mod token_env;
-use token_env::effective_token_efficiency_var;
+use token_env::{bash_output_check, effective_token_efficiency_var, prompt_cache_check};
 mod icm_server;
 use icm_server::{ICM_SERVER_MIN, icm_version_verdict};
 mod recall_health;
@@ -69,80 +70,6 @@ fn print_check((level, text): (CheckLevel, String), pass: &str, warn: &str, info
         CheckLevel::Info => info,
     };
     eprintln!("{prefix} {text}");
-}
-
-/// Claude Code ignores `BASH_MAX_OUTPUT_LENGTH` while the `bashOutputMaxChars` setting is set,
-/// so the setting decides the result when it is present (#2145).
-fn bash_output_check(
-    bash_output_max_chars: Option<&serde_yaml::Value>,
-    bash_max_output_length: Option<String>,
-) -> (CheckLevel, String) {
-    if let Some(value) = bash_output_max_chars {
-        return match value.as_u64() {
-            Some(n) => (
-                CheckLevel::Pass,
-                format!(
-                    "bashOutputMaxChars={n} (BASH_MAX_OUTPUT_LENGTH is ignored while it is set)"
-                ),
-            ),
-            None => (
-                CheckLevel::Warn,
-                format!(
-                    "bashOutputMaxChars must be a non-negative integer, got {}",
-                    serde_yaml::to_string(value).unwrap_or_default().trim()
-                ),
-            ),
-        };
-    }
-    match bash_max_output_length.map(|v| v.parse::<u64>()) {
-        Some(Ok(n)) => (CheckLevel::Pass, format!("BASH_MAX_OUTPUT_LENGTH={n}")),
-        Some(Err(_)) => (
-            CheckLevel::Warn,
-            "BASH_MAX_OUTPUT_LENGTH has invalid (non-numeric) value".to_string(),
-        ),
-        None => (
-            CheckLevel::Warn,
-            "BASH_MAX_OUTPUT_LENGTH not set (recommend 10000)".to_string(),
-        ),
-    }
-}
-
-/// Subscription plans get the 1-hour cache TTL on the main conversation without any variable,
-/// and `CLAUDE_CODE_PROMPT_CACHE_TTL` takes precedence over `ENABLE_PROMPT_CACHING_1H` (#2145).
-fn prompt_cache_check(enable_1h: Option<String>, ttl: Option<String>) -> (CheckLevel, String) {
-    if let Some(ttl) = ttl {
-        return if ttl.eq_ignore_ascii_case("1h") {
-            (
-                CheckLevel::Pass,
-                "CLAUDE_CODE_PROMPT_CACHE_TTL=1h (1h cache TTL enabled)".to_string(),
-            )
-        } else {
-            (
-                CheckLevel::Warn,
-                format!(
-                    "CLAUDE_CODE_PROMPT_CACHE_TTL={ttl} overrides ENABLE_PROMPT_CACHING_1H; set \
-                     it to 1h for the 1-hour cache TTL"
-                ),
-            )
-        };
-    }
-    match enable_1h {
-        Some(v) if v.eq_ignore_ascii_case("true") || v == "1" => (
-            CheckLevel::Pass,
-            "ENABLE_PROMPT_CACHING_1H=true (1h cache TTL enabled)".to_string(),
-        ),
-        Some(_) => (
-            CheckLevel::Warn,
-            "ENABLE_PROMPT_CACHING_1H has unexpected value (recommend true)".to_string(),
-        ),
-        None => (
-            CheckLevel::Info,
-            "prompt cache TTL not set: subscription plans get 1h on the main conversation \
-             automatically; API-key and cloud-provider users can set \
-             CLAUDE_CODE_PROMPT_CACHE_TTL=1h"
-                .to_string(),
-        ),
-    }
 }
 
 fn run_doctor_token_efficiency(
@@ -825,7 +752,7 @@ impl UnknownToolRule {
 ///
 /// Takes merged `capabilities` so a bad rule contributed by a `bundle.yaml` is
 /// covered too.
-pub(super) fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
+fn unknown_neutral_tools(capabilities: &Capabilities) -> Vec<UnknownToolRule> {
     let perms = &capabilities.permissions;
     let mut seen = std::collections::BTreeSet::new();
     [&perms.allow, &perms.ask, &perms.deny]
@@ -1151,7 +1078,7 @@ pub(super) fn run_doctor(
     // Check that config parses
     eprintln!("{pass} Config is valid YAML");
 
-    super::warn_unknown_config_keys(&config_path, &warn);
+    super::warn_unknown_config_keys(&config_path, &config, &warn);
 
     // Structural validation: bundle directories, marketplace references, permission grants
     let config_dir = paths::config_dir()?;
@@ -1708,6 +1635,13 @@ pub(super) fn run_doctor(
         }
     }
 
+    if let Some(check) = claude_config_dir::config_dir_version_check(
+        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        crate::adapter::claude_code::version::detected().as_deref(),
+    ) {
+        print_check(check, &pass, &warn, &super::doctor_info(use_color));
+    }
+
     run_doctor_token_efficiency(
         use_color,
         &pass,
@@ -1737,7 +1671,7 @@ pub(super) fn run_doctor(
     session_log_path::run_doctor_session_log_path(use_color, &config);
     match crate::paths::state_dir() {
         Ok(state_dir) => {
-            background::run_doctor_checkpoints(use_color, &state_dir);
+            background::run_doctor_checkpoints(use_color, &state_dir, &config);
             recall_health::run_doctor_recall_health(use_color, &state_dir);
         }
         Err(e) => eprintln!(
@@ -1804,6 +1738,7 @@ fn engine_lifecycle_hooks(
     let mut hooks = crate::adapter::lifecycle_hook_registrations(manifest);
     if engine == "claude_code" {
         hooks.extend(crate::adapter::model_switch_hook_registrations());
+        hooks.extend(crate::adapter::permission_hook_registrations());
         hooks.extend(crate::adapter::adaptive_recall_hook_registrations(manifest));
     }
     hooks
@@ -1817,7 +1752,7 @@ fn engine_lifecycle_hooks(
     clippy::unreachable
 )]
 mod tests {
-    use super::opencode::ColonPrefixRule;
+    use super::opencode::{ColonPrefixRule, claude_only_colon_permission_patterns};
     use super::*;
     use crate::config::{
         Bundle, Capabilities, Features, Hook, Marketplace, Memory, NativePermissionRules,
@@ -3010,6 +2945,7 @@ mod tests {
                 command: Some("echo hi".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

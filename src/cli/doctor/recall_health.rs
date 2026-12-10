@@ -11,7 +11,11 @@ const STALE_AFTER_SECS: i64 = 24 * 60 * 60;
 
 /// The age of a call made at `at`, seen at `now`, in the largest whole unit.
 fn age(at: i64, now: i64) -> String {
-    let secs = now.saturating_sub(at).max(0);
+    // A time later than now is clock skew, not an age of zero (#4043).
+    if at > now {
+        return format!("{} s from now (clock skew)", at.saturating_sub(now));
+    }
+    let secs = now.saturating_sub(at);
     match secs {
         0..60 => format!("{secs} s ago"),
         60..3600 => format!("{} min ago", secs / 60),
@@ -200,9 +204,18 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn age_names_the_unit_of_the_clamped_elapsed_time(at: i64, now: i64) {
-            let secs = i128::from(now).saturating_sub(i128::from(at)).max(0);
+        fn age_names_the_unit_or_the_clock_skew(at: i64, now: i64) {
             let text = age(at, now);
+            if at > now {
+                // A time later than now is named, not clamped to an age of zero (#4043).
+                proptest::prop_assert!(
+                    text.ends_with("(clock skew)"),
+                    "{} for {at} seen at {now}",
+                    text
+                );
+                return Ok(());
+            }
+            let secs = i128::from(now) - i128::from(at);
             let unit = match secs {
                 0..60 => " s ago",
                 60..3600 => " min ago",
@@ -216,7 +229,7 @@ mod tests {
     #[test]
     fn age_uses_the_largest_whole_unit_and_never_goes_negative() {
         assert_eq!(age(NOW, NOW), "0 s ago");
-        assert_eq!(age(NOW + 5, NOW), "0 s ago");
+        assert_eq!(age(NOW + 5, NOW), "5 s from now (clock skew)");
         assert_eq!(age(NOW - 59, NOW), "59 s ago");
         assert_eq!(age(NOW - 3599, NOW), "59 min ago");
         assert_eq!(age(NOW - 86_399, NOW), "23 h ago");

@@ -1,4 +1,7 @@
-//! The value of a token-efficiency env var that Claude Code sees (#2643).
+//! The value of a token-efficiency env var that Claude Code sees (#2643), and the checks on the
+//! env vars that tune Claude Code's output and cache.
+
+use super::CheckLevel;
 
 /// Effective value of a token-efficiency env var: the process environment
 /// wins if set (matches what Claude Code will actually see if it inherited
@@ -37,6 +40,83 @@ fn effective_from_read(
             );
             None
         }
+    }
+}
+
+/// Claude Code ignores `BASH_MAX_OUTPUT_LENGTH` while the `bashOutputMaxChars` setting is set,
+/// so the setting decides the result when it is present (#2145).
+pub(super) fn bash_output_check(
+    bash_output_max_chars: Option<&serde_yaml::Value>,
+    bash_max_output_length: Option<String>,
+) -> (CheckLevel, String) {
+    if let Some(value) = bash_output_max_chars {
+        return match value.as_u64() {
+            Some(n) => (
+                CheckLevel::Pass,
+                format!(
+                    "bashOutputMaxChars={n} (BASH_MAX_OUTPUT_LENGTH is ignored while it is set)"
+                ),
+            ),
+            None => (
+                CheckLevel::Warn,
+                format!(
+                    "bashOutputMaxChars must be a non-negative integer, got {}",
+                    serde_yaml::to_string(value).unwrap_or_default().trim()
+                ),
+            ),
+        };
+    }
+    match bash_max_output_length.map(|v| v.parse::<u64>()) {
+        Some(Ok(n)) => (CheckLevel::Pass, format!("BASH_MAX_OUTPUT_LENGTH={n}")),
+        Some(Err(_)) => (
+            CheckLevel::Warn,
+            "BASH_MAX_OUTPUT_LENGTH has invalid (non-numeric) value".to_string(),
+        ),
+        None => (
+            CheckLevel::Warn,
+            "BASH_MAX_OUTPUT_LENGTH not set (recommend 10000)".to_string(),
+        ),
+    }
+}
+
+/// Subscription plans get the 1-hour cache TTL on the main conversation without any variable,
+/// and `CLAUDE_CODE_PROMPT_CACHE_TTL` takes precedence over `ENABLE_PROMPT_CACHING_1H` (#2145).
+pub(super) fn prompt_cache_check(
+    enable_1h: Option<String>,
+    ttl: Option<String>,
+) -> (CheckLevel, String) {
+    if let Some(ttl) = ttl {
+        return if ttl.eq_ignore_ascii_case("1h") {
+            (
+                CheckLevel::Pass,
+                "CLAUDE_CODE_PROMPT_CACHE_TTL=1h (1h cache TTL enabled)".to_string(),
+            )
+        } else {
+            (
+                CheckLevel::Warn,
+                format!(
+                    "CLAUDE_CODE_PROMPT_CACHE_TTL={ttl} overrides ENABLE_PROMPT_CACHING_1H; set \
+                     it to 1h for the 1-hour cache TTL"
+                ),
+            )
+        };
+    }
+    match enable_1h {
+        Some(v) if v.eq_ignore_ascii_case("true") || v == "1" => (
+            CheckLevel::Pass,
+            "ENABLE_PROMPT_CACHING_1H=true (1h cache TTL enabled)".to_string(),
+        ),
+        Some(_) => (
+            CheckLevel::Warn,
+            "ENABLE_PROMPT_CACHING_1H has unexpected value (recommend true)".to_string(),
+        ),
+        None => (
+            CheckLevel::Info,
+            "prompt cache TTL not set: subscription plans get 1h on the main conversation \
+             automatically; API-key and cloud-provider users can set \
+             CLAUDE_CODE_PROMPT_CACHE_TTL=1h"
+                .to_string(),
+        ),
     }
 }
 

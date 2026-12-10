@@ -19,6 +19,7 @@ use llmenv_mcp::resolve::ResolvedKind;
 pub struct OpencodeAdapter;
 
 mod hook_bridge;
+mod hook_entries;
 mod models;
 mod permissions;
 mod plugin_parse;
@@ -218,6 +219,9 @@ struct PluginHookEntry {
     #[serde(rename = "type")]
     kind: Option<String>,
     command: Option<String>,
+    /// Seconds, as in a Claude Code `hooks.json`. Read as a raw value, so a bad one drops the
+    /// timeout of one hook and not the whole manifest.
+    timeout: Option<serde_json::Value>,
 }
 
 impl AgentAdapter for OpencodeAdapter {
@@ -552,7 +556,7 @@ impl AgentAdapter for OpencodeAdapter {
         owned.extend(plugin_skill_paths);
 
         // 5. Validate skills (frontmatter + hardcoded-path scan).
-        crate::adapter::skills::validate_skills(out)?;
+        crate::adapter::skills::validate_written_skills(out, &owned)?;
 
         // 6. Build opencode.json with what we have so far
         // 7. MCP servers
@@ -3232,6 +3236,7 @@ mod tests {
                 command: None,
                 tool: Some("x".into()),
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }];
@@ -3255,6 +3260,7 @@ mod tests {
                 command: Some("echo hello".into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: Some(PathBuf::from("/bundles/foo")),
         }];

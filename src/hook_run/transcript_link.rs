@@ -153,21 +153,30 @@ const STALE_PENDING_SECS: i64 = 60;
 /// sent to the ICM transcript while it stands (#2834).
 pub(super) fn note_pending(since: i64, now: i64) {
     // A marker from the future reads as stale, as in every other age check (#3889).
-    let age = now.saturating_sub(since).max(0);
+    let pending = pending_phrase(since, now);
     if crate::util::ttl::is_within(since, now, STALE_PENDING_SECS) {
-        tracing::debug!("ICM transcript start pending for {age} s; event not logged");
+        tracing::debug!("ICM transcript start pending {pending}; event not logged");
         return;
     }
-    error!("ICM transcript link pending for {age} s; events are not logged to the transcript");
+    error!("ICM transcript link pending {pending}; events are not logged to the transcript");
     crate::agent_notice::record(notice::problem_notice(
         &format!(
-            "the ICM transcript link for this session has been pending for {age} s, so events are \
+            "the ICM transcript link for this session has been pending {pending}, so events are \
              not sent to the ICM transcript. A hook that stopped during the start leaves this \
              marker. It expires 10 minutes after it was written, and the next session start tries \
              again"
         ),
         "run `llmenv doctor` to check the memory server.",
     ));
+}
+
+/// How long the marker has stood, for the text after "pending". A marker written at a time later
+/// than now is named as such, because an age of zero contradicts the expiry (#4043).
+fn pending_phrase(since: i64, now: i64) -> String {
+    if since > now {
+        return "since a time later than now (check the system clock)".to_string();
+    }
+    format!("for {} s", now.saturating_sub(since))
 }
 
 /// Decide whether a recorded transcript id still serves this session. `Some` keeps the link.
@@ -205,7 +214,25 @@ async fn cached_transcript_id(
 
 #[cfg(test)]
 mod tests {
-    use super::{STALE_PENDING_SECS, note_pending};
+    use super::{STALE_PENDING_SECS, note_pending, pending_phrase};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// A marker at or before now reads as an age, and a later one names the skew, never an
+        /// age of zero that contradicts the expiry (#4043).
+        #[test]
+        fn pending_phrase_names_the_age_or_the_skew(since: i64, now: i64) {
+            let text = pending_phrase(since, now);
+            if since <= now {
+                // The gap saturates at the largest i64, as the subtraction does in production.
+                let secs = (i128::from(now) - i128::from(since)).min(i128::from(i64::MAX));
+                prop_assert_eq!(text, format!("for {secs} s"));
+            } else {
+                prop_assert_eq!(&text, "since a time later than now (check the system clock)");
+                prop_assert!(!text.contains("for 0 s"), "{}", text);
+            }
+        }
+    }
 
     #[test]
     fn only_a_stale_pending_link_is_noticed() {
@@ -217,10 +244,15 @@ mod tests {
         assert!(notices.contains("pending for 60 s"), "{notices}");
     }
 
+    /// A marker from the future still reads as stale (#3889), and its text names the skew instead
+    /// of showing an age of zero, which contradicts the expiry (#4043).
     #[test]
     fn a_pending_link_stamped_in_the_future_is_noticed_as_stale() {
         note_pending(90_000, 80_000);
         let notices = crate::agent_notice::current().unwrap_or_default();
-        assert!(notices.contains("pending for 0 s"), "{notices}");
+        assert!(
+            notices.contains("pending since a time later than now"),
+            "{notices}"
+        );
     }
 }

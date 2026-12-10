@@ -38,7 +38,7 @@ Two additions to the merge layer:
    roles).
 3. Implement; keep functions ≤100 lines / complexity ≤8 (split helpers if
    needed, as `resolve_env` likely already demonstrates).
-4. Run the merge suites: `cargo test --test merge --test merge_proptest`
+4. Run the merge suites: `cargo nextest run -E 'test(/^(merge|merge_proptest)::/)'`
    plus the full workspace suite.
 5. `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`.
 

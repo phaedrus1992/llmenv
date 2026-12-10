@@ -325,7 +325,7 @@ impl AgentAdapter for CodexAdapter {
         owned.extend(super::llmenv_skill::materialize_llmenv_skill(
             out, manifest,
         )?);
-        super::skills::validate_skills(out)?;
+        super::skills::validate_written_skills(out, &owned)?;
 
         let skills_config = render_skills_config(out)?;
         if !skills_config.is_empty() {
@@ -1299,6 +1299,7 @@ mod tests {
                 command: Some(command.into()),
                 tool: None,
                 on_failure: None,
+                timeout: None,
             },
             bundle_origin: None,
         }

@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use llmenv_util::bounded_lock::{LockWaitError, lock_exclusive_within};
+
 /// Size at which the active file rotates. Each line is one hook event, so the cap bounds how
 /// much busy hooks add to one file (#2816).
 pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -79,7 +81,7 @@ const LOCK_SUFFIX: &str = ".rotate.lock";
 
 /// A hook must not stall on a stuck rotation, so the lock gives up after about 500 ms. The
 /// append then goes to the active file, and the next append tries the rotation again.
-const LOCK_ATTEMPTS: u32 = 50;
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Take the rotation lock beside `path`. A rotation holds it only for a few renames, so a short
@@ -98,20 +100,17 @@ pub(super) fn rotation_lock(path: &Path) -> std::io::Result<std::fs::File> {
         opts.mode(0o600);
     }
     let file = crate::paths::refuse_symlink(&mut opts).open(path.with_file_name(name))?;
-    for _ in 0..LOCK_ATTEMPTS {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
-            Err(std::fs::TryLockError::Error(e)) => return Err(e),
-        }
+    match lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL).1 {
+        Ok(()) => Ok(file),
+        Err(LockWaitError::Io(e)) => Err(e),
+        Err(LockWaitError::StillHeld) => Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            format!(
+                "the session log rotation lock beside {} stays busy",
+                path.display()
+            ),
+        )),
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::WouldBlock,
-        format!(
-            "the session log rotation lock beside {} stays busy",
-            path.display()
-        ),
-    ))
 }
 
 /// The first line of a file that follows a rotation. It names the file the old lines moved to.

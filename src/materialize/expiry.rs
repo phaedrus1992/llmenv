@@ -9,6 +9,11 @@ use std::time::{Duration, SystemTime};
 /// timestamp can put a write slightly ahead of the clock read.
 pub(crate) const CLOCK_SKEW_TOLERANCE: Duration = Duration::from_secs(5);
 
+/// An mtime this far ahead of the clock is not a clock that stepped back. A snapshot restore or a
+/// bad clock step is a matter of hours or days, so a file stamped a month ahead is stale by any
+/// rule, and the cleanup removes it (#4132). A smaller gap is kept, as before (#2860).
+const FAR_FUTURE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// When an entry counts as expired, and which timestamp measures the age of its files (#3195).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AgeRule {
@@ -54,7 +59,8 @@ pub(crate) fn skew_was_reported(path: &Path) -> bool {
 ///
 /// An mtime in the future is kept. It stays kept until the clock passes it, and then its age is
 /// measured normally. A clock that moved backward must not delete live data, and the `state/tmp`
-/// sweep keeps such an entry too (#2860).
+/// sweep keeps such an entry too (#2860). A tree scan leaves a far-future stamp out before it
+/// reaches this check (#4132), so a far-future file cannot pin its folder.
 ///
 /// `now` is the only clock of the verdict, so a gate and the sweep that follows agree (#3374).
 /// `now` is read once before a walk, so a write made during the walk can be ahead of it. Such an
@@ -72,6 +78,40 @@ pub(crate) fn is_expired(
             report_future_mtime(path, ahead);
             false
         }
+    }
+}
+
+/// Whether `stamp` is more than [`FAR_FUTURE`] ahead of the wall clock. A walk that takes the
+/// newest stamp of a tree leaves such a stamp out, so one file from the year 2096 cannot keep the
+/// whole tree alive, and a fresh file beside it still counts (#4132).
+pub(crate) fn is_far_future(stamp: SystemTime) -> bool {
+    is_far_future_at(SystemTime::now(), stamp)
+}
+
+/// [`is_far_future`] against the clock `now` that the caller already holds, so a judgement that
+/// takes its own `now` uses one clock throughout (#4227).
+pub(crate) fn is_far_future_at(now: SystemTime, stamp: SystemTime) -> bool {
+    stamp
+        .duration_since(now)
+        .is_ok_and(|ahead| ahead > FAR_FUTURE)
+}
+
+/// Log that a scan of the tree at `root` left out `count` stamps that are more than [`FAR_FUTURE`]
+/// ahead of the clock. `first` is the path of the first one and `ahead` is how far ahead it is.
+/// It is logged once for each tree and process, because a cache folder is scanned twice, once for
+/// its gate and once for the sweep (#4132).
+pub(crate) fn report_far_future(root: &Path, count: usize, first: &Path, ahead: Duration) {
+    if first_skew_report(root) {
+        tracing::error!(
+            skew_secs = ahead.as_secs(),
+            "clock skew: {count} files under {} have a modification time more than {} days in the \
+             future, so the cleanup leaves them out and judges the folder by its other files. The \
+             first is {}, {} days ahead.",
+            root.display(),
+            FAR_FUTURE.as_secs() / 86_400,
+            first.display(),
+            ahead.as_secs() / 86_400
+        );
     }
 }
 
@@ -139,6 +179,14 @@ mod tests {
         let now = std::time::UNIX_EPOCH + Duration::from_secs(1_000);
         let mtime = std::time::UNIX_EPOCH + Duration::from_secs(2_000);
         assert!(!is_expired(now, mtime, OLDER_THAN, Path::new("/ahead")));
+    }
+
+    #[test]
+    fn a_stamp_is_far_in_the_future_only_past_the_limit() {
+        let now = SystemTime::now();
+        assert!(is_far_future(now + FAR_FUTURE + Duration::from_secs(60)));
+        assert!(!is_far_future(now + Duration::from_secs(86_400)));
+        assert!(!is_far_future(now - Duration::from_secs(86_400)));
     }
 
     #[test]
