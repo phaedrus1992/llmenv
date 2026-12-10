@@ -123,6 +123,25 @@ pub(crate) fn clear_pending_at(path: &Path, claude_session_id: &str) -> anyhow::
     Ok(())
 }
 
+/// Remove every link whose value is the ICM transcript `icm_session_id`. ICM answered that this id
+/// does not exist, so no session may keep it. Otherwise each later event fails the same way (#4304).
+///
+/// Returns the number of links removed.
+///
+/// # Errors
+/// The lock cannot be taken, or the map cannot be read or written.
+pub(crate) fn forget_icm_session_at(path: &Path, icm_session_id: &str) -> anyhow::Result<usize> {
+    let _lock = lock_map(path)?;
+    let mut map = load_for_write(path)?;
+    let before = map.len();
+    map.retain(|_, value| value != icm_session_id);
+    let removed = before.saturating_sub(map.len());
+    if removed > 0 {
+        write_owner_only_atomic(path, serde_json::to_string(&map)?.as_bytes())?;
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -153,6 +172,33 @@ mod tests {
         assert_eq!(
             classify(Some("icm-1"), 1000),
             Link::Linked("icm-1".to_owned())
+        );
+    }
+
+    /// Every session that links a dead transcript loses the link, and no other link moves (#4304).
+    #[test]
+    fn forgetting_a_dead_transcript_removes_each_link_to_it() {
+        let (_dir, path) = map_path();
+        record_session_at(&path, "c1", "ok:dead").unwrap();
+        record_session_at(&path, "c2", "ok:dead").unwrap();
+        record_session_at(&path, "c3", "icm-live").unwrap();
+        assert_eq!(forget_icm_session_at(&path, "ok:dead").unwrap(), 2);
+        assert_eq!(link_at(&path, "c1", 1000).unwrap(), Link::Missing);
+        assert_eq!(link_at(&path, "c2", 1000).unwrap(), Link::Missing);
+        assert_eq!(
+            link_at(&path, "c3", 1000).unwrap(),
+            Link::Linked("icm-live".to_owned())
+        );
+    }
+
+    #[test]
+    fn forgetting_an_id_with_no_link_removes_nothing() {
+        let (_dir, path) = map_path();
+        record_session_at(&path, "c1", "icm-live").unwrap();
+        assert_eq!(forget_icm_session_at(&path, "ok:dead").unwrap(), 0);
+        assert_eq!(
+            link_at(&path, "c1", 1000).unwrap(),
+            Link::Linked("icm-live".to_owned())
         );
     }
 
@@ -254,6 +300,29 @@ mod tests {
             let mut after = load_at(&path).unwrap();
             after.remove("new-session-0");
             prop_assert_eq!(after, before);
+        }
+
+        /// After the call no value equals the id, the count is the number of links that held it,
+        /// every other pair is unchanged, and a second call removes nothing (#4304).
+        #[test]
+        fn forgetting_an_id_removes_exactly_its_links(
+            pairs in prop::collection::btree_map("[a-z]{1,8}", "icm-[a-z0-9]{1,3}", 0..8),
+            target in "icm-[a-z0-9]{1,3}",
+        ) {
+            let (_dir, path) = map_path();
+            for (claude, icm) in &pairs {
+                record_session_at(&path, claude, icm).unwrap();
+            }
+            let before = load_at(&path).unwrap();
+            let expected = before.values().filter(|value| **value == target).count();
+
+            prop_assert_eq!(forget_icm_session_at(&path, &target).unwrap(), expected);
+
+            let after = load_at(&path).unwrap();
+            let kept: std::collections::BTreeMap<String, String> =
+                before.into_iter().filter(|(_, value)| *value != target).collect();
+            prop_assert_eq!(after, kept);
+            prop_assert_eq!(forget_icm_session_at(&path, &target).unwrap(), 0);
         }
     }
 }

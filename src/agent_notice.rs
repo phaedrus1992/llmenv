@@ -206,8 +206,14 @@ static JOB_NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 /// Record a job's own fixed notice for its failure, so `record_detached_job_failure` adds none.
 pub(crate) fn record_job_notice_with_cause(notice: &str, cause: &dyn std::fmt::Display) {
-    JOB_NOTICED.store(true, std::sync::atomic::Ordering::SeqCst);
+    mark_job_noticed();
     record_fixed_with_cause(notice, cause);
+}
+
+/// Mark that a job's failure already has its notice, which an earlier event of the same outage
+/// recorded. `record_detached_job_failure` then adds none.
+pub(crate) fn mark_job_noticed() {
+    JOB_NOTICED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Drop the notices that contain `text`, so a test sees only the notices of its own run.
