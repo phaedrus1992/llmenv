@@ -20,6 +20,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+## [3.15.0] - 2026-12-11
+
+3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.
+It also makes config validation stricter, so a few configs that loaded before now stop with an error that names the key.
+
+**Breaking changes.**
+A config with an MCP server key that its transport drops, or with an unknown key on a hook or handler, no longer loads, and the error names the key (#4228, #3931).
+An MCP or LSP `env` value for Crush is escaped, so a `$VAR` in it stays literal (#2989).
+
+**Tmp guard.**
+A tool call that writes under `/tmp`, `/var/tmp`, or `/dev/shm` is denied, and the message names `$TMPDIR` (#4045, #4061, #4062, #4057).
+The guard reads nested shells, launchers such as `trap`, `su -c`, and `ssh`, comments, and heredocs (#4353).
+
+**Permissions.**
+llmenv renders allow rules for its skill scripts, its content folders, and its own `llmenv` commands (#4258, #4286).
+`llmenv permissions suggest` reports the calls that prompted or were refused, and it proposes a narrow rule where one is safe (#4286).
+Three new `capabilities.permissions` booleans render the Claude Code settings of the same name (#3738, #3356).
+
+**Tasks.**
+`llmenv task` takes several items in one call, and `done --next` starts the next queued task (#3901).
+`cache.task_retention` closes tasks and sessions that nobody updates, and an abandoned session keeps its tasks (#4253).
+
+**Memory server and background jobs.**
+A write breaker and a recall breaker keep a slow memory server from losing transcripts or stalling hooks (#4338, #3896, #3899, #4023, #4022).
+Detached jobs lock their checkpoints, give one notice for many failures, and name the part that failed (#4040, #3913, #4217, #4233, #4182).
+`llmenv doctor --replay-jobs` runs the jobs that gave up again (#4266).
+
+**Config validation.**
+`llmenv validate` and `llmenv doctor` warn about an unknown key in a config section and about an MCP server key that its transport drops (#4228).
+`llmenv doctor` and `llmenv export` warn when a permission setting that only Claude Code applies is set and opencode or Crush is active (#4270, #3738).
+
+**Cache and clean.**
+`state/tmp` has its own retention, `cache.tmp_retention_hours`, and `llmenv clean --tmp-older-than` sets it for one run (#4046).
+A file or folder that is unreadable, or stamped far in the future, no longer keeps a whole tree for ever (#4227, #4132, #4200, #4238, #4225).
+
 ### Added
 
 - Add `llmenv consolidate --dry-run --input <file.jsonl>`, which runs the consolidation prompt and backend on fixed summaries and prints one JSON result for each case, with no ICM recall or store. It lets an eval measure the model, the output cap and the timeout. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#consolidate). [feat:cli] [#4306]
@@ -39,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Keep a `state/tmp` entry for its own time, set by `cache.tmp_retention_hours` (default 168). `cache_retention_hours` no longer changes its time, but a `null` `cache_retention_hours` still turns the sweep off. Add `llmenv clean --tmp-older-than <duration>` to set the time for one run, and show the age of each entry in `--dry-run`. See [the clean command](https://phaedrus1992.github.io/llmenv/docs/commands). [feat:doctor] [#4046]
 
-- Deny a Bash, Monitor, Write, Edit, MultiEdit, or NotebookEdit call that writes under `/tmp`, `/var/tmp`, or `/dev/shm`, and name `$TMPDIR` as the fix, in every Claude Code, opencode, and Crush session. A read of `/tmp` is allowed. The new `llmenv tmp-guard` command does it. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4045]
+- Deny a Bash, Monitor, Write, Edit, MultiEdit, or NotebookEdit call that writes under `/tmp`, `/var/tmp`, or `/dev/shm`, and name `$TMPDIR` as the fix, in every Claude Code, opencode, and Crush session. A read of `/tmp` is allowed. The new `llmenv tmp-guard` command does it. It reads the commands of nested shells, of launchers such as `trap`, `su -c`, and `ssh`, and of text piped to a shell, and it skips comments and heredoc bodies. See [the tmp-guard command](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [feat:hook] [#4045]
 - Warn in `llmenv doctor` when `CLAUDE_CONFIG_DIR` is set and Claude Code is older than 2.1.334, because `/memory` and `/statusline` ignore the variable before that release. An unreadable Claude Code version gives an info line, not a warning. [fix:doctor] [#4188]
 - Add `session_log.transcript.queue: true` to write transcript records to a local queue and record them with one detached drainer, paced, instead of one detached process for each event. A failed record stays queued. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#session_log). [feat:mcp] [#4035]
 - Record the Claude Code `PermissionRequest` and `PermissionDenied` events in the session log: the tool, the permission mode, the outcome, and the program of a command (with its subcommand or script path for a known program) or the path of a file tool, never the other arguments. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#hook-run). [feat:hook] [#4286]
@@ -48,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Escape the Crush MCP and LSP `env` values, as the top-level `env` already does, so a `$(...)` in a bundle value no longer runs when Crush starts. An MCP `env` value that relied on `$VAR` expansion now stays literal. [fix:crush] [#2989]
+- **BREAKING:** Escape the Crush MCP and LSP `env` values, as the top-level `env` already does, so a `$(...)` in a bundle value no longer runs when Crush starts. An MCP `env` value that relied on `$VAR` expansion now stays literal. [fix:crush] [#2989]
 - Lead the idle task reminder with `llmenv task wait` when the last message ends with a question to the user, and with `llmenv task start` otherwise. [feat:task] [#2473]
 - Share the MCP session id between hook processes for 10 minutes, so a hook no longer sends an `initialize` request before each call to the memory server. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp). [perf:mcp] [#2909]
 
@@ -61,11 +96,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Mark the unfinished tasks of an abandoned session with `abandoned_at` and keep their session, instead of removing the session tag, so `session finish --abandon-open` and `session start --replace` no longer leave tasks with no session. `task ls` hides an abandoned task, and `task ls --abandoned` lists it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]
 - Store the bare ICM session id for a transcript. Before, the `ok:` prefix of ICM's reply was stored with it, so every record failed. A transcript that ICM no longer holds now loses its link and gives the agent one notice, so its records stop failing; the next session start creates a new transcript. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#the-agent-sees-an-llmenv-notice). [fix:hook] [#4304]
 - Name the memory server as the cause when a session log record is not accepted, and show that notice once for each session and failure kind until a record succeeds, not on every hook event. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#the-agent-sees-an-llmenv-notice). [fix:hook] [#4295]
-- Stop denying a descriptor copy such as `2>&1`, `>&2`, or `2>&-` under `/tmp`. These write no file, so the tmp guard no longer reads the descriptor number as a file name. A `>` that is quoted or escaped is text, so an `&` after it still ends the command and the guard reads the next command. [fix:hook] [#4305]
-- Stop denying a quoted `>` search pattern, such as `rg '>&' src`, in a temp folder. This applies to `rg`, `grep`, and `git grep`. [fix:hook] [#4331]
-- Deny more `/tmp` writes in a nested shell: `sh -c 'echo hi>/tmp/x'`, `bash -c -- '...'`, a `$'...'` script, a command after a `$'...'` word, and the `-c` script of `dash`, `ksh`, `ash`, `mksh`, `fish`, and `busybox sh`. [fix:hook] [#4331]
-- Deny `/tmp` writes that the tmp guard missed: a write behind `trap`, `su -c`, `runuser`, `script`, `flock -c`, `watch`, or `ssh`, behind text that `echo` or `printf` pipes to a shell, after a quote inside `$(...)`, and on the line after a `#` comment or a heredoc that holds a lone quote. The commit gate, the cd advisory, and the slippage check skip comments and heredoc bodies in the same way. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#tmp-guard). [fix:hook] [#4353]
-- Stop `scripts/sync-changelog-doc.sh` with a message that names the file when a `CHANGELOG-*.md` name has no number, instead of writing a wrong version heading. [fix:ci] [#4320]
 - Read the account id of `oauthAccount` from `accountUuid`, which Claude Code 2.1.339 writes, as well as `id`, so `llmenv login` and the auth cache work with the new build. The error for a block with no id now says so. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#llmenv-login-says-no-oauthaccount-was-found-changed-in-v3150). [fix:auth] [#3997]
 - Give every engine the same `TMPDIR`, `TMP`, and `TEMP`, the `state/tmp` folder that `llmenv clean` sweeps. Before, `llmenv export` printed one folder for each engine, and a Claude Code session could get the folder of opencode. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [fix:export] [#4260]
 - Count a `task done` close as done when its `--other-session` audit note fails to save, so a batch goes on, `--next` still starts the next task, and a retry no longer meets "already done". See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4273]
@@ -75,7 +105,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Skip a bundle subfolder that cannot be read, with one notice that names the folder, and merge the other files. One locked subfolder no longer stops the whole merge. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#bundle). [fix:merge] [#4239]
 - Name the unreadable folders in the content scope warning, with the error of each, and show the warning once a day for each set of folders, not on every tool call. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4254]
 - Stop a dry run of `llmenv clean`, and the cache summary of `llmenv doctor`, from setting an unreadable cache or `state/tmp` folder to `0700`. They report the folder as unreadable and change nothing. A real clean still sets it. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4238]
-- Reject an MCP server key that its transport drops: `url` on a `stdio` server, and `command`, `args`, or `env` on an `http` or `sse` server. A config with such a key stops loading until you remove it. Also carry the `timeout` of a plugin `hooks.json` hook to opencode, which used the default before. See [the MCP page](https://phaedrus1992.github.io/llmenv/docs/mcp#server-kinds). [fix:config] [#4228]
+- **BREAKING:** Reject an MCP server key that its transport drops: `url` on a `stdio` server, and `command`, `args`, or `env` on an `http` or `sse` server. A config with such a key stops loading until you remove it. Also carry the `timeout` of a plugin `hooks.json` hook to opencode, which used the default before. See [the MCP page](https://phaedrus1992.github.io/llmenv/docs/mcp#server-kinds). [fix:config] [#4228]
 - Keep error text out of the notices that a detached job spools, and name the part that failed in each: the consolidation recall and model call, the transcript drain, the checkpoint writes, the code index job and its result file, and the jobs that gave up. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#notices-from-detached-jobs). [fix:hook] [#4233]
 - Set an unreadable code index folder, and an unreadable `claude-<uid>` folder in `state/tmp`, to `0700` before the cleanup lists it, as the cache and `state/tmp` roots already were, so one such folder no longer keeps every index unit or temp entry in it. See [the commands page](https://phaedrus1992.github.io/llmenv/docs/commands). [fix:cache] [#4225]
 - Give one notice for a pass whose items fail in the same way, with the count and the first item, instead of one notice for each item: the state folder clean-up, the read of the tasks folder, the queued transcript files that cannot be read, the memory actions of a hook, and the global topics of a turn. The log still lists each item. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#the-agent-sees-an-llmenv-notice). [fix:hook] [#4226]
@@ -94,12 +124,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Refuse `llmenv completions --force` without `--install` or `--dir`, and name the fix, instead of printing the script and dropping the flag. [fix:cli] [#4212]
 - Show a background job whose start time is later than now as clock skew in `llmenv doctor`, and name a recall ring and a pending transcript link stamped in the future the same way, instead of an age of zero. [fix:cli] [#4043]
 - Give one notice for the background jobs that could not be resumed, one for the jobs that were removed because they can never run again, and one for the destinations that the inherit pass skipped because they are symlinks, each with the count and the first cause, instead of one notice for each job or file. The log keeps the detail of each. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:hook] [#4197]
-- Carry `handler.timeout` (seconds) from a bundle hook to the generated hook entry of Claude Code, opencode, and Crush, and refuse a hook or handler key that llmenv does not know, and a `timeout` outside 1 to 86400 seconds, so a dropped key is an error and not a silent loss. A config with an unknown key on a hook or handler no longer loads, and the error names the key. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:adapter] [#3931]
+- **BREAKING:** Carry `handler.timeout` (seconds) from a bundle hook to the generated hook entry of Claude Code, opencode, and Crush, and refuse a hook or handler key that llmenv does not know, and a `timeout` outside 1 to 86400 seconds, so a dropped key is an error and not a silent loss. A config with an unknown key on a hook or handler no longer loads, and the error names the key. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:adapter] [#3931]
 - Let the cleanup judge a folder by its other files when one file has a modification time more than 30 days ahead of the clock, as a pytest artifact from the year 2096 did, instead of keeping the whole tree for ever. A time less than 30 days ahead is still kept after a clock step back. See [the clean command](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4132]
 - Set a cache or `state/tmp` folder that no process can read to `0700` during the cleanup sweep, so one such folder no longer keeps the whole tree. The sweep logs the path, never changes a link, and reports a folder that another user owns once. See [the clean command](https://phaedrus1992.github.io/llmenv/docs/commands#clean). [fix:cache] [#4200]
 - Replace an llmenv hook entry whose shape changed, such as the `/tmp` guard that gained `onFailure`, instead of leaving both entries in `settings.json` so the guard runs twice. The match is on the event, the matcher, and the command, so it needs no sidecar. [fix:adapter] [#4210]
 - Pass `-n -P` to `lsof` in the state/tmp sweep, so a slow reverse DNS lookup no longer stops the sweep on every SessionStart. [fix:doctor] [#4208]
-- Regenerate the attribution files during a forward-merge, so the cascade no longer halts on `THIRD-PARTY-LICENSES.md` and `website/docs/third-party-licenses.md`. [fix:ci] [#2972]
 - Share a five-second budget across the recall calls of a session start. A call past the budget is cut, and the agent is told. The `config-context` cost is tracked in #4018. [fix:hook] [#3899]
 - Share a three-second budget across the recall calls of a prompt and of a subagent start, so a slow memory server cannot hold either longer, and let the recall breaker count a call that a budget cuts off after it started, so a server that is always too slow opens the breaker. A cut call is not a failed recall in the other counts. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp). [fix:hook] [#4023] [#4022]
 - Treat a timestamp in the future as expired in the read-once cache, the pending subagent queue, the job checkpoint start, and the shared MCP session id, so a clock that stepped back cannot keep an entry alive. A cache staging folder with a time in the future is still kept, and the clock skew is now reported with its path. [fix:hook] [#3907]
