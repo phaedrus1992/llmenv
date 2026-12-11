@@ -105,7 +105,7 @@ version_release_branch() {
 if [[ -n "$VER" ]] && versioned="$(version_release_branch)"; then
   echo "resolve-base-branch.sh: milestone '$MILESTONE' -> $versioned" >&2
   printf '%s\n' "$versioned"
-elif printf '%s' "$MILESTONE" | grep -qiE 'large'; then
+elif grep -qiE 'large' <<<"$MILESTONE"; then
   # Large Features milestones always target the default branch (main).
   emit_default_branch "large-features milestone '$MILESTONE'"
 else

@@ -138,7 +138,7 @@ STUB
   rm -rf "$tmpdir"
 
   # The actual git stderr must surface in the output via ::warning::.
-  if echo "$out" | grep -q "::warning::fetch of release/2.x main failed: fatal: could not read Password"; then
+  if grep -q "::warning::fetch of release/2.x main failed: fatal: could not read Password" <<<"$out"; then
     return 0
   fi
   return 1
@@ -175,7 +175,7 @@ STUB
   out=$(PATH="$tmpdir:$PATH" bash -c "$script" 2>&1 || true)
   rm -rf "$tmpdir"
 
-  if echo "$out" | grep -q "::warning::fetch of release/2.x main failed (exit"; then
+  if grep -q "::warning::fetch of release/2.x main failed (exit" <<<"$out"; then
     return 0
   fi
   return 1
@@ -990,7 +990,7 @@ test_1540_push_with_app_token_clears_persisted_header_before_setting_new() {
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
   trash "$repo" 2>/dev/null || true
 
-  if [[ "$header_count" -eq 1 ]] && ! echo "$out" | grep -q "PERSISTED_TOKEN"; then
+  if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1034,7 +1034,7 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
   trash "$repo" 2>/dev/null || true
   trash "$credfile" 2>/dev/null || true
 
-  if [[ "$header_count" -eq 1 ]] && ! echo "$out" | grep -q "PERSISTED_TOKEN"; then
+  if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1077,8 +1077,8 @@ STUB
   rm -rf "$tmpdir"
 
   if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::failed to enumerate includeIf.gitdir entries before the App push (git config exit 128)" \
-      && ! echo "$out" | grep -q "git call reached past"; then
+      && grep -q "::error::failed to enumerate includeIf.gitdir entries before the App push (git config exit 128)" <<<"$out" \
+      && ! grep -q "git call reached past" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1117,7 +1117,7 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
   trash "$repo" 2>/dev/null || true
   trash "$runner_temp" 2>/dev/null || true
 
-  if [[ "$file_survived" -eq 0 ]] && echo "$out" | grep -q '^AUTHORIZATION: basic'; then
+  if [[ "$file_survived" -eq 0 ]] && grep -q '^AUTHORIZATION: basic' <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1198,8 +1198,8 @@ STUB
   rm -rf "$tmpdir"
 
   if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::failed to clear persisted extraheader before the App push (git config exit 255)" \
-      && ! echo "$out" | grep -q "git call reached past"; then
+      && grep -q "::error::failed to clear persisted extraheader before the App push (git config exit 255)" <<<"$out" \
+      && ! grep -q "git call reached past" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1228,7 +1228,7 @@ test_1540_unset_all_missing_key_is_silently_tolerated() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   trash "$repo" 2>/dev/null || true
 
-  if echo "$out" | grep -q "^AUTHORIZATION: basic" && ! echo "$out" | grep -q "::error::"; then
+  if grep -q "^AUTHORIZATION: basic" <<<"$out" && ! grep -q "::error::" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1261,7 +1261,7 @@ push_with_app_token config --get-all http.https://github.com/.extraheader"
   trash "$repo" 2>/dev/null || true
 
   if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::push_with_app_token called more than once"; then
+      && grep -q "::error::push_with_app_token called more than once" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1484,7 +1484,7 @@ test_1675_empty_source_after_prefix_strip_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1499,7 +1499,7 @@ test_1675_missing_to_separator_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1514,7 +1514,7 @@ test_1675_multiple_to_separators_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1529,7 +1529,7 @@ test_1675_arbitrary_ref_embedded_in_head_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -2709,11 +2709,11 @@ STUB
   final_content=$(git -C "$origin_dir" show "forward-merge/rel-to-target:shared.txt")
   rm -rf "$work_dir" "$origin_dir"
 
-  if ! echo "$final_content" | grep -q "older change"; then
+  if ! grep -q "older change" <<<"$final_content"; then
     echo "  updated branch lost the pre-existing (older) content -- got: $final_content" >&2
     return 1
   fi
-  if ! echo "$final_content" | grep -q "newer change"; then
+  if ! grep -q "newer change" <<<"$final_content"; then
     echo "  updated branch never picked up the new source commit -- got: $final_content" >&2
     return 1
   fi
@@ -2763,7 +2763,7 @@ STUB
     echo "  after:  $after_content" >&2
     return 1
   fi
-  if ! echo "$out" | grep -q "Merge conflict"; then
+  if ! grep -q "Merge conflict" <<<"$out"; then
     echo "  expected a merge-conflict message; got:" >&2
     printf '    %s\n' "${out//$'\n'/$'\n'    }" >&2
     return 1
