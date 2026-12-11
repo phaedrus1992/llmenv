@@ -87,3 +87,52 @@ pub(super) fn split_words(command: &str) -> Vec<Segment> {
     }
     segments
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::split_words;
+
+    /// The words and flags of every segment, in order.
+    fn flat(command: &str) -> Vec<(String, bool)> {
+        split_words(command)
+            .into_iter()
+            .flat_map(|segment| segment.words.into_iter().zip(segment.quoted))
+            .collect()
+    }
+
+    proptest! {
+        #[test]
+        fn every_word_has_one_flag(command in "\\PC{0,40}") {
+            for segment in split_words(&command) {
+                prop_assert_eq!(segment.words.len(), segment.quoted.len());
+            }
+        }
+
+        #[test]
+        fn a_single_quoted_word_keeps_its_text_and_is_marked(text in "[ -&(-~]{1,16}") {
+            prop_assert_eq!(flat(&format!("'{text}'")), vec![(text, true)]);
+        }
+
+        #[test]
+        fn an_unquoted_word_is_not_marked(text in "[a-z0-9>./_-]{1,16}") {
+            prop_assert_eq!(flat(&text), vec![(text.clone(), false)]);
+        }
+
+        /// Only the first character after the digits decides, so a later quote changes nothing.
+        #[test]
+        fn a_quote_after_the_start_does_not_mark_the_word(
+            head in "[a-z>]{1,4}",
+            tail in "[a-z>]{1,4}",
+        ) {
+            let command = format!("{head}'{tail}'");
+            prop_assert_eq!(flat(&command), vec![(format!("{head}{tail}"), false)]);
+        }
+
+        #[test]
+        fn a_quoted_sign_after_digits_marks_the_word(fd in "[0-9]{0,3}") {
+            prop_assert_eq!(flat(&format!("{fd}'>'")), vec![(format!("{fd}>"), true)]);
+        }
+    }
+}

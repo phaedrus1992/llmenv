@@ -2,6 +2,20 @@
 //! descriptor instead of writing a file (#4305).
 
 use super::UNCHECKABLE;
+use super::ansi_c::decode_ansi_c_words;
+
+/// The text of a command, or of a script that it hands to another shell, as the splitter must read
+/// it. An ANSI-C quoted word is decoded first, because the splitter drops its quotes.
+pub(super) fn prepare(command: &str) -> String {
+    space_redirects(&decode_ansi_c_words(command))
+}
+
+/// Whether the quote state that the splitter reads can be trusted. A comment, a heredoc, or an
+/// ANSI-C string can hold a lone quote that the splitter reads as the start of a quoted word, so a
+/// later redirect then looks quoted (#4331).
+pub(super) fn quotes_are_reliable(command: &str) -> bool {
+    !["#", "<<", "$'"].iter().any(|mark| command.contains(mark))
+}
 
 /// `command` with a space on each side of every unquoted `>`, so `echo hi>/tmp/x` reads
 /// as `echo hi > /tmp/x`. The splitter keeps `hi>/tmp/x` as one word, and a redirect is then not

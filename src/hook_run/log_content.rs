@@ -100,7 +100,9 @@ const SUBCOMMAND_PROGRAMS: [&str; 14] = [
 ];
 
 /// Interpreters whose second word is a script path.
-const SCRIPT_RUNNERS: [&str; 6] = ["bash", "sh", "zsh", "python", "python3", "node"];
+const SCRIPT_RUNNERS: [&str; 8] = [
+    "bash", "sh", "zsh", "dash", "ksh", "python", "python3", "node",
+];
 
 /// The structured `fields` of a session-log event. A permission event holds its record under
 /// `permission`, which `llmenv permissions suggest` reads. Any other event has no fields.

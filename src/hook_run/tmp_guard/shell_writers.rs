@@ -205,98 +205,6 @@ pub(super) fn find_paths(args: &[&str]) -> (Vec<String>, Vec<FindAction>, Vec<St
     (files, actions, starts)
 }
 
-/// `command` with every ANSI-C quoted word (`$'...'`) that holds no space decoded in place, so a
-/// path written that way reads as the shell reads it. A word with a space or a control character
-/// stays as it is, because the splitter cannot keep the space inside one word.
-pub(super) fn decode_ansi_c_words(command: &str) -> String {
-    let mut out = String::with_capacity(command.len());
-    let mut chars = command.char_indices().peekable();
-    while let Some((index, c)) = chars.next() {
-        if c == '$' && command[index + 1..].starts_with('\'') {
-            let after = index + 2;
-            if let Some(end) = command[after..].find('\'') {
-                let body = &command[after..after + end];
-                let decoded = decode_ansi_c(&format!("$'{body}'"));
-                if let Some(decoded) = decoded
-                    && !decoded.chars().any(char::is_whitespace)
-                    && !decoded.chars().any(char::is_control)
-                {
-                    out.push_str(&decoded);
-                    // Skip the body and the closing quote.
-                    for _ in 0..body.len() + 1 {
-                        chars.next();
-                    }
-                    continue;
-                }
-            }
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// `word` with ANSI-C quoting (`$'...'`) decoded, or `None` when it is not such a word. Bash
-/// decodes the escapes before the command sees the argument, so `$'/tmp/x'` writes `/tmp/x`.
-pub(super) fn decode_ansi_c(word: &str) -> Option<String> {
-    let body = word.strip_prefix("$'")?.strip_suffix('\'')?;
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            Some('a') => out.push('\u{7}'),
-            Some('b') => out.push('\u{8}'),
-            Some('f') => out.push('\u{c}'),
-            Some('v') => out.push('\u{b}'),
-            Some('\\') => out.push('\\'),
-            Some('\'') => out.push('\''),
-            Some('"') => out.push('"'),
-            Some('x') => {
-                let mut hex = String::new();
-                for _ in 0..2 {
-                    match chars.clone().next() {
-                        Some(d) if d.is_ascii_hexdigit() => {
-                            hex.push(d);
-                            chars.next();
-                        }
-                        _ => break,
-                    }
-                }
-                if hex.is_empty() {
-                    out.push_str("\\x");
-                } else {
-                    out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
-                }
-            }
-            Some(d) if d.is_digit(8) => {
-                let mut digits = String::from(d);
-                for _ in 0..2 {
-                    match chars.clone().next() {
-                        Some(n) if n.is_digit(8) => {
-                            digits.push(n);
-                            chars.next();
-                        }
-                        _ => break,
-                    }
-                }
-                out.push(char::from(u8::from_str_radix(&digits, 8).ok()?));
-            }
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    Some(out)
-}
-
 /// `word` with its `$NAME`, `${NAME}`, and `${NAME:-default}` references replaced from `vars`,
 /// then from the process environment. A name that neither holds is left in place, so the caller
 /// can tell that the path is not known.
@@ -470,13 +378,5 @@ mod tests {
             resolve_vars("${LLMENV_UNSET_X}/y", &vars),
             "${LLMENV_UNSET_X}/y"
         );
-    }
-
-    #[test]
-    fn ansi_c_quoting_is_decoded() {
-        assert_eq!(decode_ansi_c("$'/tmp/x'").as_deref(), Some("/tmp/x"));
-        assert_eq!(decode_ansi_c("$'/tmp/a\\tb'").as_deref(), Some("/tmp/a\tb"));
-        assert_eq!(decode_ansi_c("$'/tmp/\\x41'").as_deref(), Some("/tmp/A"));
-        assert_eq!(decode_ansi_c("/tmp/x"), None);
     }
 }

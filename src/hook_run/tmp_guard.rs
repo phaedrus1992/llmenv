@@ -8,10 +8,10 @@
 //! symlink. A command that changes into `/tmp` and then writes a relative path is not seen.
 
 use crate::hook_run::shell_split::{
-    Segment, nesting_reason, program, program_words, quoted_segments,
+    SHELLS, Segment, is_text_search, nesting_reason, program, program_words, quoted_segments,
 };
 use crate::hook_run::shell_tool::{SHELL_TOOLS, is_shell_tool};
-use redirects::{redirect_targets, space_redirects};
+use redirects::{prepare, quotes_are_reliable, redirect_targets};
 use shell_writers::UNCHECKABLE;
 
 /// The tools that write a file by path. Each takes the path in `tool_input`.
@@ -138,9 +138,8 @@ fn reason_for(found: &str) -> String {
 /// a write there (#4061). An assignment in the command is resolved into the paths that follow it,
 /// and a path that still holds a variable is denied, because it cannot be checked.
 fn shell_write_in_tmp(command: &str) -> Result<Option<String>, String> {
-    // Decode an ANSI-C quoted word first, because the splitter drops its quotes.
-    let command = shell_writers::decode_ansi_c_words(command);
-    let segments = quoted_segments(&command, space_redirects).map_err(|_| {
+    let reliable = quotes_are_reliable(command);
+    let segments = quoted_segments(command, prepare).map_err(|_| {
         unreadable_reason(&format!(
             "the command is nested too deeply ({})",
             nesting_reason()
@@ -178,7 +177,7 @@ fn shell_write_in_tmp(command: &str) -> Result<Option<String>, String> {
                 }
             }
         }
-        for path in written_paths(segment, next) {
+        for path in written_paths(segment, next, reliable) {
             if path == UNCHECKABLE {
                 return Err(unreadable_reason(
                     "the write target is missing, or a command substitution builds it, so llmenv \
@@ -282,15 +281,22 @@ fn pushd_destination<'a>(program: &str, args: &[&'a str]) -> Option<Option<&'a s
 }
 
 /// The paths that one command segment writes: redirect targets, and the operands of the commands
-/// that write. `next` is the first word of the segment after this one.
-fn written_paths(segment: &Segment, next: Option<&str>) -> Vec<String> {
+/// that write. `next` is the first word of the segment after this one. `reliable` says that the
+/// quote state of the command can be used.
+fn written_paths(segment: &Segment, next: Option<&str>, reliable: bool) -> Vec<String> {
     // Bash decodes an ANSI-C quoted word before the command sees it, so `$'/tmp/x'` is `/tmp/x`.
     let words: Vec<String> = segment
         .words
         .iter()
-        .map(|word| shell_writers::decode_ansi_c(word).unwrap_or_else(|| word.clone()))
+        .map(|word| ansi_c::decode_ansi_c(word).unwrap_or_else(|| word.clone()))
         .collect();
-    let mut paths = redirect_targets(&words, &segment.quoted, next);
+    // A quoted `>` is text only for a search program. Every other quoted word is still checked.
+    let quoted: &[bool] = if reliable && is_text_search(&segment.words) {
+        &segment.quoted
+    } else {
+        &[]
+    };
+    let mut paths = redirect_targets(&words, quoted, next);
     paths.extend(command_paths(&words, 0));
     paths
 }
@@ -361,9 +367,7 @@ fn command_paths(words: &[String], depth: usize) -> Vec<String> {
                 let shell = inner_args
                     .first()
                     .map(|first| program(first))
-                    .is_some_and(|name| {
-                        matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "eval")
-                    });
+                    .is_some_and(|name| name == "eval" || SHELLS.contains(&name));
                 if shell {
                     paths.push(UNCHECKABLE.to_string());
                     continue;
@@ -504,6 +508,7 @@ fn is_tmp_path(path: &str) -> bool {
     })
 }
 
+mod ansi_c;
 mod redirects;
 mod shell_writers;
 mod writers;

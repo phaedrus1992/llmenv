@@ -115,7 +115,7 @@ pub(super) fn ends_with_substitution(command: &str) -> Result<bool, NestingTooDe
 ///
 /// A command that another shell runs is split too, and its segments come before the segment
 /// that runs it. These are `eval` arguments, the string of `env -S`, and the `-c` script of `sh`,
-/// `bash`, `zsh`, `dash`, and `ksh`.
+/// each shell in [`SHELLS`].
 ///
 /// # Errors
 /// Returns [`NestingTooDeep`] when the nesting goes past the depth bound.
@@ -166,7 +166,7 @@ fn nested_command(words: &[String]) -> Option<String> {
     let (first, tail) = words.split_first()?;
     match program(first) {
         "eval" => Some(tail.join(" ")),
-        "sh" | "bash" | "zsh" | "dash" | "ksh" => shell_script(tail).map(str::to_owned),
+        name if SHELLS.contains(&name) => shell_script(tail).map(str::to_owned),
         _ => None,
     }
 }
@@ -209,6 +209,7 @@ pub(super) fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+mod runners;
 mod scan;
 mod subcommands;
 mod substitution;
@@ -218,6 +219,8 @@ pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
 use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
 use substitution::{Substitution, part, read_substitution};
 mod words;
+use runners::shell_script;
+pub(super) use runners::{SHELLS, is_text_search};
 mod wrappers;
 pub(super) use words::Segment;
 use words::split_words;
@@ -341,26 +344,6 @@ fn boundary_of(words: &[String]) -> Option<&'static str> {
 pub(super) fn step_boundary(command: &str) -> Result<Option<&'static str>, NestingTooDeep> {
     let segments = shell_segments(command)?;
     Ok(segments.iter().find_map(|words| boundary_of(words)))
-}
-
-/// The script that a shell runs with `-c`. The flag may sit in a cluster, as in `bash -lc`.
-/// An option that takes a value, such as `-o pipefail`, skips its value. A long option such as
-/// `--noclobber` is not a cluster, and a script file has no `-c`.
-fn shell_script<'a>(args: &[&'a str]) -> Option<&'a str> {
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let flags = arg.strip_prefix(['-', '+'])?;
-        let short = !flags.starts_with('-');
-        if arg.starts_with('-') && short && flags.contains('c') {
-            return rest.next().copied();
-        }
-        let takes_value =
-            matches!(*arg, "--rcfile" | "--init-file") || (short && flags.ends_with(['o', 'O']));
-        if takes_value {
-            rest.next();
-        }
-    }
-    None
 }
 
 /// Whether the shell command runs `git commit` or `gh pr create` in any of its parts. A command
