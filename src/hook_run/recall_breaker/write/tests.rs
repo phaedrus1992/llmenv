@@ -90,6 +90,73 @@ async fn a_success_closes_a_breaker_that_counted_failures() {
     assert_eq!(load(&path, 0).unwrap(), State::default());
 }
 
+// The breaker tells the agent once, on the call that opens it. A single slow call, a success, and
+// a call after the trip add no notice.
+#[tokio::test]
+async fn the_trip_notice_comes_once_on_the_call_that_opens_the_breaker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(dir.path());
+    crate::agent_notice::forget_containing("memory writes are skipped");
+    let seen = || {
+        crate::agent_notice::current()
+            .unwrap_or_default()
+            .matches("memory writes are skipped")
+            .count()
+    };
+    guard_write(&path, async { Ok(()) }).await.unwrap();
+    assert_eq!(seen(), 0, "a success gives no notice");
+    for _ in 0..(FAILURE_THRESHOLD - 1) {
+        let err = timeout_error().await;
+        guard_write(&path, async { Err::<(), _>(err) })
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(seen(), 0, "failures below the threshold give no notice");
+    let err = timeout_error().await;
+    guard_write(&path, async { Err::<(), _>(err) })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        seen(),
+        1,
+        "the call that opens the breaker gives the notice"
+    );
+    guard_write(&path, async { Ok(()) }).await.unwrap_err();
+    assert_eq!(seen(), 1, "a skipped call adds none");
+}
+
+#[test]
+fn the_notices_name_the_window_and_the_fix() {
+    let trip = trip_notice();
+    assert!(
+        trip.contains("memory writes are skipped for 300 seconds"),
+        "{trip}"
+    );
+    assert!(trip.contains("llmenv doctor"), "{trip}");
+    let problem = problem_notice("was not saved", &anyhow::anyhow!("disk full"));
+    assert!(
+        problem.contains("write breaker was not saved: disk full"),
+        "{problem}"
+    );
+    assert!(problem.contains("llmenv doctor"), "{problem}");
+}
+
+// A state file that cannot be read does not stop the write. The agent hears about it.
+#[tokio::test]
+async fn an_unreadable_state_file_reports_a_notice_and_the_write_still_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = path_in(dir.path());
+    std::fs::write(&path, b"{not json").unwrap();
+    crate::agent_notice::forget_containing("write breaker cannot be read");
+    let value = guard_write(&path, async { Ok(7) }).await.unwrap();
+    assert_eq!(value, 7);
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(
+        notices.contains("write breaker cannot be read"),
+        "{notices}"
+    );
+}
+
 // #4338: with a proxy variable set, the proxy note turns the send error into a flat message. The
 // classifier must still see the timeout under the note, or the breaker never opens.
 #[tokio::test]

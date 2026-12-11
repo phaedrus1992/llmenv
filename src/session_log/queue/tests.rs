@@ -843,6 +843,18 @@ mod recorder {
         assert_eq!(tool_calls(&server).await, 2);
     }
 
+    // `record` builds its client from the config of the job folder. A folder that is gone fails
+    // before the config is read, so the failure names the local parts.
+    #[test]
+    fn record_fails_for_a_job_whose_folder_is_gone() {
+        let state = tempfile::tempdir().unwrap();
+        let mut recorder = super::super::Recorder::new(state.path()).unwrap();
+        let mut gone = Checkpoint::new(JobKind::SessionLogRecord, json!({}), None);
+        gone.cwd = Some("/definitely/not/a/folder".to_string());
+        let err = recorder.record(&gone, payload("x")).unwrap_err();
+        assert_eq!(err.notice, DRAIN_STATE_NOTICE);
+    }
+
     #[test]
     fn a_folder_or_a_client_that_cannot_be_set_up_names_the_local_parts() {
         let state = tempfile::tempdir().unwrap();

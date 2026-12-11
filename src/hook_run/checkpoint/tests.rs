@@ -388,3 +388,27 @@ proptest! {
 
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod truncation;
+
+// #4338: the expiry sits exactly at the prune age. A job from a build that wrote no creation time
+// never expires.
+#[test]
+fn a_job_expires_after_the_prune_age_and_not_at_it() {
+    let mut c = cp(JobKind::IcmStore, 1);
+    c.created_at = 1_000;
+    let age = PRUNE_DAYS * 86_400;
+    assert!(
+        !c.is_expired(1_000 + age),
+        "at the prune age the job still runs"
+    );
+    assert!(c.is_expired(1_000 + age + 1));
+    assert!(
+        !c.is_expired(1_000 + 2 * 86_400),
+        "two days is far from the prune age"
+    );
+    assert!(
+        !c.is_expired(500),
+        "a clock that stepped back does not expire a job"
+    );
+    c.created_at = 0;
+    assert!(!c.is_expired(u64::MAX), "no creation time means no expiry");
+}
