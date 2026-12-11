@@ -83,7 +83,7 @@ pub(super) fn destination<'a>(args: &[&'a str]) -> Option<&'a str> {
 }
 
 /// The last word that is not an option. A word after `--` is an operand even with a dash.
-pub(super) fn last_operand<'a>(args: &[&'a str]) -> Option<&'a str> {
+fn last_operand<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut last = None;
     let mut options_done = false;
     for arg in args.iter().copied() {
