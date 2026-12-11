@@ -245,3 +245,26 @@ mod path_and_read_tests {
         Ok(())
     }
 }
+
+// #4338: the state file is written beside other state, so a link planted at its path must not
+// send the write to the link target.
+#[cfg(unix)]
+#[test]
+fn saving_over_a_symlink_replaces_the_link_and_leaves_its_target_alone() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("target.txt");
+    std::fs::write(&target, "keep")?;
+    let path = dir.path().join("b.json");
+    std::os::unix::fs::symlink(&target, &path)?;
+    save(
+        &path,
+        &State {
+            consecutive_failures: 1,
+            open_until_unix: 0,
+        },
+    )?;
+    assert_eq!(std::fs::read_to_string(&target)?, "keep");
+    assert!(!std::fs::symlink_metadata(&path)?.file_type().is_symlink());
+    assert_eq!(load(&path, 0)?.consecutive_failures, 1);
+    Ok(())
+}

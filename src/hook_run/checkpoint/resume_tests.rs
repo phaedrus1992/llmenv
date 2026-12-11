@@ -28,15 +28,14 @@ fn resume_skips_a_fresh_checkpoint_and_one_at_the_attempt_cap() {
     let dir = tempfile::tempdir().unwrap();
     let fresh = cp(JobKind::IcmStore, 1);
     write(dir.path(), &fresh).unwrap();
-    let mut capped = cp(JobKind::SessionLogRecord, 2);
+    let mut capped = cp(JobKind::IcmStore, 2);
     capped.started_at = 1;
     capped.attempts = MAX_ATTEMPTS;
     write(dir.path(), &capped).unwrap();
     let far_future = fresh.started_at + 100_000;
     let resumed = resume_pending(dir.path(), far_future, |c, _| {
         assert_eq!(
-            c.kind,
-            JobKind::IcmStore,
+            c.inputs, fresh.inputs,
             "only the fresh-turned-stale one runs"
         );
         Ok(())
@@ -83,11 +82,11 @@ fn a_working_directory_under_a_file_is_removed() {
 fn at_most_the_cap_of_jobs_start_and_the_rest_wait() {
     let dir = tempfile::tempdir().unwrap();
     for n in 0..(MAX_RESUMED_PER_START as u32 + 5) {
-        let mut c = cp(JobKind::SessionLogRecord, n);
+        let mut c = cp(JobKind::IcmStore, n);
         c.started_at = 1;
         write(dir.path(), &c).unwrap();
     }
-    let now = 1 + JobKind::SessionLogRecord.deadline_secs() + 1;
+    let now = 1 + JobKind::IcmStore.deadline_secs() + 1;
     let resumed = resume_pending(dir.path(), now, |_, _| Ok(()));
     assert_eq!(resumed, MAX_RESUMED_PER_START);
     let waiting = list(dir.path())
@@ -355,3 +354,5 @@ fn a_finished_job_leaves_no_lock_file_from_the_resume() {
     ));
     assert!(!crate::hook_run::job_lock::beside(&path).exists());
 }
+
+mod drain_and_age;

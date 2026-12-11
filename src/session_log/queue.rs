@@ -21,6 +21,9 @@ use crate::session_log::detached::{self, RecordPayload};
 use crate::session_log::event::SessionLogEvent;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
+mod settle;
+use settle::{Settled, settle_failure};
+
 /// The lock file name that gives one drainer at a time, under the state folder.
 const DRAIN_LOCK: &str = "transcript-drain";
 
@@ -77,7 +80,7 @@ fn enqueue_in(
 }
 
 /// Start one drainer when none runs. Returns true when a child started.
-fn start_drainer(state_dir: &Path) -> bool {
+pub(crate) fn start_drainer(state_dir: &Path) -> bool {
     start_drainer_with(state_dir, || detached::spawn_drainer().map(|_child| ()))
 }
 
@@ -199,27 +202,14 @@ fn drain_with(
             }
         };
         if let Err(failure) = record(&checkpoint, payload) {
-            let cause = format!("{:#}", failure.error);
-            // A job that keeps failing is dropped, as `resume_pending` does at its attempt cap.
-            // Without it, one job that can never succeed would hold every later record.
-            if checkpoint::note_failure(&path)
-                .with_context(|| format!("after the queued record failed: {cause}"))
-                .map_err(state_failure)?
-            {
-                // The drop notice spools to whichever project runs the next hook, so it carries a
-                // fixed reason and the chain stays in the log (#3507).
-                tracing::error!(error = %cause, "the queued record failed three times");
-                dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
-                drop(held);
-                job_lock::remove_if_finished(&path);
-                continue;
+            match settle_failure(&path, &checkpoint, failure, &mut dropped)? {
+                Settled::Dropped => {
+                    drop(held);
+                    job_lock::remove_if_finished(&path);
+                    continue;
+                }
+                Settled::Quiet => break,
             }
-            return Err(Failure {
-                notice: failure.notice,
-                error: failure
-                    .error
-                    .context(format!("recording the queued event {}", path.display())),
-            });
         }
         if let Err(e) = checkpoint::complete(&path) {
             // The record is safe. The job file stays, and the request id stops a second record.
@@ -384,17 +374,30 @@ impl Recorder {
     /// Record one job. The working folder and the config come before the memory server, so a
     /// failure of either names the local parts instead of the server (#4216).
     fn record(&mut self, checkpoint: &Checkpoint, payload: RecordPayload) -> Result<(), Failure> {
+        self.record_with(checkpoint, payload, detached::client_for_cwd)
+    }
+
+    /// [`Recorder::record`] with the client factory passed in, so a test needs no config. The
+    /// factory runs once for each working folder.
+    fn record_with(
+        &mut self,
+        checkpoint: &Checkpoint,
+        payload: RecordPayload,
+        make_client: impl FnOnce() -> anyhow::Result<McpHttpClient>,
+    ) -> Result<(), Failure> {
         let cwd = enter(checkpoint).map_err(state_failure)?;
         if self.client.as_ref().is_none_or(|(held, _)| held != &cwd) {
-            self.client = Some((cwd, detached::client_for_cwd().map_err(state_failure)?));
+            self.client = Some((cwd, make_client().map_err(state_failure)?));
         }
         let client = self
             .client
             .as_ref()
             .map(|(_, client)| client)
             .ok_or_else(|| state_failure(anyhow::anyhow!("the drain client was not set")))?;
+        // The write breaker stops this drain, and every drain that follows, while the server is
+        // slow (#4338).
         self.runtime
-            .block_on(detached::record_payload(
+            .block_on(detached::record_guarded(
                 client,
                 Some(self.state_dir.as_path()),
                 &payload,

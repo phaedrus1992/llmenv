@@ -10,6 +10,9 @@ use super::{Checkpoint, complete};
 /// because each failed start restores its file (#2912). A directory that cannot be read for another
 /// reason is kept, because the cause can be temporary.
 pub(crate) fn unrunnable_reason(checkpoint: &Checkpoint) -> Option<String> {
+    if checkpoint.is_expired(super::now_secs()) {
+        return Some(format!("it is older than {} days", super::PRUNE_DAYS));
+    }
     let Some(cwd) = checkpoint.cwd.as_deref() else {
         return Some("it has no recorded working directory".to_string());
     };
