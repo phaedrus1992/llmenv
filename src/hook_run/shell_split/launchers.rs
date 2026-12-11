@@ -1,17 +1,145 @@
 //! The programs that run one of their arguments as a command, other than a shell and `eval`:
-//! `env -S`, `trap`, `su`, `runuser`, `script`, `flock`, `watch`, and `ssh` (#4353). The splitter
-//! reads that argument as a command, so a write behind one of them is seen.
+//! `env -S`, `trap`, `su`, `runuser`, `script`, `flock`, `watch`, and `ssh`, and a shell that reads
+//! its commands from standard input (#4353). The splitter reads that text as a command, so a write
+//! behind one of them is seen.
 
-use super::{program, skip_keywords, skip_wrappers};
+use super::options::{Spec, has, parse, values};
+use super::{SHELLS, Segment, program, program_words, skip_keywords, skip_wrappers};
 
 /// The programs that [`launched_command`] reads. The wrapper skip stops at each of them, so
-/// `flock`, which is also a wrapper, keeps its `-c` script.
-const LAUNCHERS: [&str; 7] = ["trap", "su", "runuser", "script", "flock", "watch", "ssh"];
+/// `flock` and `script`, which are also wrappers, keep their `-c` script.
+const LAUNCHERS: [&str; READERS.len()] = {
+    let mut names = [""; READERS.len()];
+    let mut index = 0;
+    while index < READERS.len() {
+        names[index] = READERS[index].0;
+        index += 1;
+    }
+    names
+};
 
-/// The command that a segment hands to another program to run: the script of `trap`, the `-c`
-/// value of `su` and its kin, the command of `watch`, or the remote command of `ssh`. `None` when
-/// the segment runs no such command.
-pub(super) fn launched_command(words: &[String]) -> Option<String> {
+/// The names of the option that gives a command to run: `-c`, `--command`, and `--session-command`.
+const COMMAND_OPTIONS: [&str; 3] = ["c", "command", "session-command"];
+
+const TRAP: Spec = Spec {
+    short_values: "",
+    long: &[],
+    stop_at_operand: true,
+};
+
+const SU: Spec = Spec {
+    short_values: "cgGsw",
+    long: &[
+        ("command", true),
+        ("session-command", true),
+        ("group", true),
+        ("supp-group", true),
+        ("shell", true),
+        ("whitelist-environment", true),
+        ("fast", false),
+        ("login", false),
+        ("preserve-environment", false),
+        ("pty", false),
+    ],
+    stop_at_operand: false,
+};
+
+const RUNUSER: Spec = Spec {
+    short_values: "cgGsuw",
+    long: &[
+        ("command", true),
+        ("session-command", true),
+        ("group", true),
+        ("supp-group", true),
+        ("user", true),
+        ("shell", true),
+        ("login", false),
+        ("preserve-environment", false),
+        ("pty", false),
+    ],
+    stop_at_operand: false,
+};
+
+/// The options of `script`. `-t` takes a time on BSD and macOS, and `-I`, `-O`, `-B`, and `-T`
+/// name the log files of util-linux.
+const SCRIPT: Spec = Spec {
+    short_values: "cEIOBTmot",
+    long: &[
+        ("command", true),
+        ("echo", true),
+        ("log-in", true),
+        ("log-out", true),
+        ("log-io", true),
+        ("log-timing", true),
+        ("logging-format", true),
+        ("output-limit", true),
+        ("append", false),
+        ("return", false),
+        ("flush", false),
+        ("force", false),
+        ("quiet", false),
+        ("timing", false),
+    ],
+    stop_at_operand: true,
+};
+
+const FLOCK: Spec = Spec {
+    short_values: "cwE",
+    long: &[
+        ("command", true),
+        ("timeout", true),
+        ("wait", true),
+        ("conflict-exit-code", true),
+        ("shared", false),
+        ("exclusive", false),
+        ("unlock", false),
+        ("nonblock", false),
+        ("nb", false),
+        ("close", false),
+        ("no-fork", false),
+        ("verbose", false),
+    ],
+    stop_at_operand: true,
+};
+
+const WATCH: Spec = Spec {
+    short_values: "nq",
+    long: &[
+        ("interval", true),
+        ("equexit", true),
+        ("differences", false),
+        ("errexit", false),
+        ("exec", false),
+        ("precise", false),
+        ("chgexit", false),
+        ("beep", false),
+        ("color", false),
+        ("no-color", false),
+        ("no-title", false),
+        ("no-wrap", false),
+    ],
+    stop_at_operand: true,
+};
+
+const SSH: Spec = Spec {
+    short_values: "BbcDEeFIiJLlmOoPpQRSWw",
+    long: &[],
+    stop_at_operand: true,
+};
+
+/// The options of a shell. `-o` and `-O` take a value, and so do two long options.
+const SHELL: Spec = Spec {
+    short_values: "oO",
+    long: &[("rcfile", true), ("init-file", true)],
+    stop_at_operand: true,
+};
+
+/// The `ssh` options whose value is a command that runs on this host.
+const SSH_LOCAL_COMMANDS: [&str; 3] = ["proxycommand", "localcommand", "knownhostscommand"];
+
+/// The first launcher of a segment, with its arguments, after the group openers, env assignments,
+/// and wrappers that come before it.
+fn launcher_head(words: &[String]) -> Option<(String, Vec<String>)> {
     let words: Vec<&str> = words
         .iter()
         .map(|w| w.trim_start_matches(['(', '{']))
@@ -19,20 +147,66 @@ pub(super) fn launched_command(words: &[String]) -> Option<String> {
         .collect();
     let words = skip_wrappers(skip_keywords(&words), &LAUNCHERS);
     let (first, tail) = words.split_first()?;
-    launched_script(program(first), tail)
+    let name = program(first);
+    LAUNCHERS.contains(&name).then(|| {
+        (
+            name.to_owned(),
+            tail.iter().map(|word| (*word).to_owned()).collect(),
+        )
+    })
 }
 
-fn launched_script(name: &str, args: &[&str]) -> Option<String> {
-    match name {
-        "trap" => trap_script(args),
-        "su" => command_option(args, "gGsw", &["group", "supp-group", "shell"]),
-        "runuser" => command_option(args, "gGsuw", &["group", "supp-group", "shell", "user"]),
-        "script" => command_option(args, "EIOBTmo", &["echo", "log-in", "log-out", "log-io"]),
-        "flock" => flock_script(args),
-        "watch" => watch_script(args),
-        "ssh" => ssh_script(args),
-        _ => None,
+/// The command that a segment hands to another program to run: the script of `trap`, the `-c`
+/// value of `su` and its kin, the command of `watch`, or the remote command of `ssh`. `None` when
+/// the segment runs no such command.
+pub(super) fn launched_command(words: &[String]) -> Option<String> {
+    let (name, args) = launcher_head(words)?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (_, read) = READERS.iter().find(|(known, _)| *known == name)?;
+    read(&args)
+}
+
+/// A function that reads the command that the arguments of one launcher give.
+type Reader = fn(&[&str]) -> Option<String>;
+
+/// The reader of each launcher in [`LAUNCHERS`].
+const READERS: [(&str, Reader); 7] = [
+    ("trap", trap_script),
+    ("su", |args| option_script(args, &SU)),
+    ("runuser", |args| option_script(args, &RUNUSER)),
+    ("script", |args| option_script(args, &SCRIPT)),
+    ("flock", flock_script),
+    ("watch", watch_script),
+    ("ssh", ssh_script),
+];
+
+/// The files that a launcher writes itself: the log files of `script`, which are its first operand
+/// and the value of `-I`, `-O`, `-B`, and `-T` and their long forms.
+pub(in crate::hook_run) fn launcher_writes(words: &[String]) -> Vec<String> {
+    let Some((name, args)) = launcher_head(words) else {
+        return Vec::new();
+    };
+    if name != "script" {
+        return Vec::new();
     }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (options, operands) = parse(&args, &SCRIPT);
+    let logs = [
+        "I",
+        "O",
+        "B",
+        "T",
+        "log-in",
+        "log-out",
+        "log-io",
+        "log-timing",
+    ];
+    let mut files: Vec<String> = values(&options, &logs)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    files.extend(operands.first().map(|file| (*file).to_owned()));
+    files
 }
 
 /// The command string of `env -S` (`--split-string`), which `env` splits into words and runs. The
@@ -52,170 +226,135 @@ pub(super) fn env_split_string(words: &[String]) -> Option<String> {
             "-u" | "--unset" | "-C" | "--chdir" => {
                 rest.next();
             }
-            _ => {
-                if let Some(value) = word
-                    .strip_prefix("-S")
-                    .or_else(|| word.strip_prefix("--split-string="))
-                {
-                    return Some(value.to_owned());
-                }
-                if !word.starts_with('-') && !word.contains('=') {
-                    return None;
-                }
-            }
+            _ => match attached_split_string(word) {
+                Some(value) => return Some(value.to_owned()),
+                // The first word that is no option and no assignment is the command of `env`.
+                None if !word.starts_with('-') && !word.contains('=') => return None,
+                None => {}
+            },
         }
     }
     None
+}
+
+/// The value of `-SVALUE` or `--split-string=VALUE`.
+fn attached_split_string(word: &str) -> Option<&str> {
+    word.strip_prefix("-S")
+        .or_else(|| word.strip_prefix("--split-string="))
+}
+
+/// The text that a shell reads from standard input, when the text is known: a here string, or the
+/// text that `echo` or `printf` in the segment `previous` prints. `words` is the shell segment. A
+/// shell with a `-c` script or a script file operand reads no commands from input.
+pub(super) fn piped_script(previous: Option<&Segment>, words: &[String]) -> Option<String> {
+    let words = program_words(words);
+    let (first, tail) = words.split_first()?;
+    if !SHELLS.contains(&program(first)) {
+        return None;
+    }
+    if let Some(text) = here_string(tail) {
+        return Some(text);
+    }
+    let (options, operands) = parse(tail, &SHELL);
+    let has_operand = operands.iter().any(|word| !is_redirect_word(word));
+    let reads_input = has(&options, &["s"]) || !has_operand;
+    if has(&options, &["c"]) || !reads_input {
+        return None;
+    }
+    printed_text(previous?)
+}
+
+/// The text of a here string (`<<< TEXT`) in `args`.
+fn here_string(args: &[&str]) -> Option<String> {
+    let index = args.iter().position(|arg| arg.starts_with("<<<"))?;
+    let attached = &args[index].strip_prefix("<<<")?;
+    let text = if attached.is_empty() {
+        args.get(index + 1)?
+    } else {
+        attached
+    };
+    Some((*text).to_owned())
+}
+
+/// Whether `word` is a redirect, such as `<file`, `>out`, or `2>&1`.
+fn is_redirect_word(word: &str) -> bool {
+    word.trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with(['<', '>'])
+}
+
+/// The text that the segment `previous` prints, when it is `echo` or `printf`. The sequence `\n`
+/// in the text counts as a line end, because both programs print it as one.
+fn printed_text(previous: &Segment) -> Option<String> {
+    let words = program_words(&previous.words);
+    let (first, tail) = words.split_first()?;
+    let operands: Vec<&str> = match program(first) {
+        "echo" => tail
+            .iter()
+            .copied()
+            .skip_while(|word| matches!(*word, "-n" | "-e" | "-E" | "-ne" | "-en"))
+            .collect(),
+        "printf" => tail.to_vec(),
+        _ => return None,
+    };
+    (!operands.is_empty()).then(|| operands.join("\n").replace("\\n", "\n"))
+}
+
+/// The value of the `-c`, `--command`, or `--session-command` option of `args`, read with `spec`.
+fn option_script(args: &[&str], spec: &Spec) -> Option<String> {
+    let (options, _) = parse(args, spec);
+    values(&options, &COMMAND_OPTIONS)
+        .first()
+        .map(|script| (*script).to_owned())
 }
 
 /// The first operand of `trap` after its options: the command that runs on the signal. `trap -`
 /// resets a handler, and `trap -l` and `trap -p` only list, so those give `None`.
 fn trap_script(args: &[&str]) -> Option<String> {
-    args.iter()
-        .find(|arg| !(arg.starts_with('-') && arg.len() > 1))
-        .filter(|arg| **arg != "-")
-        .map(|arg| (*arg).to_owned())
-}
-
-/// The value of the `-c` or `--command` option in `args`. `short_values` lists the other short
-/// options that take a value, and `long_values` the long ones. The value can be attached
-/// (`-cCMD`, `--command=CMD`), or stand in the next word, and a short cluster such as `-lc` ends
-/// with it. A long name can be cut short, as `--comm`.
-fn command_option(args: &[&str], short_values: &str, long_values: &[&str]) -> Option<String> {
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        if let Some(long) = arg.strip_prefix("--") {
-            let (name, attached) = long
-                .split_once('=')
-                .map_or((long, None), |(n, v)| (n, Some(v)));
-            if name.len() >= 2 && "command".starts_with(name) {
-                return attached.or_else(|| iter.next()).map(str::to_owned);
-            }
-            if attached.is_none() && long_values.contains(&name) {
-                iter.next();
-            }
-        } else if let Some(cluster) = arg.strip_prefix('-') {
-            for (index, flag) in cluster.char_indices() {
-                if flag != 'c' && !short_values.contains(flag) {
-                    continue;
-                }
-                let attached = &cluster[index + flag.len_utf8()..];
-                let value = if attached.is_empty() {
-                    iter.next()
-                } else {
-                    Some(attached)
-                };
-                return if flag == 'c' {
-                    value.map(str::to_owned)
-                } else {
-                    // The value of another option is not the script. Keep reading the words.
-                    command_option(&iter.collect::<Vec<_>>(), short_values, long_values)
-                };
-            }
-        }
-    }
-    None
+    let (_, operands) = parse(args, &TRAP);
+    let script = operands.first()?;
+    (*script != "-").then(|| (*script).to_owned())
 }
 
 /// The script of `flock FILE -c CMD`, or of `flock -c CMD FILE`. `flock FILE CMD ARGS` runs its
 /// command without a shell, and the wrapper skip reads that form.
 fn flock_script(args: &[&str]) -> Option<String> {
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        match arg {
-            "-c" | "--command" => return iter.next().map(str::to_owned),
-            "-w" | "--timeout" | "--wait" | "-E" | "--conflict-exit-code" => {
-                iter.next();
-            }
-            _ if arg.starts_with("--command=") => {
-                return arg.strip_prefix("--command=").map(str::to_owned);
-            }
-            _ if arg.starts_with('-') && arg.len() > 1 => {
-                // A cluster such as `-xc` ends with the option that takes the next word.
-                let short = !arg.starts_with("--");
-                if short && arg.ends_with('c') {
-                    return iter.next().map(str::to_owned);
-                }
-                if short && arg.ends_with(['w', 'E']) {
-                    iter.next();
-                }
-            }
-            // The lock file. Only an option right after it can still be `-c`.
-            _ => {
-                return match iter.next() {
-                    Some("-c" | "--command") => iter.next().map(str::to_owned),
-                    _ => None,
-                };
-            }
-        }
+    let (options, operands) = parse(args, &FLOCK);
+    if let Some(script) = values(&options, &COMMAND_OPTIONS).first() {
+        return Some((*script).to_owned());
     }
-    None
+    // The first operand is the lock file. `-c` can follow it.
+    match operands.get(1..)? {
+        ["-c" | "--command", script, ..] => Some((*script).to_owned()),
+        _ => None,
+    }
 }
 
 /// The command of `watch`. It joins its operands with spaces and gives them to `sh -c`.
 fn watch_script(args: &[&str]) -> Option<String> {
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        match arg {
-            "--" => return join_rest(None, iter),
-            "-n" | "--interval" => {
-                iter.next();
-            }
-            _ if arg.starts_with('-') && arg.len() > 1 => {
-                if !arg.starts_with("--") && arg.ends_with('n') {
-                    iter.next();
-                }
-            }
-            _ => return join_rest(Some(arg), iter),
-        }
-    }
-    None
+    let (_, operands) = parse(args, &WATCH);
+    (!operands.is_empty()).then(|| operands.join(" "))
 }
 
-/// The short options of `ssh` that take a value.
-const SSH_VALUE_OPTIONS: &str = "BbcDEeFIiJLlmOoPpQRSWw";
-
-/// The command that `ssh` runs: the words after the host, which the remote shell reads. The
-/// `ProxyCommand` and `LocalCommand` options of `-o` run a command on this host.
+/// The commands that `ssh` runs: the words after the host, which the remote shell reads, and the
+/// command of each option that runs one on this host.
 fn ssh_script(args: &[&str]) -> Option<String> {
-    let mut iter = args.iter().copied();
-    let mut scripts: Vec<String> = Vec::new();
-    while let Some(arg) = iter.next() {
-        let Some(cluster) = arg.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
-            scripts.extend(join_rest(None, iter));
-            break;
-        };
-        let Some((index, flag)) = cluster
-            .char_indices()
-            .find(|(_, flag)| SSH_VALUE_OPTIONS.contains(*flag))
-        else {
-            continue;
-        };
-        let attached = &cluster[index + flag.len_utf8()..];
-        let value = if attached.is_empty() {
-            iter.next().unwrap_or_default()
-        } else {
-            attached
-        };
-        if flag == 'o' {
-            scripts.extend(local_command(value));
-        }
+    let (options, operands) = parse(args, &SSH);
+    let mut scripts: Vec<String> = values(&options, &["o"])
+        .into_iter()
+        .filter_map(local_command)
+        .collect();
+    if let Some(remote) = operands.get(1..).filter(|rest| !rest.is_empty()) {
+        scripts.push(remote.join(" "));
     }
     (!scripts.is_empty()).then(|| scripts.join("\n"))
 }
 
-/// The command of an `-o ProxyCommand=CMD` or `-o LocalCommand=CMD` value. The name does not
-/// depend on case, and a space can stand for the `=`.
+/// The command of an `-o ProxyCommand=CMD`, `LocalCommand`, or `KnownHostsCommand` value. The name
+/// does not depend on case, and a space can stand for the `=`.
 fn local_command(option: &str) -> Option<String> {
     let (name, command) = option.split_once(['=', ' ', '\t'])?;
-    ["proxycommand", "localcommand"]
-        .iter()
-        .any(|known| name.eq_ignore_ascii_case(known))
+    let name = name.to_ascii_lowercase();
+    SSH_LOCAL_COMMANDS
+        .contains(&name.as_str())
         .then(|| command.trim_start_matches(['=', ' ', '\t']).to_owned())
-}
-
-/// `first`, if any, and the rest of `words`, joined with spaces. `None` when that is empty.
-fn join_rest<'a>(first: Option<&'a str>, words: impl Iterator<Item = &'a str>) -> Option<String> {
-    let joined = first.into_iter().chain(words).collect::<Vec<_>>().join(" ");
-    (!joined.is_empty()).then_some(joined)
 }

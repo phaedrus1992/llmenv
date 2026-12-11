@@ -238,7 +238,7 @@ fn a_launcher_with_no_script_gives_no_segments() {
         "watch",
         "ssh host",
         "ssh -p 22 host",
-        "ssh -o StrictHostKeyChecking=no host",
+        "ssh -o BatchMode=yes host",
     ] {
         assert_eq!(words_of(command).len(), 1, "{command}");
     }

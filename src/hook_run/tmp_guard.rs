@@ -8,7 +8,8 @@
 //! symlink. A command that changes into `/tmp` and then writes a relative path is not seen.
 
 use crate::hook_run::shell_split::{
-    SHELLS, Segment, is_text_search, nesting_reason, program, program_words, quoted_segments,
+    SHELLS, Segment, is_text_search, launcher_writes, nesting_reason, program, program_words,
+    quoted_segments,
 };
 use crate::hook_run::shell_tool::{SHELL_TOOLS, is_shell_tool};
 use redirects::{prepare, quotes_are_reliable, redirect_targets};
@@ -286,6 +287,7 @@ fn written_paths(segment: &Segment, next: Option<&str>, reliable: bool) -> Vec<S
     };
     let mut paths = redirect_targets(&words, quoted, next);
     paths.extend(command_paths(&words, 0));
+    paths.extend(launcher_writes(&words));
     paths
 }
 
@@ -373,105 +375,11 @@ fn command_paths(words: &[String], depth: usize) -> Vec<String> {
     paths
 }
 
-/// Whether a `-t` or `--target-directory` option is present without its value, which happens when
-/// a command substitution held the value and the splitter hoisted it out.
-fn target_value_missing(args: &[&str]) -> bool {
-    args.iter().enumerate().any(|(index, arg)| {
-        let is_target = *arg == "-t" || arg.starts_with("--target-dir");
-        if !is_target {
-            return false;
-        }
-        let has_inline_value = *arg == "-t" && arg.len() > 2 || arg.contains('=');
-        if has_inline_value {
-            return false;
-        }
-        args.get(index + 1).is_none()
-    })
-}
-
-/// Every operand of a command that writes all of them. An option with an attached value, such as
-/// `--tmpdir=/tmp`, gives the value. `touch -r FILE` reads `FILE`, so that value is skipped.
-fn all_operands<'a>(name: &str, args: &[&'a str]) -> Vec<&'a str> {
-    let mut operands = Vec::new();
-    let mut iter = args.iter().copied();
-    while let Some(arg) = iter.next() {
-        if name == "touch" && matches!(arg, "-r" | "--reference") {
-            iter.next();
-        } else if let Some((_, value)) = arg.strip_prefix("--").and_then(|a| a.split_once('=')) {
-            operands.push(value);
-        } else if !arg.starts_with('-') {
-            operands.push(arg);
-        }
-    }
-    operands
-}
-
-/// The short options of `cp`, `mv`, `install`, and `ln` that take a value, other than `-t`. A value
-/// must not be read as a cluster that holds a `t`.
-const DESTINATION_VALUE_OPTIONS: [char; 5] = ['S', 'm', 'o', 'g', 'Z'];
-
-/// Whether a `cp`, `mv`, or `ln` has fewer than the two operands it needs, which happens when a
-/// command substitution held one and the splitter hoisted it out. A `-t` value is the
-/// destination, so such a command is checked normally.
-fn missing_destination(args: &[&str]) -> bool {
-    let has_target = args.iter().any(|arg| {
-        *arg == "-t"
-            || (arg.starts_with("-t") && !arg.starts_with("--"))
-            || arg.starts_with("--target-dir")
-    });
-    if has_target {
-        return false;
-    }
-    let mut operands = 0;
-    let mut options_done = false;
-    for arg in args {
-        if *arg == "--" && !options_done {
-            options_done = true;
-        } else if options_done || !arg.starts_with('-') {
-            operands += 1;
-        }
-    }
-    operands < 2
-}
-
-/// The place that `cp`, `mv`, `install`, or `ln` writes to: the `-t` or `--target-directory` value,
-/// else the last operand. A `-t` can be attached (`-t/tmp`) or stand in a cluster (`-rt`). The
-/// sources are reads, so they are not returned.
-fn destination<'a>(args: &[&'a str]) -> Option<&'a str> {
-    let target = writers::option_values(
-        args,
-        &['t'],
-        &DESTINATION_VALUE_OPTIONS,
-        &["target-directory"],
-    );
-    if let Some(target) = target.last() {
-        return Some(target);
-    }
-    last_operand(args)
-}
-
-/// The last word that is not an option. A word after `--` is an operand even with a dash.
-fn last_operand<'a>(args: &[&'a str]) -> Option<&'a str> {
-    let mut last = None;
-    let mut options_done = false;
-    for arg in args.iter().copied() {
-        if arg == "--" && !options_done {
-            options_done = true;
-        } else if options_done || !arg.starts_with('-') {
-            last = Some(arg);
-        }
-    }
-    last
-}
-
-/// The place that `rsync` writes to: the last operand. Its `-t` keeps the times and takes no value,
-/// so no option names the destination. A remote destination, such as `host:/tmp/x`, is not a
-/// path of this host, so it does not start with a slash.
-fn rsync_destination<'a>(args: &[&'a str]) -> Option<&'a str> {
-    last_operand(args)
-}
-
 mod ansi_c;
+mod operands;
+use operands::{
+    all_operands, destination, missing_destination, rsync_destination, target_value_missing,
+};
 mod redirects;
 mod roots;
 use roots::is_tmp_path;

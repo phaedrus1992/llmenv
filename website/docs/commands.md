@@ -1495,17 +1495,27 @@ It reads the script of these programs in the same way, quoted or not:
 
 - `trap`: the first operand after the options.
 - `su`, `runuser`, `script`, and `flock`: the value of `-c` or `--command`.
-  `runuser -u USER COMMAND` and `flock FILE COMMAND` run the command without a shell, and the guard reads that command too.
-- `watch`: the operands, joined with spaces.
-- `ssh`: the words after the host, and the command of a `-o ProxyCommand` or `-o LocalCommand` option.
+  `su` and `runuser` also read `--session-command`.
+  `runuser -u USER COMMAND`, `flock FILE COMMAND`, and the macOS form `script FILE COMMAND`
+  run the command without a shell, and the guard reads that command too.
+- `watch`: the operands, joined with spaces, after the value options `-n` and `-q`.
+- `ssh`: the words after the host, and the command of a `-o ProxyCommand`, `LocalCommand`, or `KnownHostsCommand` option.
+- A shell that reads its commands from input: the text that a preceding `echo` or `printf` prints,
+  and the text of a here string.
+  The guard does not know the text that another program prints, as in `curl URL | sh`.
+
+The guard also denies a log file of `script` under a temp root:
+its first operand, and the value of `-I`, `-O`, `-B`, and `-T`.
 
 The guard skips a `#` comment and the body of a heredoc that feeds a data program, so a lone quote there
 does not change how the next line is read.
 A data program is `cat`, `tee`, `grep`, `rg`, `git`, `gh`, `llmenv`, `jq`, `read`, `:`,
 or a similar program that does not run its input.
 The body of a heredoc stays in the command when any other program is on its line, as in `bash <<EOF` and `cat <<EOF | sh`.
+It also stays when the line holds a process substitution, such as `cat <<EOF > >(sh)`, or a `git` alias option.
 The `$(...)` and backtick parts of an unquoted heredoc body run, so the guard still reads them.
 A quote inside `$(...)` or backticks does not end the quote around the substitution.
+A `#` inside backticks or `${...}` is not a comment that hides the text after it.
 The commit gate, the `cd` advisory, and the slippage check use the same splitter.
 They skip comments and heredoc bodies, and they read these scripts too.
 A long option can be a unique prefix, as in `wget --output-doc=/tmp/x`.

@@ -5,43 +5,8 @@
 //! quote then hides the commands after it. This pass removes the text first, so the quote state of
 //! the later scans stays true.
 
-use std::iter::Peekable;
-use std::str::Chars;
-
-use super::scan::{take_backtick, take_until_close};
-use super::words::split_words;
-use super::{MAX_SUBSTITUTION_DEPTH, NestingTooDeep, program, program_words};
-
-/// The programs that read a heredoc as data. A heredoc on a line that holds any other program may
-/// be a script, so its body stays in the command.
-const DATA_PROGRAMS: [&str; 26] = [
-    ":",
-    "true",
-    "cat",
-    "tee",
-    "grep",
-    "egrep",
-    "fgrep",
-    "rg",
-    "wc",
-    "sort",
-    "uniq",
-    "head",
-    "tail",
-    "cut",
-    "tr",
-    "jq",
-    "git",
-    "gh",
-    "llmenv",
-    "read",
-    "mapfile",
-    "readarray",
-    "column",
-    "base64",
-    "diff",
-    "comm",
-];
+use super::heredoc_data::{expansions, is_data_line};
+use super::{MAX_SUBSTITUTION_DEPTH, NestingTooDeep};
 
 /// `command` without its comments, and without the body of a heredoc that a data program reads.
 /// The body of an unquoted heredoc keeps its `$(...)` and backtick parts, because the shell runs
@@ -211,13 +176,16 @@ impl Scan {
 
     /// Read a line end or a heredoc operator, or copy `c`.
     fn lines(&mut self, c: char) {
-        let double = self.current.double;
+        // Inside double quotes a line end and `<<` are text.
+        if self.current.double {
+            return self.take(1);
+        }
         let herestring = self.chars.get(self.at + 2) == Some(&'<');
         match (c, self.next_char()) {
-            ('\n', _) if !double => self.newline(),
+            ('\n', _) => self.newline(),
             // A here string is one operator. Without this, its last two `<` read as a heredoc.
-            ('<', Some('<')) if !double && herestring => self.take(3),
-            ('<', Some('<')) if !double && self.starts_heredoc() => self.heredoc(),
+            ('<', Some('<')) if herestring => self.take(3),
+            ('<', Some('<')) if self.starts_heredoc() => self.heredoc(),
             _ => self.take(1),
         }
     }
@@ -392,47 +360,5 @@ impl Scan {
         if !doc.quoted {
             self.out.push_str(&expansions(&body));
         }
-    }
-}
-
-/// Whether every command on `line` is a data program, so that a heredoc on the line is text. A
-/// process substitution on the line can hand the heredoc to a shell, and a `git` alias can run it,
-/// so either one makes the line not data.
-fn is_data_line(line: &str) -> bool {
-    if line.contains(">(") || line.contains("<(") {
-        return false;
-    }
-    let segments = split_words(line);
-    !segments.is_empty()
-        && segments.iter().all(|segment| {
-            let is_data_program = program_words(&segment.words)
-                .first()
-                .is_some_and(|first| DATA_PROGRAMS.contains(&program(first)));
-            is_data_program && !segment.words.iter().any(|word| word.contains("alias."))
-        })
-}
-
-/// The `$(...)` and backtick parts of the unquoted heredoc body `body`, as one `:` command. The
-/// shell runs each of them when it reads the body. Empty when the body holds none.
-fn expansions(body: &str) -> String {
-    let mut found = String::new();
-    let mut chars: Peekable<Chars<'_>> = body.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '$' if chars.peek() == Some(&'(') => {
-                chars.next();
-                found.push_str(&format!(" $({})", take_until_close(&mut chars)));
-            }
-            '`' => found.push_str(&format!(" `{}`", take_backtick(&mut chars))),
-            _ => {}
-        }
-    }
-    if found.is_empty() {
-        found
-    } else {
-        format!(":{found}\n")
     }
 }

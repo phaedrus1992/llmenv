@@ -226,6 +226,82 @@ fn a_heredoc_that_feeds_a_process_substitution_is_read() {
     }
 }
 
+/// BSD and macOS `script FILE COMMAND` runs its command with no `-c`, and it writes FILE.
+#[test]
+fn script_without_a_dash_c_runs_its_command_and_writes_its_log() {
+    let denied = [
+        "script -q /dev/null touch /tmp/x",
+        "script -q /tmp/log",
+        "script -q /tmp/log ls",
+        "script -a -t 0 /tmp/log ls",
+        "script -O /tmp/out -c ls /dev/null",
+        "script -I /tmp/in /dev/null",
+        "script --log-out=/tmp/out /dev/null",
+        "script --log-timing /tmp/t /dev/null",
+        "script -T /tmp/t -c ls /dev/null",
+        "sudo script -q /dev/null touch /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+    for command in [
+        "script -q /dev/null ls /tmp",
+        "script -c ls /dev/null",
+        "script",
+    ] {
+        assert_eq!(bash(command), None, "denied: {command:?}");
+    }
+}
+
+/// `su` and `runuser` also run `--session-command`, and `ssh` runs the local command of more options
+/// than `ProxyCommand`. `watch` takes more value options than `-n`.
+#[test]
+fn more_launcher_forms_are_read() {
+    let denied = [
+        "su --session-command 'touch /tmp/x' root",
+        "su --session-command='touch /tmp/x' root",
+        "su --ses='touch /tmp/x' root",
+        "runuser --session-command 'touch /tmp/x' bob",
+        "ssh -o 'KnownHostsCommand=touch /tmp/x' host",
+        "ssh -oKnownHostsCommand='touch /tmp/x' host",
+        "watch -q 3 touch /tmp/x",
+        "watch -n 5 -q 3 touch /tmp/x",
+        "watch --equexit 3 touch /tmp/x",
+        "watch --interval=5 touch /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
+/// A shell that reads its commands from standard input runs the text that `echo` or `printf` before
+/// it prints, and the text of a here string.
+#[test]
+fn text_piped_to_a_shell_is_read_as_commands() {
+    let denied = [
+        "echo 'touch /tmp/pwn' | sh",
+        "echo touch /tmp/pwn | bash",
+        "echo -n 'touch /tmp/pwn' | sh -s",
+        "printf '%s\\n' 'touch /tmp/pwn' | bash",
+        "printf 'touch /tmp/a\\ntouch /tmp/b' | sh",
+        "echo 'echo hi > /tmp/pwn' | sudo sh",
+        "sh <<< 'touch /tmp/pwn'",
+        "bash <<<\"touch /tmp/pwn\"",
+        "echo hi; echo 'touch /tmp/pwn' | zsh",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+    for command in [
+        "echo 'ls /tmp' | sh",
+        "echo hi | sh -c 'cat'",
+        "echo 'touch /tmp/x' | cat",
+        "echo hi | sh script.sh",
+    ] {
+        assert_eq!(bash(command), None, "denied: {command:?}");
+    }
+}
+
 /// A process substitution after a redirect or a pipe is a command. `space_redirects` must not put a
 /// space between the `>` and the `(`.
 #[test]

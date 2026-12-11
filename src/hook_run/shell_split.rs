@@ -149,7 +149,9 @@ fn segments_at(
     let command = split_at_depth(&prepare(&strip_noise(command)?), depth)?;
     let mut segments = Vec::new();
     for segment in split_words(&command) {
-        if let Some(inner) = nested_command(&segment.words) {
+        let inner = nested_command(&segment.words)
+            .or_else(|| piped_script(segments.last(), &segment.words));
+        if let Some(inner) = inner {
             segments.extend(segments_at(&inner, depth + 1, prepare)?);
         }
         segments.push(segment);
@@ -178,8 +180,11 @@ pub(super) fn program(word: &str) -> &str {
 }
 
 mod launchers;
-use launchers::{env_split_string, launched_command};
+pub(in crate::hook_run) use launchers::launcher_writes;
+use launchers::{env_split_string, launched_command, piped_script};
+mod heredoc_data;
 mod noise;
+mod options;
 use noise::strip_noise;
 mod runners;
 mod scan;
@@ -355,6 +360,9 @@ fn task_end_target(words: &[String]) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod launcher_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod noise_tests;
