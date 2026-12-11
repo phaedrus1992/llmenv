@@ -43,6 +43,9 @@ pub(super) async fn store_new_rules(
         batch.push(rule);
         match store_rule(client, state_dir, run, rule).await {
             Ok(()) => stored += 1,
+            // The write breaker told the agent when it opened, and every later rule would skip
+            // too. The rules left over keep the checkpoint for the next run (#4338).
+            Err(e) if e.is::<crate::hook_run::recall_breaker::Skipped>() => break,
             Err(e) => {
                 crate::agent_notice::record_fixed_with_cause(
                     "llmenv: consolidation could not store a rule, and it is tried again on the \

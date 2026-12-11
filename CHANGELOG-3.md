@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Stop a slow memory server from losing transcripts. A write breaker skips memory writes for five minutes after three slow calls in a row. It covers the transcript record, the web memory store, and the consolidation store. A queued record or store that fails on a timeout or a refused connection keeps its attempts, so an outage no longer drops it after three tries. A job that is older than seven days is still dropped. A session start now starts the one transcript drain, not up to 20 record processes. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp#write-breaker). [fix:hook] [#4338]
 - Name the cause when `claude -p` fails during consolidation and prints nothing on stderr, and name the cause when its output is not UTF-8 or its input cannot be written. Before, the notice held an empty reason. [fix:consolidation] [#4306]
 - Move `serde` from the yanked 1.0.229 to 1.0.230, so `cargo install --locked` no longer warns about a yanked crate. [fix:deps] [#4301]
 - Close a task that was never started with `task done` when its start would be accepted, instead of refusing it, so an agent that did the work does not need `--force`. A task behind another task is still refused, and the error names that task and the call to run again. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#task). [fix:task] [#4253]

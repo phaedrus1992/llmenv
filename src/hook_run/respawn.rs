@@ -53,11 +53,14 @@ fn respawn_job_with_exe(
     let stdin = cp.inputs.to_string();
     match cp.kind {
         JobKind::IcmStore => spawn_detached(icm_store_command(exe, Some(path)), Some(&stdin), cwd),
-        JobKind::SessionLogRecord => spawn_detached(
-            crate::session_log::detached::record_command(exe, Some(path)),
-            Some(&stdin),
-            cwd,
-        ),
+        // The transcript drainer records the queue, paced, and holds the lock that keeps a second
+        // one out. A resume starts it once, not one process for each job (#4338).
+        JobKind::SessionLogRecord => {
+            if let Some(state_dir) = checkpoint::spawner_state_dir() {
+                crate::session_log::queue::start_drainer(&state_dir);
+            }
+            Ok(())
+        }
         JobKind::Consolidation => {
             spawn_detached(consolidation_run_command(exe, Some(path)), None, cwd)
         }
