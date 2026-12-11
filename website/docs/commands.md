@@ -1843,7 +1843,16 @@ It follows the directory from its own folder and each `cd` in the same command, 
 temp root makes a later relative write a write there, and the guard denies it.
 A `popd` or a `cd -` leaves the directory unknown, and a later relative write is denied.
 A read of `/tmp` is allowed, and so is a copy from `/tmp` to another place.
-A redirect sign inside quotes is text, not a redirect, and `echo hi>/tmp/x` is a redirect.
+A quoted or escaped redirect sign is text for a search program (`rg`, `grep`, `egrep`, `fgrep`, and `git grep`),
+so `rg '>&' src` writes nothing.
+(changed in v3.15.0, [#4331](https://github.com/phaedrus1992/llmenv/issues/4331))
+For any other program, a word that starts with `>` is read as a redirect even in quotes,
+because the program may run the word as shell code.
+The guard also reads such a word as a redirect when the command holds `#`, `<<`, or `$'`,
+because a lone quote there hides where a quoted word ends.
+A redirect joined to a word, as in `echo hi>/tmp/x`, is a redirect.
+The guard also reads the commands of `eval`, `env -S`, and the `-c` script of
+`sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, `mksh`, and `fish`.
 A long option can be a unique prefix, as in `wget --output-doc=/tmp/x`.
 The guard reads a prefix of a listed option as that option.
 The known limits are an `rsync` destination that is followed by an option.

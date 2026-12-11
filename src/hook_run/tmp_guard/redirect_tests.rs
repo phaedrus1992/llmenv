@@ -3,8 +3,36 @@
 
 use proptest::prelude::*;
 
-use super::redirect_target;
+use super::redirects::{redirect_target, redirect_targets, space_redirects};
 use super::tests::{RULE, bash, bash_in_session};
+
+proptest! {
+    #[test]
+    fn a_quoted_word_gives_no_target(words in prop::collection::vec("\\PC{0,8}", 0..5)) {
+        let quoted = vec![true; words.len()];
+        prop_assert!(redirect_targets(&words, &quoted, Some("/tmp/x")).is_empty());
+    }
+
+    #[test]
+    fn only_an_unquoted_redirect_word_gives_a_target(
+        entries in prop::collection::vec(("[a-z]{1,6}", any::<bool>()), 0..5),
+    ) {
+        let words: Vec<String> = entries.iter().map(|(name, _)| format!(">{name}")).collect();
+        let quoted: Vec<bool> = entries.iter().map(|(_, quoted)| *quoted).collect();
+        let expected: Vec<String> = entries
+            .iter()
+            .filter(|(_, quoted)| !quoted)
+            .map(|(name, _)| name.clone())
+            .collect();
+        prop_assert_eq!(redirect_targets(&words, &quoted, None), expected);
+    }
+
+    #[test]
+    fn single_quoted_text_is_not_spaced(text in "[ -&(-~]{0,16}") {
+        let command = format!("'{text}'");
+        prop_assert_eq!(space_redirects(&command), command);
+    }
+}
 
 #[test]
 fn a_redirect_joined_to_the_word_before_it_is_denied() {
@@ -88,7 +116,116 @@ fn a_redirect_to_a_file_after_the_ampersand_is_still_denied() {
     }
 }
 
+/// A quoted or escaped `>` that starts a search pattern is not a redirect (#4331).
+#[test]
+fn a_quoted_redirect_sign_as_an_argument_is_allowed() {
+    let allowed = [
+        "cd /tmp/work && rg '>&' src",
+        "cd /tmp/work && rg \">&\" src",
+        "cd /tmp/work && rg \\>\\& src",
+        "cd /tmp/work && git grep '>' src",
+        "cd /tmp/work && git grep -e '2>' -- src",
+        "cd /tmp/work && rg '>>' src",
+        "cd /tmp/work && rg 2'>' src",
+        "rg '>/tmp/x' src",
+        "cd /tmp/work && sh -c \"rg '>&' src\"",
+        "cd /tmp/work && grep -r '>' src",
+        "cd /tmp/work\nrg '>&' src",
+        "cd /tmp/work && git -C repo grep '>' src",
+    ];
+    for command in allowed {
+        assert_eq!(bash(command), None, "denied: {command}");
+    }
+}
+
+/// The operator decides, so a quoted target after an unquoted operator is still a write, and so is
+/// an operator that reaches a second shell (#4331).
+#[test]
+fn an_unquoted_redirect_with_a_quoted_part_is_still_denied() {
+    let denied = [
+        "cd /tmp/work && cmd >& src",
+        "cd /tmp/work && cmd >&'src'",
+        "cmd >'/tmp/x'",
+        "cmd > \"/tmp/x\"",
+        "cmd 2\"\">/tmp/x",
+        "''>/tmp/x",
+        "eval echo '>' /tmp/x",
+        "eval '>/tmp/x'",
+        "sh -c '>/tmp/x'",
+        "bash -c \"> /tmp/x\"",
+        "env -S '>/tmp/x'",
+        "dash -c '>/tmp/x'",
+        "ksh -c '>/tmp/x'",
+        "fish -c 'echo hi >/tmp/x'",
+        "busybox sh -c 'echo hi >/tmp/x'",
+        "sh -c $'echo hi \\x3e/tmp/x'",
+        "eval $'echo hi\\x3e/tmp/x'",
+        "echo $'a'; touch /tmp/x",
+        "echo $'é'; touch /tmp/x",
+        "echo $'it\\'s'; touch /tmp/x",
+        "sh -c $'touch /tmp/x'",
+        "sh -c 'echo hi>/tmp/x'",
+        "eval 'echo hi>/tmp/x'",
+        "bash -c \"sh -c 'ls>/tmp/x'\"",
+        "rg '>' src > /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command}");
+    }
+}
+
+/// Only a search program is known to read its arguments as text. Any other program may run a
+/// quoted word as shell code, so the word is still read as a redirect (#4331).
+#[test]
+fn a_quoted_redirect_sign_for_another_program_is_still_denied() {
+    let denied = [
+        "trap '>/tmp/x' EXIT",
+        "$SHELL -c '>/tmp/x'",
+        "bash <<< '>/tmp/x'",
+        "echo '>/tmp/x' | sh",
+        "printf '%s' '>/tmp/x' | bash",
+        "fish -c '>/tmp/x'",
+        "busybox sh -c '>/tmp/x'",
+        "su root -c '>/tmp/x'",
+        "flock lock -c '>/tmp/x'",
+        "watch '>/tmp/x'",
+        "bash -c -- '>/tmp/x'",
+        "sh -c -e '>/tmp/x'",
+        "bash -c -- 'echo hi>/tmp/x'",
+        "sh -c -o pipefail 'echo hi>/tmp/x'",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command}");
+    }
+}
+
+/// A comment, a heredoc, or an ANSI-C string can hold a lone quote, which shifts the quote state of
+/// every later word. The quote state is then not used (#4331).
+#[test]
+fn a_lone_quote_does_not_hide_a_later_redirect() {
+    let denied = [
+        "true # don't\necho 'a '>/tmp/x",
+        "rg x # don't\necho 'a '>/tmp/x",
+        "true # a \" mark\necho \"a \">/tmp/x",
+        "cat <<EOF\ndon't\nEOF\necho 'a '>/tmp/x",
+        "grep x <<EOF\ndon't\nEOF\necho 'a '>/tmp/x",
+        "echo $'it\\'s ok' 'a '>/tmp/x",
+        "rg $'it\\'s ok' 'a '>/tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
 proptest! {
+    #[test]
+    fn a_quoted_pattern_that_starts_with_a_redirect_sign_is_allowed(
+        pattern in ">[>&|a-z/ ]{0,10}",
+    ) {
+        let command = format!("cd /tmp/work && rg '{pattern}' src");
+        prop_assert_eq!(bash(&command), None);
+    }
+
     #[test]
     fn a_redirect_gives_its_target_joined_or_in_the_next_word(
         fd in "[0-9]{0,2}",
