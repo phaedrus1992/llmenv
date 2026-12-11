@@ -2,11 +2,11 @@
 
 use proptest::prelude::*;
 
-use super::shell_writers::{
-    UNCHECKABLE, decode_ansi_c, find_paths, git_worktree_paths, resolve_vars, sed_paths,
-};
+use super::ansi_c::decode_ansi_c;
+use super::redirects::space_redirects;
+use super::shell_writers::{UNCHECKABLE, find_paths, git_worktree_paths, resolve_vars, sed_paths};
 use super::writers::{option_values, written_by_option};
-use super::{all_operands, deny_reason, destination, is_tmp_path, space_redirects};
+use super::{all_operands, deny_reason, destination, is_tmp_path};
 
 /// One path segment: a name, a `.`, or a `..`, so a path can hold every form that the guard
 /// resolves.
