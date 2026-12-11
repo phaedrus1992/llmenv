@@ -131,27 +131,6 @@ fn a_drain_failure_names_the_stage_that_failed() {
 }
 
 #[test]
-fn a_failed_record_keeps_its_job_and_stops_the_drain() {
-    let dir = tempfile::tempdir().unwrap();
-    queue_at(dir.path(), "2026-12-04T04:00:01Z");
-    queue_at(dir.path(), "2026-12-04T04:00:02Z");
-
-    let result = drain_with(
-        dir.path(),
-        MAX_DRAIN_PER_RUN,
-        &mut |_checkpoint, _payload| Err(failed("the memory backend is down")),
-        &mut || {},
-    );
-
-    assert!(result.is_err(), "a failed record must stop the drain");
-    assert_eq!(
-        pending_records(dir.path()).unwrap().len(),
-        2,
-        "a failed record must keep its job, and the job after it"
-    );
-}
-
-#[test]
 fn an_unreadable_payload_is_dropped_and_later_events_still_record() {
     let dir = tempfile::tempdir().unwrap();
     let broken = checkpoint::begin(
@@ -578,3 +557,5 @@ fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
     assert!(ours.iter().all(|l| !l.contains("cause-4233")), "{ours:?}");
     assert!(ours.iter().all(|l| l.contains("Fix:")), "{ours:?}");
 }
+
+mod settle;

@@ -325,3 +325,92 @@ fn a_second_record_job_on_one_checkpoint_stops_while_the_first_runs() {
 
     assert!(file.exists(), "a stopped job leaves the checkpoint");
 }
+
+// #4338: the per-event record child is the default transcript path. A server that is slower than
+// the call timeout must open the write breaker, so later children make no call.
+#[tokio::test]
+async fn slow_records_open_the_write_breaker_and_the_next_record_makes_no_call() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(ok_body())
+                .set_delay(Duration::from_millis(400)),
+        )
+        .mount(&server)
+        .await;
+    let client = McpHttpClient::test_new(server.uri(), Duration::from_millis(50)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..3 {
+        let id = format!("slow-{n}");
+        let err = record_guarded(&client, Some(dir.path()), &payload_with_id(&id))
+            .await
+            .unwrap_err();
+        assert!(
+            crate::hook_run::recall_breaker::write::is_server_slow(&err),
+            "{err:#}"
+        );
+    }
+    // The client timeout is shorter than the handshake delay, so each slow record sent one
+    // request.
+    let before = server.received_requests().await.unwrap().len();
+    assert_eq!(before, 3);
+    let err = record_guarded(&client, Some(dir.path()), &payload_with_id("after"))
+        .await
+        .unwrap_err();
+    assert!(
+        err.is::<crate::hook_run::recall_breaker::Skipped>(),
+        "{err:#}"
+    );
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        before,
+        "an open breaker makes no request"
+    );
+}
+
+// #4338: a resume counts an attempt before it starts the job. A job that stops on a slow server or
+// an open breaker gives that attempt back.
+#[test]
+fn a_record_that_stops_on_a_slow_server_gives_back_its_resume_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cp =
+        checkpoint::Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    cp.attempts = 2;
+    let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+    let json = serde_json::to_string(&payload_with_id("abc")).unwrap();
+    let attempts = || {
+        checkpoint::list(dir.path())
+            .into_iter()
+            .find_map(|e| match e {
+                checkpoint::Entry::Ready(p, c) if p == file => Some(c.attempts),
+                _ => None,
+            })
+    };
+
+    run_record_with(&json, Some(&file), |_| Err(skipped())).unwrap_err();
+    assert_eq!(attempts(), Some(1), "a skip gives the attempt back");
+
+    run_record_with(&json, Some(&file), |_| Err(failed("HTTP 400"))).unwrap_err();
+    assert_eq!(
+        attempts(),
+        Some(1),
+        "a plain failure keeps the attempt it had"
+    );
+}
+
+/// A record call that the open write breaker skipped.
+fn skipped() -> Failure {
+    Failure {
+        notice: RECORD_FAILED_NOTICE,
+        error: anyhow::Error::new(crate::hook_run::recall_breaker::Skipped),
+    }
+}
+
+#[test]
+fn a_skipped_record_gives_the_agent_no_notice() {
+    assert!(!needs_notice(&skipped()));
+    assert!(needs_notice(&failed("down")));
+}
