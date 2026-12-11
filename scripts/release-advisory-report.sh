@@ -9,8 +9,8 @@
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
-    echo "Usage: $(basename "$0") <branch> <deny-outcome> <npm-audit-json>" >&2
-    exit 2
+  echo "Usage: $(basename "$0") <branch> <deny-outcome> <npm-audit-json>" >&2
+  exit 2
 fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
