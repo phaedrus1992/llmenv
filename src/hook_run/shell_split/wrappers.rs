@@ -11,7 +11,7 @@ const STDBUF_OPTS: &[&str] = &["-i", "--input", "-o", "--output", "-e", "--error
 
 /// The wrappers that run a command with another environment, privilege, limit, or runner. Each
 /// one is skipped with its options, so the word after them is the program (#2542).
-pub(super) const WRAPPERS: [Wrapper; 21] = [
+pub(super) const WRAPPERS: [Wrapper; 23] = [
     (
         "env",
         &["-u", "--unset", "-C", "--chdir", "-S", "--split-string"],
@@ -96,6 +96,38 @@ pub(super) const WRAPPERS: [Wrapper; 21] = [
         0,
     ),
     ("caffeinate", &["-t", "-w"], 0),
+    // `script FILE COMMAND` of BSD and macOS runs its command with no `-c`. The `-c` form is a
+    // script, which `launchers.rs` reads, and so are the log files that the options name.
+    (
+        "script",
+        &[
+            "-c",
+            "--command",
+            "-E",
+            "--echo",
+            "-I",
+            "--log-in",
+            "-O",
+            "--log-out",
+            "-B",
+            "--log-io",
+            "-T",
+            "--log-timing",
+            "-m",
+            "--logging-format",
+            "-o",
+            "--output-limit",
+            "-t",
+        ],
+        1,
+    ),
+    // Only `runuser -u USER [--] COMMAND` runs a command directly. The `-c` forms are scripts, which
+    // `launchers.rs` reads.
+    (
+        "runuser",
+        &["-u", "--user", "-g", "--group", "-G", "--supp-group"],
+        0,
+    ),
     (
         "flock",
         &["-w", "--timeout", "-E", "--conflict-exit-code"],

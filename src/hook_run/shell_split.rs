@@ -101,6 +101,7 @@ fn is_descriptor_copy(c: char, prev_gt: bool) -> bool {
 /// # Errors
 /// Returns [`NestingTooDeep`] when the nesting goes past the depth bound.
 pub(super) fn ends_with_substitution(command: &str) -> Result<bool, NestingTooDeep> {
+    let command = strip_noise(command)?;
     let command = command.trim_end();
     if !command.ends_with([')', '`']) {
         return Ok(false);
@@ -145,10 +146,12 @@ fn segments_at(
     depth: usize,
     prepare: fn(&str) -> String,
 ) -> Result<Vec<Segment>, NestingTooDeep> {
-    let command = split_at_depth(&prepare(command), depth)?;
+    let command = split_at_depth(&prepare(&strip_noise(command)?), depth)?;
     let mut segments = Vec::new();
     for segment in split_words(&command) {
-        if let Some(inner) = nested_command(&segment.words) {
+        let inner = nested_command(&segment.words)
+            .or_else(|| piped_script(segments.last(), &segment.words));
+        if let Some(inner) = inner {
             segments.extend(segments_at(&inner, depth + 1, prepare)?);
         }
         segments.push(segment);
@@ -159,7 +162,7 @@ fn segments_at(
 /// The command that a segment hands to another shell: the arguments of `eval`, or the script of
 /// `sh -c` and its kin. `None` when the segment runs no nested command.
 fn nested_command(words: &[String]) -> Option<String> {
-    if let Some(script) = env_split_string(words) {
+    if let Some(script) = env_split_string(words).or_else(|| launched_command(words)) {
         return Some(script);
     }
     let words = program_words(words);
@@ -171,50 +174,23 @@ fn nested_command(words: &[String]) -> Option<String> {
     }
 }
 
-/// The command string of `env -S` (`--split-string`), which `env` splits into words and runs. The
-/// scan reads only the words that `env` takes before its command, so a `-S` in a command's own
-/// arguments, such as `git commit -S`, is not read as one.
-fn env_split_string(words: &[String]) -> Option<String> {
-    let mut rest = words
-        .iter()
-        .map(|w| w.trim_start_matches(['(', '{']))
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    if program(rest.next()?) != "env" {
-        return None;
-    }
-    while let Some(word) = rest.next() {
-        match word {
-            "-S" | "--split-string" => return rest.next().map(str::to_owned),
-            "-u" | "--unset" | "-C" | "--chdir" => {
-                rest.next();
-            }
-            _ => {
-                if let Some(value) = word
-                    .strip_prefix("-S")
-                    .or_else(|| word.strip_prefix("--split-string="))
-                {
-                    return Some(value.to_owned());
-                }
-                if !word.starts_with('-') && !word.contains('=') {
-                    return None;
-                }
-            }
-        }
-    }
-    None
-}
-
 /// The program name of a word: `/usr/bin/git` is `git`.
 pub(super) fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+mod launchers;
+pub(in crate::hook_run) use launchers::launcher_writes;
+use launchers::{env_split_string, launched_command, piped_script};
+mod heredoc_data;
+mod noise;
+mod options;
+use noise::strip_noise;
 mod runners;
 mod scan;
 mod subcommands;
 mod substitution;
-#[cfg(test)]
-pub(super) use scan::take_until_close;
+pub(in crate::hook_run) use scan::{take_backtick_raw, take_until_close};
 pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
 use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
 use substitution::{Substitution, part, read_substitution};
@@ -235,7 +211,7 @@ pub(super) fn program_words(words: &[String]) -> Vec<&str> {
         .map(|w| w.trim_start_matches(['(', '{']))
         .filter(|w| !w.is_empty())
         .collect();
-    skip_wrappers(skip_keywords(&words)).to_vec()
+    skip_wrappers(skip_keywords(&words), &[]).to_vec()
 }
 
 /// The shell reserved words that start a command list, such as the `do` of a loop. The command
@@ -266,10 +242,12 @@ fn skip_keywords<'a, 'b>(mut words: &'b [&'a str]) -> &'b [&'a str] {
 }
 
 /// `rest` without its leading env assignments, and wrappers with the words they take. The first
-/// word that is left is the program.
-fn skip_wrappers<'a, 'b>(mut rest: &'b [&'a str]) -> &'b [&'a str] {
+/// word that is left is the program. The skip stops at a program named in `stop`.
+fn skip_wrappers<'a, 'b>(mut rest: &'b [&'a str], stop: &[&str]) -> &'b [&'a str] {
     while let Some((word, tail)) = rest.split_first() {
-        if word.contains('=') && !word.starts_with('-') {
+        if stop.contains(&program(word)) {
+            break;
+        } else if word.contains('=') && !word.starts_with('-') {
             rest = tail;
         } else if let Some((_, value_opts, operands)) =
             WRAPPERS.iter().find(|(name, _, _)| *name == program(word))
@@ -382,5 +360,11 @@ fn task_end_target(words: &[String]) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod launcher_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod noise_tests;
 #[cfg(test)]
 mod tests;
