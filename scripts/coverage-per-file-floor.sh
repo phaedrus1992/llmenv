@@ -23,7 +23,7 @@ EXCEPTIONS_FILE="$REPO_ROOT/.github/coverage-per-file-exceptions.txt"
 is_excepted() {
   local rel="$1"
   [[ -f "$EXCEPTIONS_FILE" ]] || return 1
-  grep -vE '^[[:space:]]*(#|$)' "$EXCEPTIONS_FILE" | grep -qxF "$rel"
+  grep -qxF "$rel" < <(grep -vE '^[[:space:]]*(#|$)' "$EXCEPTIONS_FILE")
 }
 
 # Captured into a variable (not streamed via `< <(jq ...)`) so `set -e` sees
@@ -55,7 +55,7 @@ while IFS=$'\t' read -r pct filename; do
     printf '::error::%s is %.2f%% line coverage, below the %s%% per-file floor\n' "$rel" "$pct" "$FLOOR"
     FAILED=1
   fi
-done <<< "$FILE_LIST"
+done <<<"$FILE_LIST"
 
 if [[ "$FAILED" -eq 1 ]]; then
   echo "::error::one or more files are below the per-file coverage floor (${FLOOR}%)" >&2
