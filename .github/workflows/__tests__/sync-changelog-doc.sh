@@ -34,7 +34,7 @@ make_scratch_repo() {
 test_concatenates_newest_first() {
   local repo
   repo=$(make_scratch_repo)
-  cat > "$repo/CHANGELOG-1.md" <<'MD'
+  cat >"$repo/CHANGELOG-1.md" <<'MD'
 # Changelog
 
 Preamble text.
@@ -43,7 +43,7 @@ Preamble text.
 
 - v1 entry
 MD
-  cat > "$repo/CHANGELOG-2.md" <<'MD'
+  cat >"$repo/CHANGELOG-2.md" <<'MD'
 # Changelog
 
 Preamble text.
@@ -59,11 +59,11 @@ MD
   doc=$(cat "$repo/website/docs/changelog.md" 2>/dev/null || true)
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 0 ]] \
-    && [[ "$doc" == *"## Version 2.x"* ]] \
-    && [[ "$doc" == *"v2 entry"* ]] \
-    && [[ "$doc" == *"v1 entry"* ]] \
-    && [[ "${doc%%v2 entry*}" != *"v1 entry"* ]]
+  [[ $rc -eq 0 ]] &&
+    [[ "$doc" == *"## Version 2.x"* ]] &&
+    [[ "$doc" == *"v2 entry"* ]] &&
+    [[ "$doc" == *"v1 entry"* ]] &&
+    [[ "${doc%%v2 entry*}" != *"v1 entry"* ]]
 }
 
 # A `find | sort` producer feeding a `while read -d '' ... done < <(...)`
@@ -76,7 +76,7 @@ MD
 test_sort_failure_fails_loudly() {
   local repo
   repo=$(make_scratch_repo)
-  cat > "$repo/CHANGELOG-1.md" <<'MD'
+  cat >"$repo/CHANGELOG-1.md" <<'MD'
 # Changelog
 
 ## [Unreleased]
@@ -86,7 +86,7 @@ MD
 
   local fakebin
   fakebin=$(mktemp -d)
-  cat > "$fakebin/sort" <<'SH'
+  cat >"$fakebin/sort" <<'SH'
 #!/usr/bin/env bash
 exit 1
 SH
@@ -117,18 +117,18 @@ run_test "sync-changelog-doc: a find/sort failure fails the script instead of si
 test_sort_failure_leaves_existing_output_untouched() {
   local repo
   repo=$(make_scratch_repo)
-  cat > "$repo/CHANGELOG-1.md" <<'MD'
+  cat >"$repo/CHANGELOG-1.md" <<'MD'
 # Changelog
 
 ## [Unreleased]
 
 - v1 entry
 MD
-  printf 'previously generated content\n' > "$repo/website/docs/changelog.md"
+  printf 'previously generated content\n' >"$repo/website/docs/changelog.md"
 
   local fakebin
   fakebin=$(mktemp -d)
-  cat > "$fakebin/sort" <<'SH'
+  cat >"$fakebin/sort" <<'SH'
 #!/usr/bin/env bash
 exit 1
 SH

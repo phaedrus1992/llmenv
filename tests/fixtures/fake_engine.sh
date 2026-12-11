@@ -13,18 +13,18 @@
 set -eu
 
 if [ -n "${FAKE_ENGINE_ENV_DUMP:-}" ]; then
-    env >"$FAKE_ENGINE_ENV_DUMP"
+  env >"$FAKE_ENGINE_ENV_DUMP"
 fi
 
 if [ -n "${FAKE_ENGINE_ARGV_DUMP:-}" ]; then
-    : >"$FAKE_ENGINE_ARGV_DUMP"
-    for arg in "$@"; do
-        printf '%s\n' "$arg" >>"$FAKE_ENGINE_ARGV_DUMP"
-    done
+  : >"$FAKE_ENGINE_ARGV_DUMP"
+  for arg in "$@"; do
+    printf '%s\n' "$arg" >>"$FAKE_ENGINE_ARGV_DUMP"
+  done
 fi
 
 if [ -n "${FAKE_ENGINE_SLEEP_SECS:-}" ]; then
-    sleep "$FAKE_ENGINE_SLEEP_SECS"
+  sleep "$FAKE_ENGINE_SLEEP_SECS"
 fi
 
 exit "${FAKE_ENGINE_EXIT_CODE:-0}"
