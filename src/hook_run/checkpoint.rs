@@ -115,7 +115,7 @@ impl Checkpoint {
 
     /// Whether the job is older than the prune age. A job that gives its attempt back on a slow
     /// server never reaches the attempt cap, so its age ends it (#4338).
-    pub(crate) fn is_expired(&self, now: u64) -> bool {
+    fn is_expired(&self, now: u64) -> bool {
         self.created_at != 0 && now.saturating_sub(self.created_at) > PRUNE_DAYS * 86_400
     }
 

@@ -194,10 +194,7 @@ fn spawn_record_in(
 }
 
 /// The `llmenv session-log-record` child, before its stderr log and process group are set.
-pub(crate) fn record_command(
-    exe: std::path::PathBuf,
-    checkpoint: Option<&std::path::Path>,
-) -> Command {
+fn record_command(exe: std::path::PathBuf, checkpoint: Option<&std::path::Path>) -> Command {
     let mut cmd = Command::new(exe);
     cmd.arg("session-log-record")
         .stdin(Stdio::piped())

@@ -64,7 +64,7 @@ where
 ///
 /// # Errors
 /// Returns `Skipped` while the breaker is open. Otherwise returns the error from `call`.
-pub(crate) async fn guard_write<F, T>(path: &Path, call: F) -> anyhow::Result<T>
+async fn guard_write<F, T>(path: &Path, call: F) -> anyhow::Result<T>
 where
     F: Future<Output = anyhow::Result<T>>,
 {
