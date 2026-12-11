@@ -28,6 +28,15 @@ repos:
         language: system
         types: [markdown]
         stages: [pre-commit]
+      # shfmt and shellcheck run through one script that CI also runs (#4337).
+      - id: shell-lint
+        name: shfmt and shellcheck
+        entry: bash scripts/shell-lint.sh
+        language: system
+        # The same `.sh` suffix that CI selects. `shfmt` reads the style of `.editorconfig` for a
+        # file by its name, so a file with no suffix would get a different style.
+        files: '\.sh$'
+        stages: [pre-commit]
       - id: cargo-clippy
         name: cargo clippy
         entry: bash -c 'cargo clippy --all-features --tests --jobs "$(scripts/core_count.sh)" -- -D warnings'

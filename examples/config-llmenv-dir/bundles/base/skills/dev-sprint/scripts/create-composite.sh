@@ -67,13 +67,13 @@ if [[ -n "$LABELS_ARG" ]]; then
     echo "Warning: could not fetch repo labels (gh label list failed); attaching requested labels unvalidated." >&2
     labels_ok=0
   fi
-  IFS=',' read -ra REQUESTED <<< "$LABELS_ARG"
+  IFS=',' read -ra REQUESTED <<<"$LABELS_ARG"
   for raw in "${REQUESTED[@]}"; do
     # Trim surrounding whitespace.
     label="${raw#"${raw%%[![:space:]]*}"}"
     label="${label%"${label##*[![:space:]]}"}"
     [[ -z "$label" ]] && continue
-    if [[ "$labels_ok" -eq 0 ]] || grep -Fxq "$label" <<< "$REPO_LABELS"; then
+    if [[ "$labels_ok" -eq 0 ]] || grep -Fxq "$label" <<<"$REPO_LABELS"; then
       GH_ARGS+=("--label" "$label")
     else
       echo "Warning: label '$label' not found in this repo; skipping it." >&2

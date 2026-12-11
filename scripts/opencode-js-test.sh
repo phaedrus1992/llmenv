@@ -12,22 +12,22 @@ set -euo pipefail
 dir=src/adapter/opencode/js-test
 
 usage() {
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 coverage=()
 for arg in "$@"; do
-    case "$arg" in
+  case "$arg" in
     --help | -h)
-        usage
-        exit 0
-        ;;
+      usage
+      exit 0
+      ;;
     --coverage) coverage=(--coverage) ;;
     *)
-        echo "opencode-js-test.sh: unknown argument '$arg'. Fix: run with --help." >&2
-        exit 2
-        ;;
-    esac
+      echo "opencode-js-test.sh: unknown argument '$arg'. Fix: run with --help." >&2
+      exit 2
+      ;;
+  esac
 done
 
 cd "$(git rev-parse --show-toplevel)"
@@ -37,12 +37,12 @@ npm ci --prefix "$dir"
 # Any other advisory in the tree fails the run.
 known_advisory="https://github.com/advisories/GHSA-fc5q-39xc-vjpf"
 others=$({ npm audit --prefix "$dir" --json || true; } |
-    jq -r --arg known "$known_advisory" \
-        '[.vulnerabilities[].via[] | select(type == "object") | .url | select(. != $known)] | unique | .[]')
+  jq -r --arg known "$known_advisory" \
+    '[.vulnerabilities[].via[] | select(type == "object") | .url | select(. != $known)] | unique | .[]')
 if [ -n "$others" ]; then
-    echo "opencode-js-test.sh: npm audit found advisories other than the known one:" >&2
-    echo "$others" >&2
-    echo "Fix: update the toolchain in $dir, or review the advisory and add it here." >&2
-    exit 1
+  echo "opencode-js-test.sh: npm audit found advisories other than the known one:" >&2
+  echo "$others" >&2
+  echo "Fix: update the toolchain in $dir, or review the advisory and add it here." >&2
+  exit 1
 fi
 "$dir/node_modules/.bin/vitest" run ${coverage[@]+"${coverage[@]}"} --config "$dir/vitest.config.js"

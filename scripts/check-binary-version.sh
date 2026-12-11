@@ -17,30 +17,30 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-  --binary)
-    [[ $# -ge 2 ]] || {
-      echo "check-binary-version: --binary needs a path" >&2
+    --binary)
+      [[ $# -ge 2 ]] || {
+        echo "check-binary-version: --binary needs a path" >&2
+        exit 2
+      }
+      binary="$2"
+      shift 2
+      ;;
+    --expected)
+      [[ $# -ge 2 ]] || {
+        echo "check-binary-version: --expected needs a version" >&2
+        exit 2
+      }
+      expected="$2"
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "check-binary-version: unknown argument '$1'. Run with --help." >&2
       exit 2
-    }
-    binary="$2"
-    shift 2
-    ;;
-  --expected)
-    [[ $# -ge 2 ]] || {
-      echo "check-binary-version: --expected needs a version" >&2
-      exit 2
-    }
-    expected="$2"
-    shift 2
-    ;;
-  -h | --help)
-    usage
-    exit 0
-    ;;
-  *)
-    echo "check-binary-version: unknown argument '$1'. Run with --help." >&2
-    exit 2
-    ;;
+      ;;
   esac
 done
 

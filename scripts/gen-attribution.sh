@@ -12,9 +12,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if ! command -v cargo-about >/dev/null 2>&1; then
-	echo "error: cargo-about not found. Install with:" >&2
-	echo "  cargo install cargo-about --locked --features cli" >&2
-	exit 1
+  echo "error: cargo-about not found. Install with:" >&2
+  echo "  cargo install cargo-about --locked --features cli" >&2
+  exit 1
 fi
 
 echo "Generating THIRD-PARTY-LICENSES.md (binary/source distribution)..."

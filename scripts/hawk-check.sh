@@ -45,7 +45,7 @@ done
 has_target_dir=no
 for arg in "$@"; do
   case "${arg}" in
-  --target-dir | --target-dir=*) has_target_dir=yes ;;
+    --target-dir | --target-dir=*) has_target_dir=yes ;;
   esac
 done
 
