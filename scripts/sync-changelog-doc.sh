@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 OUT="$(mktemp)"
 trap 'rm -f "$OUT" "${CHANGELOG_LIST:-}"' EXIT
 
-cat > "$OUT" << 'FRONTMATTER'
+cat >"$OUT" <<'FRONTMATTER'
 ---
 id: changelog
 title: Changelog
@@ -46,8 +46,8 @@ FRONTMATTER
 # plain variable) because the list is NUL-delimited, and bash string
 # variables can't hold embedded NUL bytes.
 CHANGELOG_LIST="$(mktemp)"
-if ! find . -maxdepth 1 -name 'CHANGELOG-*.md' -print0 \
-    | sort -t- -k2 -n -r -z > "$CHANGELOG_LIST"; then
+if ! find . -maxdepth 1 -name 'CHANGELOG-*.md' -print0 |
+  sort -t- -k2 -n -r -z >"$CHANGELOG_LIST"; then
   echo "::error::failed to list CHANGELOG-*.md files" >&2
   exit 1
 fi
@@ -81,13 +81,13 @@ while IFS= read -r -d '' f; do
       s/\n+(?=## \[)/\n\n## Version $ENV{V}.x\n\n/ms;
       s/^\n+//;
       s/\n+$/\n/;
-    ' "$f" >> "$OUT"
+    ' "$f" >>"$OUT"
   else
     {
       echo ""
       echo "## Version ${v}.x"
       echo ""
-    } >> "$OUT"
+    } >>"$OUT"
     # Subsequent files: strip preamble, footer + sentinels
     perl -0777 -pe '
       s/<!--\s*next-url\s*-->.*$//ms;
@@ -95,9 +95,9 @@ while IFS= read -r -d '' f; do
       s/^<!--\s*[\d.]+\s+next-header\s*-->\n//mg;
       s/^\n+//;
       s/\n+$/\n/;
-    ' "$f" >> "$OUT"
+    ' "$f" >>"$OUT"
   fi
-done < "$CHANGELOG_LIST"
+done <"$CHANGELOG_LIST"
 
 mv "$OUT" website/docs/changelog.md
 echo "Done. website/docs/changelog.md regenerated."
