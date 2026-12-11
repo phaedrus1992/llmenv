@@ -167,6 +167,9 @@ prek install --hook-type pre-commit --hook-type pre-push
 ```
 
 - `cargo fmt --check` runs on every commit (fast).
+- `shfmt` and `shellcheck` run on every commit that touches a shell script.
+  They need both tools on your path, and the style is in the `[*.sh]` section of `.editorconfig`.
+  Run `scripts/shell-lint.sh` to check every tracked script.
 - `cargo clippy -D warnings`, `cargo test`, and `cargo deny check` run on push (slower).
 
 Install `prek` from <https://github.com/j178/prek> if you don't have it.
