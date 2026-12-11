@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.
 It also makes config validation stricter, so a few configs that loaded before now stop with an error that names the key.
 
+**Breaking changes.**
+A config with an MCP server key that its transport drops, or with an unknown key on a hook or handler, no longer loads, and the error names the key (#4228, #3931).
+An MCP or LSP `env` value for Crush is escaped, so a `$VAR` in it stays literal (#2989).
+
 **Tmp guard.**
 A tool call that writes under `/tmp`, `/var/tmp`, or `/dev/shm` is denied, and the message names `$TMPDIR` (#4045, #4061, #4062, #4057).
 The guard reads nested shells, launchers such as `trap`, `su -c`, and `ssh`, comments, and heredocs (#4353).
@@ -45,8 +49,7 @@ Detached jobs lock their checkpoints, give one notice for many failures, and nam
 
 **Config validation.**
 `llmenv validate` and `llmenv doctor` warn about an unknown key in a config section and about an MCP server key that its transport drops (#4228).
-**Breaking:** a config with such an MCP key, or with an unknown key on a hook or handler, no longer loads, and the error names the key (#4228, #3931).
-**Breaking:** an MCP or LSP `env` value for Crush is escaped, so a `$VAR` in it stays literal (#2989).
+`llmenv doctor` and `llmenv export` warn when a permission setting that only Claude Code applies is set and opencode or Crush is active (#4270, #3738).
 
 **Cache and clean.**
 `state/tmp` has its own retention, `cache.tmp_retention_hours`, and `llmenv clean --tmp-older-than` sets it for one run (#4046).
