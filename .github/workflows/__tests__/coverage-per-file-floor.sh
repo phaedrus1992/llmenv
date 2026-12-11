@@ -32,15 +32,15 @@ test_all_files_above_floor_passes() {
   {"filename":"$repo/src/b.rs","summary":{"lines":{"count":100,"covered":91,"percent":91.00}}}
 ]}]}
 JSON
-)
-  printf '%s' "$json" > "$repo/coverage.json"
+  )
+  printf '%s' "$json" >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 0 ]] && echo "$out" | grep -q "meet the 40% per-file coverage floor"
+  [[ $rc -eq 0 ]] && grep -q "meet the 40% per-file coverage floor" <<<"$out"
 }
 
 test_file_below_floor_fails() {
@@ -53,35 +53,35 @@ test_file_below_floor_fails() {
   {"filename":"$repo/src/low.rs","summary":{"lines":{"count":100,"covered":10,"percent":10.00}}}
 ]}]}
 JSON
-)
-  printf '%s' "$json" > "$repo/coverage.json"
+  )
+  printf '%s' "$json" >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 1 ]] && echo "$out" | grep -q "src/low.rs is 10.00% line coverage"
+  [[ $rc -eq 1 ]] && grep -q "src/low.rs is 10.00% line coverage" <<<"$out"
 }
 
 test_excepted_file_below_floor_passes() {
   local repo json
   repo=$(mktemp -d)
-  (cd "$repo" && git init -q . && mkdir -p .github && printf '# comment\n\nsrc/low.rs\n' > .github/coverage-per-file-exceptions.txt)
+  (cd "$repo" && git init -q . && mkdir -p .github && printf '# comment\n\nsrc/low.rs\n' >.github/coverage-per-file-exceptions.txt)
   json=$(cat <<JSON
 {"data":[{"files":[
   {"filename":"$repo/src/low.rs","summary":{"lines":{"count":100,"covered":10,"percent":10.00}}}
 ]}]}
 JSON
-)
-  printf '%s' "$json" > "$repo/coverage.json"
+  )
+  printf '%s' "$json" >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 0 ]] && ! echo "$out" | grep -q "low.rs"
+  [[ $rc -eq 0 ]] && ! grep -q "low.rs" <<<"$out"
 }
 
 test_zero_line_files_are_ignored() {
@@ -94,15 +94,15 @@ test_zero_line_files_are_ignored() {
   {"filename":"$repo/src/a.rs","summary":{"lines":{"count":100,"covered":90,"percent":90.00}}}
 ]}]}
 JSON
-)
-  printf '%s' "$json" > "$repo/coverage.json"
+  )
+  printf '%s' "$json" >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 0 ]] && ! echo "$out" | grep -q "generated.rs"
+  [[ $rc -eq 0 ]] && ! grep -q "generated.rs" <<<"$out"
 }
 
 test_empty_report_hard_fails() {
@@ -110,28 +110,28 @@ test_empty_report_hard_fails() {
   repo=$(mktemp -d)
   (cd "$repo" && git init -q .)
   json='{"data":[{"files":[]}]}'
-  printf '%s' "$json" > "$repo/coverage.json"
+  printf '%s' "$json" >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 1 ]] && echo "$out" | grep -q "yielded no measured files"
+  [[ $rc -eq 1 ]] && grep -q "yielded no measured files" <<<"$out"
 }
 
 test_malformed_json_hard_fails() {
   local repo
   repo=$(mktemp -d)
   (cd "$repo" && git init -q .)
-  printf 'not valid json {{{' > "$repo/coverage.json"
+  printf 'not valid json {{{' >"$repo/coverage.json"
 
   local out rc
   out=$(cd "$repo" && bash "$SCRIPT" coverage.json 40 2>&1)
   rc=$?
   trash "$repo" 2>/dev/null || rm -rf "$repo"
 
-  [[ $rc -eq 1 ]] && echo "$out" | grep -q "failed to parse"
+  [[ $rc -eq 1 ]] && grep -q "failed to parse" <<<"$out"
 }
 
 run_test "all files above floor passes" test_all_files_above_floor_passes
