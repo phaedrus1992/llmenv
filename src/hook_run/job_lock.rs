@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 
 use crate::hook_run::checkpoint::{JobKind, now_secs};
 
+mod attempts;
+use attempts::give_back_attempt;
+pub(crate) use attempts::give_back_resume_attempt;
+
 /// The lock file of the job whose checkpoint is `checkpoint_path`.
 pub(crate) fn beside(checkpoint_path: &Path) -> PathBuf {
     checkpoint_path.with_extension("lock")
@@ -225,31 +229,6 @@ pub(crate) fn remove_if_finished(checkpoint: &Path) {
         && e.kind() != std::io::ErrorKind::NotFound
     {
         tracing::error!("cannot remove the job lock {}: {e}", lock.display());
-    }
-}
-
-/// Undo the attempt that a resume counted for a job that stopped on a held lock. The job did not
-/// run, so it must not move toward the limit of attempts. A checkpoint that cannot be changed is
-/// logged, and the job keeps the attempt.
-fn give_back_attempt(checkpoint: &Path) {
-    give_back_to(checkpoint, 0);
-}
-
-/// [`give_back_attempt`] for a job that stopped on a slow server. The first run is attempt 1, and
-/// no resume counted it, so the count never goes below 1 (#4338).
-pub(crate) fn give_back_resume_attempt(checkpoint: &Path) {
-    give_back_to(checkpoint, 1);
-}
-
-fn give_back_to(checkpoint: &Path, floor: u32) {
-    let result = crate::hook_run::checkpoint::update(checkpoint, |cp| {
-        cp.attempts = cp.attempts.saturating_sub(1).max(floor);
-    });
-    if let Err(e) = result {
-        tracing::error!(
-            "cannot give back the resume attempt of {}: {e:#}",
-            checkpoint.display()
-        );
     }
 }
 
