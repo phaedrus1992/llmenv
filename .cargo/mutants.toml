@@ -53,6 +53,9 @@ exclude_re = [
   "replace == with != in read_dir_logged",
   # The NotFound guard in read_dedup_snapshot only chooses between a silent None and a logged None.
   "replace != with == in read_dedup_snapshot",
+  # The NotFound guard in save_if_unfinished only chooses between a silent return and a logged
+  # error when the lock file of a finished job cannot be removed. The returned value is the same.
+  "replace != with == in save_if_unfinished",
   # A one-line wrapper that passes the PATH lookup of codebase-memory-mcp to trigger_index_with,
   # which the tests run with a fixed program. Its result depends on the host's PATH.
   "replace trigger_codebase_memory_index -> Option<String> with",

@@ -194,10 +194,7 @@ fn spawn_record_in(
 }
 
 /// The `llmenv session-log-record` child, before its stderr log and process group are set.
-pub(crate) fn record_command(
-    exe: std::path::PathBuf,
-    checkpoint: Option<&std::path::Path>,
-) -> Command {
+fn record_command(exe: std::path::PathBuf, checkpoint: Option<&std::path::Path>) -> Command {
     let mut cmd = Command::new(exe);
     cmd.arg("session-log-record")
         .stdin(Stdio::piped())
@@ -294,9 +291,20 @@ fn run_record_gated(
         exit: i32::from(result.is_err()),
     });
     result.map_err(|failure| {
-        notice_failure(&failure, outage.as_ref());
+        if needs_notice(&failure) {
+            notice_failure(&failure, outage.as_ref());
+        }
         failure.error
     })
+}
+
+/// False for a record that the open write breaker skipped: the breaker already told the agent, so
+/// each skipped event adds no notice of its own (#4338).
+fn needs_notice(failure: &Failure) -> bool {
+    !failure
+        .error
+        .chain()
+        .any(<dyn std::error::Error>::is::<crate::hook_run::recall_breaker::Skipped>)
 }
 
 /// Give the agent the notice of a failed record job. The notice names the stage that failed
@@ -342,7 +350,16 @@ fn run_record_with(
     };
     // The record call decides its own notice: a config that cannot be loaded never reaches the
     // memory server (#4216).
-    record(payload).inspect(|()| checkpoint::finish(checkpoint))
+    record(payload)
+        .inspect(|()| checkpoint::finish(checkpoint))
+        .inspect_err(|failure| {
+            // The resume counted an attempt for this run. A slow server did not use it up (#4338).
+            if let Some(path) = checkpoint
+                && crate::hook_run::recall_breaker::write::is_transient(&failure.error)
+            {
+                crate::hook_run::job_lock::give_back_resume_attempt(path);
+            }
+        })
 }
 
 /// The record call, which decides its own notice: a config or a runtime that cannot be set up
@@ -358,7 +375,7 @@ fn run_record_inner(payload: RecordPayload) -> Result<(), Failure> {
             crate::agent_notice::record_fixed_with_cause(NO_STATE_NOTICE, e);
         })
         .ok();
-    rt.block_on(record_payload(&client, state_dir.as_deref(), &payload))
+    rt.block_on(record_guarded(&client, state_dir.as_deref(), &payload))
         .map_err(record_failure)
 }
 
@@ -401,9 +418,27 @@ pub(crate) fn client_for_cwd() -> anyhow::Result<McpHttpClient> {
         .with_session_cache(cache))
 }
 
+/// [`record_payload`] under the write breaker, so a slow server costs one wait for each breaker
+/// window and not one for each event (#4338). With no state folder there is no breaker file, and
+/// the call runs without it.
+///
+/// # Errors
+/// `Skipped` while the breaker is open. Otherwise the error of the record call.
+pub(crate) async fn record_guarded(
+    client: &McpHttpClient,
+    state_dir: Option<&std::path::Path>,
+    payload: &RecordPayload,
+) -> anyhow::Result<()> {
+    crate::hook_run::recall_breaker::write::guard_in(
+        state_dir,
+        record_payload(client, state_dir, payload),
+    )
+    .await
+}
+
 /// Record the event unless its request id was already recorded, and record the id after the call
 /// succeeds.
-pub(crate) async fn record_payload(
+async fn record_payload(
     client: &McpHttpClient,
     state_dir: Option<&std::path::Path>,
     payload: &RecordPayload,
