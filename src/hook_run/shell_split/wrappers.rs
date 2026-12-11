@@ -11,7 +11,7 @@ const STDBUF_OPTS: &[&str] = &["-i", "--input", "-o", "--output", "-e", "--error
 
 /// The wrappers that run a command with another environment, privilege, limit, or runner. Each
 /// one is skipped with its options, so the word after them is the program (#2542).
-pub(super) const WRAPPERS: [Wrapper; 21] = [
+pub(super) const WRAPPERS: [Wrapper; 22] = [
     (
         "env",
         &["-u", "--unset", "-C", "--chdir", "-S", "--split-string"],
@@ -96,6 +96,13 @@ pub(super) const WRAPPERS: [Wrapper; 21] = [
         0,
     ),
     ("caffeinate", &["-t", "-w"], 0),
+    // Only `runuser -u USER [--] COMMAND` runs a command directly. The `-c` forms are scripts, which
+    // `launchers.rs` reads.
+    (
+        "runuser",
+        &["-u", "--user", "-g", "--group", "-G", "--supp-group"],
+        0,
+    ),
     (
         "flock",
         &["-w", "--timeout", "-E", "--conflict-exit-code"],

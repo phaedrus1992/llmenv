@@ -3,6 +3,7 @@
 
 use super::UNCHECKABLE;
 use super::ansi_c::decode_ansi_c_words;
+use crate::hook_run::shell_split::take_until_close;
 
 /// The text of a command, or of a script that it hands to another shell, as the splitter must read
 /// it. An ANSI-C quoted word is decoded first, because the splitter drops its quotes.
@@ -23,7 +24,7 @@ pub(super) fn quotes_are_reliable(command: &str) -> bool {
 pub(super) fn space_redirects(command: &str) -> String {
     let mut out = String::with_capacity(command.len() + 8);
     let mut quote: Option<char> = None;
-    let mut chars = command.chars();
+    let mut chars = command.chars().peekable();
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => {
@@ -35,6 +36,20 @@ pub(super) fn space_redirects(command: &str) -> String {
                 out.push(c);
                 out.extend(chars.next());
             }
+            // A substitution has its own quote state. Its text is spaced on its own, so a quote
+            // inside it does not end the quote around it.
+            (_, '$') if chars.peek() == Some(&'(') => {
+                chars.next();
+                out.push_str("$(");
+                out.push_str(&space_redirects(&take_until_close(&mut chars)));
+                out.push(')');
+            }
+            (_, '`') => {
+                let inner: String = chars.by_ref().take_while(|&c| c != '`').collect();
+                out.push('`');
+                out.push_str(&space_redirects(&inner));
+                out.push('`');
+            }
             (Some(_), c) => out.push(c),
             (None, '\'' | '"') => {
                 quote = Some(c);
@@ -42,7 +57,7 @@ pub(super) fn space_redirects(command: &str) -> String {
             }
             // `>&` stays one word. A space after `>` would leave `&` as a segment break, so the
             // descriptor number would read as a file name (#4305).
-            (None, '>') if chars.as_str().starts_with('&') => out.push_str(" >"),
+            (None, '>') if chars.peek() == Some(&'&') => out.push_str(" >"),
             (None, '>') => out.push_str(" > "),
             (None, c) => out.push(c),
         }

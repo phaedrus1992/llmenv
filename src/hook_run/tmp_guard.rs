@@ -17,18 +17,6 @@ use shell_writers::UNCHECKABLE;
 /// The tools that write a file by path. Each takes the path in `tool_input`.
 const WRITE_TOOLS: [&str; 4] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
-/// The path roots that nothing cleans. A macOS `/tmp` is a link into `/private/tmp`, and
-/// `/var/folders` holds the per-user temp folder of macOS. `/var/tmp` and `/dev/shm` are cleaned less often than `/tmp`, or not at all.
-const TMP_ROOTS: [&[&str]; 7] = [
-    &["tmp"],
-    &["private", "tmp"],
-    &["var", "folders"],
-    &["private", "var", "folders"],
-    &["var", "tmp"],
-    &["private", "var", "tmp"],
-    &["dev", "shm"],
-];
-
 /// The commands whose operands are all paths that the command creates or changes.
 const WRITE_ALL_OPERANDS: [&str; 4] = ["tee", "touch", "mkdir", "mktemp"];
 
@@ -483,33 +471,10 @@ fn rsync_destination<'a>(args: &[&'a str]) -> Option<&'a str> {
     last_operand(args)
 }
 
-/// Whether `path` is under a temp root. The check is on the text of the path, with `.` and `..`
-/// resolved, and it ignores the case of a name, because a macOS volume ignores it.
-fn is_tmp_path(path: &str) -> bool {
-    if !path.starts_with('/') {
-        return false;
-    }
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            name => parts.push(name),
-        }
-    }
-    TMP_ROOTS.iter().any(|root| {
-        parts.len() >= root.len()
-            && parts
-                .iter()
-                .zip(root.iter())
-                .all(|(part, name)| part.eq_ignore_ascii_case(name))
-    })
-}
-
 mod ansi_c;
 mod redirects;
+mod roots;
+use roots::is_tmp_path;
 mod shell_writers;
 mod writers;
 
@@ -520,6 +485,9 @@ mod tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod redirect_tests;
+
+#[cfg(test)]
+mod bypass_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
