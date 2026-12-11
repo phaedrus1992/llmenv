@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+## [3.15.0] - 2026-12-11
+
 3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.
 It also makes config validation stricter, so a few configs that loaded before now stop with an error that names the key.
 
@@ -1831,7 +1833,8 @@ the rc.1 and rc.2 sections below.
   cleans up the corrupted directory, and forces a fresh clone on retry (#537)
 
 <!-- next-url -->
-[Unreleased]: https://github.com/phaedrus1992/llmenv/compare/v3.14.1...HEAD
+[Unreleased]: https://github.com/phaedrus1992/llmenv/compare/v3.15.0...HEAD
+[3.15.0]: https://github.com/phaedrus1992/llmenv/compare/v3.14.1...v3.15.0
 [3.14.1]: https://github.com/phaedrus1992/llmenv/compare/v3.14.0...v3.14.1
 [3.14.0]: https://github.com/phaedrus1992/llmenv/compare/v3.13.0...v3.14.0
 [3.13.0]: https://github.com/phaedrus1992/llmenv/compare/v3.12.2...v3.13.0

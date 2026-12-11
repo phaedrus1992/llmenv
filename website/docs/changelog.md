@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+## [3.15.0] - 2026-12-11
+
 3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.
 It also makes config validation stricter, so a few configs that loaded before now stop with an error that names the key.
 
