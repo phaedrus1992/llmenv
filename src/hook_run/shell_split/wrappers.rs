@@ -11,7 +11,7 @@ const STDBUF_OPTS: &[&str] = &["-i", "--input", "-o", "--output", "-e", "--error
 
 /// The wrappers that run a command with another environment, privilege, limit, or runner. Each
 /// one is skipped with its options, so the word after them is the program (#2542).
-pub(super) const WRAPPERS: [Wrapper; 20] = [
+pub(super) const WRAPPERS: [Wrapper; 21] = [
     (
         "env",
         &["-u", "--unset", "-C", "--chdir", "-S", "--split-string"],
@@ -73,6 +73,7 @@ pub(super) const WRAPPERS: [Wrapper; 20] = [
     ("stdbuf", STDBUF_OPTS, 0),
     ("gstdbuf", STDBUF_OPTS, 0),
     ("setsid", &[], 0),
+    ("busybox", &[], 0),
     (
         "xargs",
         &[

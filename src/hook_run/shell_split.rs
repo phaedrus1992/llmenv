@@ -114,24 +114,44 @@ pub(super) fn ends_with_substitution(command: &str) -> Result<bool, NestingTooDe
 /// command is a segment.
 ///
 /// A command that another shell runs is split too, and its segments come before the segment
-/// that runs it. These are `eval` arguments and the script of `sh -c`, `bash -c`, and `zsh -c`.
+/// that runs it. These are `eval` arguments, the string of `env -S`, and the `-c` script of `sh`,
+/// each shell in [`SHELLS`].
 ///
 /// # Errors
 /// Returns [`NestingTooDeep`] when the nesting goes past the depth bound.
 pub(super) fn shell_segments(command: &str) -> Result<Vec<Vec<String>>, NestingTooDeep> {
-    segments_at(command, 0)
+    Ok(segments_at(command, 0, str::to_owned)?
+        .into_iter()
+        .map(|segment| segment.words)
+        .collect())
+}
+
+/// [`shell_segments`] with the quote state of each word. `prepare` rewrites the text of the
+/// command, and of each command that it hands to another shell, before the split.
+///
+/// # Errors
+/// Returns [`NestingTooDeep`] when the nesting goes past the depth bound.
+pub(super) fn quoted_segments(
+    command: &str,
+    prepare: fn(&str) -> String,
+) -> Result<Vec<Segment>, NestingTooDeep> {
+    segments_at(command, 0, prepare)
 }
 
 /// [`shell_segments`] for one level of nesting. `depth` counts every level around `command`, so
 /// substitutions and nested commands share one budget.
-fn segments_at(command: &str, depth: usize) -> Result<Vec<Vec<String>>, NestingTooDeep> {
-    let command = split_at_depth(command, depth)?;
+fn segments_at(
+    command: &str,
+    depth: usize,
+    prepare: fn(&str) -> String,
+) -> Result<Vec<Segment>, NestingTooDeep> {
+    let command = split_at_depth(&prepare(command), depth)?;
     let mut segments = Vec::new();
-    for words in split_words(&command) {
-        if let Some(inner) = nested_command(&words) {
-            segments.extend(segments_at(&inner, depth + 1)?);
+    for segment in split_words(&command) {
+        if let Some(inner) = nested_command(&segment.words) {
+            segments.extend(segments_at(&inner, depth + 1, prepare)?);
         }
-        segments.push(words);
+        segments.push(segment);
     }
     Ok(segments)
 }
@@ -146,7 +166,7 @@ fn nested_command(words: &[String]) -> Option<String> {
     let (first, tail) = words.split_first()?;
     match program(first) {
         "eval" => Some(tail.join(" ")),
-        "sh" | "bash" | "zsh" => shell_script(tail).map(str::to_owned),
+        name if SHELLS.contains(&name) => shell_script(tail).map(str::to_owned),
         _ => None,
     }
 }
@@ -184,60 +204,12 @@ fn env_split_string(words: &[String]) -> Option<String> {
     None
 }
 
-/// Split `command` into segments of words. The command must already have its substitutions split
-/// out, so this pass only groups quotes, escapes, and operators.
-fn split_words(command: &str) -> Vec<Vec<String>> {
-    let mut segments: Vec<Vec<String>> = Vec::new();
-    let mut words: Vec<String> = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote: Option<char> = None;
-    let mut chars = command.chars();
-    // Whether the last character was a `>` outside quotes and escapes (#4305).
-    let mut after_gt = false;
-    while let Some(c) = chars.next() {
-        let prev_gt = std::mem::take(&mut after_gt);
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') => {
-                if let Some(next) = chars.next() {
-                    word.get_or_insert_default().push(next);
-                }
-            }
-            (Some(_), c) => word.get_or_insert_default().push(c),
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                word.get_or_insert_default();
-            }
-            (None, '\\') => {
-                if let Some(next) = chars.next() {
-                    word.get_or_insert_default().push(next);
-                }
-            }
-            (None, ';' | '|' | '&' | '\n') if !is_descriptor_copy(c, prev_gt) => {
-                words.extend(word.take());
-                if !words.is_empty() {
-                    segments.push(std::mem::take(&mut words));
-                }
-            }
-            (None, c) if c.is_whitespace() => words.extend(word.take()),
-            (None, c) => {
-                word.get_or_insert_default().push(c);
-                after_gt = c == '>';
-            }
-        }
-    }
-    words.extend(word.take());
-    if !words.is_empty() {
-        segments.push(words);
-    }
-    segments
-}
-
 /// The program name of a word: `/usr/bin/git` is `git`.
 pub(super) fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+mod runners;
 mod scan;
 mod subcommands;
 mod substitution;
@@ -246,7 +218,12 @@ pub(super) use scan::take_until_close;
 pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
 use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
 use substitution::{Substitution, part, read_substitution};
+mod words;
+use runners::shell_script;
+pub(super) use runners::{SHELLS, is_text_search};
 mod wrappers;
+pub(super) use words::Segment;
+use words::split_words;
 use wrappers::WRAPPERS;
 
 /// The words of one segment after its group openers, env assignments, and wrappers with their
@@ -367,26 +344,6 @@ fn boundary_of(words: &[String]) -> Option<&'static str> {
 pub(super) fn step_boundary(command: &str) -> Result<Option<&'static str>, NestingTooDeep> {
     let segments = shell_segments(command)?;
     Ok(segments.iter().find_map(|words| boundary_of(words)))
-}
-
-/// The script that a shell runs with `-c`. The flag may sit in a cluster, as in `bash -lc`.
-/// An option that takes a value, such as `-o pipefail`, skips its value. A long option such as
-/// `--noclobber` is not a cluster, and a script file has no `-c`.
-fn shell_script<'a>(args: &[&'a str]) -> Option<&'a str> {
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let flags = arg.strip_prefix(['-', '+'])?;
-        let short = !flags.starts_with('-');
-        if arg.starts_with('-') && short && flags.contains('c') {
-            return rest.next().copied();
-        }
-        let takes_value =
-            matches!(*arg, "--rcfile" | "--init-file") || (short && flags.ends_with(['o', 'O']));
-        if takes_value {
-            rest.next();
-        }
-    }
-    None
 }
 
 /// Whether the shell command runs `git commit` or `gh pr create` in any of its parts. A command
