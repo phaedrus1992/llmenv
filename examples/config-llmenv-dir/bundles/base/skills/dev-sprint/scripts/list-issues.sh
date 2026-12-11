@@ -25,17 +25,29 @@ LIMIT=100
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --json)         MODE="json"; shift ;;
-    --milestone)    FILTER_MILESTONE="${2:-}"; shift 2 ;;
-    --no-milestone) ONLY_NO_MILESTONE=1; shift ;;
-    --full-body)    FULL_BODY=1; shift ;;
-    --limit)        LIMIT="${2:-100}"; shift 2 ;;
-    -h|--help)
+    --json)
+      MODE="json"; shift
+      ;;
+    --milestone)
+      FILTER_MILESTONE="${2:-}"; shift 2
+      ;;
+    --no-milestone)
+      ONLY_NO_MILESTONE=1; shift
+      ;;
+    --full-body)
+      FULL_BODY=1; shift
+      ;;
+    --limit)
+      LIMIT="${2:-100}"; shift 2
+      ;;
+    -h | --help)
       grep '^#' "$0" | sed 's/^# \{0,1\}//'
-      exit 0 ;;
+      exit 0
+      ;;
     *)
       echo "Error: unknown argument '$1'. Run with --help." >&2
-      exit 1 ;;
+      exit 1
+      ;;
   esac
 done
 
@@ -49,13 +61,13 @@ trap 'rm -f "$TMPFILE"' EXIT
 # Fetch open issues. Always pull the fields callers were re-fetching manually
 # (full body, labels, milestone, state, url) so no follow-up gh call is needed.
 if ! gh issue list --state open \
-      --json number,title,milestone,body,labels,createdAt,url \
-      --limit "$LIMIT" > "$TMPFILE"; then
+  --json number,title,milestone,body,labels,createdAt,url \
+  --limit "$LIMIT" >"$TMPFILE"; then
   echo "Error: Failed to fetch issues from GitHub. Ensure you're authenticated with 'gh auth login' and inside the right repo." >&2
   exit 1
 fi
 
-uv run python3 - "$MODE" "$FILTER_MILESTONE" "$ONLY_NO_MILESTONE" "$FULL_BODY" "$TMPFILE" << 'EOF'
+uv run python3 - "$MODE" "$FILTER_MILESTONE" "$ONLY_NO_MILESTONE" "$FULL_BODY" "$TMPFILE" <<'EOF'
 import json
 import sys
 from collections import defaultdict

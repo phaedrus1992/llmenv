@@ -26,7 +26,9 @@ if [[ -d "$LOCKDIR" ]]; then
   fi
   if [[ ${lock_age:-0} -gt 600 ]]; then
     rmdir "$LOCKDIR" 2>/dev/null || true
-    mkdir "$LOCKDIR" 2>/dev/null || { echo "refresh already running; exiting" >&2; exit 0; }
+    mkdir "$LOCKDIR" 2>/dev/null || {
+      echo "refresh already running; exiting" >&2; exit 0
+    }
   fi
 fi
 

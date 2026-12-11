@@ -73,8 +73,8 @@ if [[ -n "$ISSUE" ]]; then
   fi
 fi
 
-git fetch origin --quiet \
-  || echo "resolve-base-branch.sh: git fetch failed (offline?); using cached refs" >&2
+git fetch origin --quiet ||
+  echo "resolve-base-branch.sh: git fetch failed (offline?); using cached refs" >&2
 
 # Extract the first X.Y version token from the milestone title.
 VER=""
@@ -83,10 +83,10 @@ if [[ -n "$MILESTONE" ]]; then
 fi
 
 latest_release_branch() {
-  git ls-remote --heads origin 'refs/heads/release/*.x' \
-    | sed 's|.*refs/heads/||' \
-    | sort -t/ -k2 -V \
-    | tail -1
+  git ls-remote --heads origin 'refs/heads/release/*.x' |
+    sed 's|.*refs/heads/||' |
+    sort -t/ -k2 -V |
+    tail -1
 }
 
 # The release branch for $VER, trying the minor-scoped name before the
