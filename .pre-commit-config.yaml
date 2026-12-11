@@ -33,7 +33,9 @@ repos:
         name: shfmt and shellcheck
         entry: bash scripts/shell-lint.sh
         language: system
-        types: [shell]
+        # The same `.sh` suffix that CI selects. `shfmt` reads the style of `.editorconfig` for a
+        # file by its name, so a file with no suffix would get a different style.
+        files: '\.sh$'
         stages: [pre-commit]
       - id: cargo-clippy
         name: cargo clippy

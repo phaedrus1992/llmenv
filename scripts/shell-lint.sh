@@ -2,21 +2,18 @@
 # Usage: scripts/shell-lint.sh [--help] [FILE...]
 #
 # Run `shfmt -d` and `shellcheck` on the shell scripts FILE..., or on every tracked `*.sh` file
-# when no FILE is given. The commit hook and the CI job both run this script, so the two checks
-# cannot drift. `shfmt` reads its style from `.editorconfig`.
+# when no FILE is given. The commit hook selects files by the same `.sh` suffix, so the hook and the
+# CI job check the same set. `shfmt` reads its style from the `[*.sh]` section of `.editorconfig`,
+# which a file with no `.sh` suffix does not match.
 #
-# Exit status: 0 when both tools pass, 1 when either reports a finding, 2 on a usage error or a
-# missing tool.
+# Exit status: 0 when both tools pass, 1 when either reports a finding, 2 on a usage error, a
+# missing tool, a tool failure, or no shell script to check.
 set -euo pipefail
-
-usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
-}
 
 for arg in "$@"; do
   case "$arg" in
     -h | --help)
-      usage
+      sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -35,18 +32,38 @@ done
 
 files=("$@")
 if [[ ${#files[@]} -eq 0 ]]; then
-  root="$(git rev-parse --show-toplevel)"
+  # A failed command in a substitution does not stop the script, so each step checks its status.
+  root="$(git rev-parse --show-toplevel)" || {
+    echo "shell-lint: this is not a git repository. Run it inside one, or pass FILE arguments." >&2
+    exit 2
+  }
   cd "$root"
+  listing="$(git ls-files '*.sh')" || {
+    echo "shell-lint: 'git ls-files' failed in $root. Fix the repository error above." >&2
+    exit 2
+  }
+  if [[ -z "$listing" ]]; then
+    echo "shell-lint: no tracked '*.sh' file in $root. Pass FILE arguments to check another file." >&2
+    exit 2
+  fi
   while IFS= read -r file; do
     files+=("$file")
-  done < <(git ls-files '*.sh')
+  done <<<"$listing"
 fi
 
-if [[ ${#files[@]} -eq 0 ]]; then
-  exit 0
-fi
-
+# Exit 1 is a finding for both tools. Any other non-zero exit is a tool failure.
 status=0
-shfmt -d "${files[@]}" || status=1
-shellcheck "${files[@]}" || status=1
+for tool in shfmt shellcheck; do
+  rc=0
+  if [[ "$tool" == shfmt ]]; then
+    shfmt -d "${files[@]}" || rc=$?
+  else
+    shellcheck "${files[@]}" || rc=$?
+  fi
+  if [[ "$rc" -gt 1 ]]; then
+    echo "shell-lint: $tool failed with exit $rc. Fix the error above." >&2
+    exit 2
+  fi
+  [[ "$rc" -eq 0 ]] || status=1
+done
 exit "$status"

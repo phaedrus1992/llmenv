@@ -78,6 +78,28 @@ check "an unquoted variable fails shellcheck" 1 "$(run "$SCRATCH/unquoted.sh")"
 check "an indented case arm passes" 0 "$(run "$SCRATCH/case.sh")"
 check "a flat case arm fails" 1 "$(run "$SCRATCH/case-flat.sh")"
 check "one bad file among good files fails" 1 "$(run "$SCRATCH/good.sh" "$SCRATCH/indent.sh")"
+check "a missing file is a tool failure, not a finding" 2 "$(run "$SCRATCH/none.sh")"
+
+# With no FILE, the script reads the tracked files of the repository it runs in.
+REPO_COPY="$SCRATCH/repo"
+mkdir -p "$REPO_COPY/bin" && cp "$SCRATCH/.editorconfig" "$REPO_COPY/"
+git -C "$REPO_COPY" init -q
+run_in_repo() {
+  (cd "$REPO_COPY" && bash "$LINT" >"$SCRATCH/out" 2>&1)
+  echo $?
+}
+check "a repository with no shell script is an error" 2 "$(run_in_repo)"
+cp "$SCRATCH/indent.sh" "$REPO_COPY/bin/tool"
+git -C "$REPO_COPY" add -A
+check "a file with no .sh suffix is not selected" 2 "$(run_in_repo)"
+cp "$SCRATCH/indent.sh" "$REPO_COPY/bin/bad.sh"
+git -C "$REPO_COPY" add -A
+check "a tracked .sh file with a finding fails" 1 "$(run_in_repo)"
+cp "$SCRATCH/good.sh" "$REPO_COPY/bin/bad.sh"
+check "a tracked .sh file that is clean passes" 0 "$(run_in_repo)"
+check "a directory that is not a repository is an error" 2 \
+  "$(cd "$SCRATCH" && { bash "$LINT" >"$SCRATCH/out" 2>&1 || echo $?; })"
+
 check "--help exits 0" 0 "$(run --help)"
 check "an unknown option is a usage error" 2 "$(run --bogus)"
 

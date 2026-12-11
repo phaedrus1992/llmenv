@@ -140,10 +140,8 @@ if ((shards > 0)); then
   for ((k = 0; k < shards; k++)); do
     entries+=("\"$((k + 1))/${shards}\"")
   done
-  matrix="[$(
-    IFS=,
-    echo "${entries[*]}"
-  )]"
+  printf -v joined '%s,' "${entries[@]}"
+  matrix="[${joined%,}]"
 fi
 
 echo "mutants-plan: $count mutants, $shards shards" >&2
