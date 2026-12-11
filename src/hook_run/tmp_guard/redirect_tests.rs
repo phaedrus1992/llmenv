@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 
-use super::redirect_target;
+use super::redirects::redirect_target;
 use super::tests::{RULE, bash, bash_in_session};
 
 #[test]
@@ -88,7 +88,64 @@ fn a_redirect_to_a_file_after_the_ampersand_is_still_denied() {
     }
 }
 
+/// A quoted or escaped `>` that starts a word is an argument, such as a search pattern (#4331).
+#[test]
+fn a_quoted_redirect_sign_as_an_argument_is_allowed() {
+    let allowed = [
+        "cd /tmp/work && rg '>&' src",
+        "cd /tmp/work && rg \">&\" src",
+        "cd /tmp/work && rg \\>\\& src",
+        "cd /tmp/work && git grep '>' src",
+        "cd /tmp/work && git grep -e '2>' -- src",
+        "cd /tmp/work && rg '>>' src",
+        "cd /tmp/work && rg 2'>' src",
+        "rg '>/tmp/x' src",
+        "echo '>' /tmp/x",
+        "cd /tmp/work && sh -c \"rg '>&' src\"",
+        "cd /tmp/work && find . -exec rg '>' src \\;",
+    ];
+    for command in allowed {
+        assert_eq!(bash(command), None, "denied: {command}");
+    }
+}
+
+/// The operator decides, so a quoted target after an unquoted operator is still a write, and so is
+/// an operator that reaches a second shell (#4331).
+#[test]
+fn an_unquoted_redirect_with_a_quoted_part_is_still_denied() {
+    let denied = [
+        "cd /tmp/work && cmd >& src",
+        "cd /tmp/work && cmd >&'src'",
+        "cmd >'/tmp/x'",
+        "cmd > \"/tmp/x\"",
+        "cmd 2\"\">/tmp/x",
+        "''>/tmp/x",
+        "eval echo '>' /tmp/x",
+        "eval '>/tmp/x'",
+        "sh -c '>/tmp/x'",
+        "bash -c \"> /tmp/x\"",
+        "env -S '>/tmp/x'",
+        "dash -c '>/tmp/x'",
+        "ksh -c '>/tmp/x'",
+        "sh -c 'echo hi>/tmp/x'",
+        "eval 'echo hi>/tmp/x'",
+        "bash -c \"sh -c 'ls>/tmp/x'\"",
+        "rg '>' src > /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command}");
+    }
+}
+
 proptest! {
+    #[test]
+    fn a_quoted_pattern_that_starts_with_a_redirect_sign_is_allowed(
+        pattern in ">[>&|a-z/ ]{0,10}",
+    ) {
+        let command = format!("cd /tmp/work && rg '{pattern}' src");
+        prop_assert_eq!(bash(&command), None);
+    }
+
     #[test]
     fn a_redirect_gives_its_target_joined_or_in_the_next_word(
         fd in "[0-9]{0,2}",

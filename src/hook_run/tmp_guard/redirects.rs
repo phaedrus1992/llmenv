@@ -36,6 +36,20 @@ pub(super) fn space_redirects(command: &str) -> String {
     out
 }
 
+/// The targets of every redirect in `words`. A word that `quoted` marks starts with literal text,
+/// so it is an argument and not a redirect (#4331). `next` is the first word of the next segment.
+pub(super) fn redirect_targets(
+    words: &[String],
+    quoted: &[bool],
+    next: Option<&str>,
+) -> Vec<String> {
+    (0..words.len())
+        .filter(|i| quoted.get(*i) != Some(&true))
+        .filter_map(|i| redirect_target(words, i, next))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The target of the redirect that starts at `words[i]`: `>x`, `2>x`, `>>x`, `&>x` (the `&` has
 /// split the segment already), `>|x`, or a `>` word with the target in the next word.
 pub(super) fn redirect_target<'a>(
