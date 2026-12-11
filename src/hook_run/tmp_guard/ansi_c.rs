@@ -103,7 +103,9 @@ pub(super) fn decode_ansi_c(word: &str) -> Option<String> {
                         _ => break,
                     }
                 }
-                out.push(char::from(u8::from_str_radix(&digits, 8).ok()?));
+                // Bash keeps the low eight bits of an octal value, so `\777` is the byte 0xFF.
+                let value = u32::from_str_radix(&digits, 8).ok()?;
+                out.push(char::from(u8::try_from(value & 0xFF).ok()?));
             }
             Some(other) => {
                 out.push('\\');
@@ -125,5 +127,12 @@ mod tests {
         assert_eq!(decode_ansi_c("$'/tmp/a\\tb'").as_deref(), Some("/tmp/a\tb"));
         assert_eq!(decode_ansi_c("$'/tmp/\\x41'").as_deref(), Some("/tmp/A"));
         assert_eq!(decode_ansi_c("/tmp/x"), None);
+    }
+
+    #[test]
+    fn an_octal_value_keeps_its_low_eight_bits() {
+        assert_eq!(decode_ansi_c("$'\\101'").as_deref(), Some("A"));
+        assert_eq!(decode_ansi_c("$'\\777'").as_deref(), Some("\u{ff}"));
+        assert_eq!(decode_ansi_c("$'\\400'").as_deref(), Some("\0"));
     }
 }

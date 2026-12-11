@@ -257,3 +257,37 @@ jobs:
       # coverage (#2271).
       - name: Run scripts/tests
         run: python3 -m unittest discover -s scripts/tests
+  # shfmt and shellcheck on every tracked shell script, so a commit made with --no-verify is still
+  # caught (#4337). The commit hook runs the same scripts/shell-lint.sh. Neither release publishes
+  # a checksum file, so each download is checked against a sha256 that was computed when the
+  # version was pinned. To bump a tool, change its version, its URL, and its sha256 together.
+  shell-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHFMT_URL: https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+      SHFMT_SHA256: f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+      SHELLCHECK_URL: https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install shfmt and shellcheck
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/shell-lint-bin"
+          mkdir -p "$bin"
+          curl --fail --silent --show-error --location --output "$bin/shfmt" "$SHFMT_URL"
+          echo "$SHFMT_SHA256  $bin/shfmt" | sha256sum --check --strict
+          chmod +x "$bin/shfmt"
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" "$SHELLCHECK_URL"
+          echo "$SHELLCHECK_SHA256  $archive" | sha256sum --check --strict
+          tar --extract --xz --file "$archive" --directory "$bin" --strip-components=1 \
+            shellcheck-v0.12.0/shellcheck
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: shfmt and shellcheck
+        run: bash scripts/shell-lint.sh
+      - name: Test scripts/shell-lint.sh
+        run: bash scripts/tests/shell-lint.sh

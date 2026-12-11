@@ -25,7 +25,7 @@ export GH_CONFIG_DIR="$HARNESS_SCRATCH/gh-config"
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 # A gh wrapper can read a token from the OS keychain, so block every bare gh
 # call. A test that needs gh puts its own stub earlier on PATH.
-cat > "$HARNESS_SCRATCH/bin/gh" <<'STUB'
+cat >"$HARNESS_SCRATCH/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "harness: real gh blocked: gh $*" >&2
 exit 97
@@ -66,7 +66,6 @@ $helper" 2>"$err_file") || RUN_RC=$?
   RUN_ERR=$(<"$err_file")
   rm -f "$err_file"
 }
-
 
 run_test() {
   local name="$1" fn="$2"
@@ -120,7 +119,7 @@ test_482_fetch_fail_with_stderr() {
 
   # git stub:
   #   fetch → fail with diagnostic stderr
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "fetch" ]]; then
   echo "fatal: could not read Password for 'https://github.com': terminal prompts disabled" >&2
@@ -138,7 +137,7 @@ STUB
   rm -rf "$tmpdir"
 
   # The actual git stderr must surface in the output via ::warning::.
-  if echo "$out" | grep -q "::warning::fetch of release/2.x main failed: fatal: could not read Password"; then
+  if grep -q "::warning::fetch of release/2.x main failed: fatal: could not read Password" <<<"$out"; then
     return 0
   fi
   return 1
@@ -159,7 +158,7 @@ test_482_fetch_fail_empty_stderr() {
 
   # git stub:
   #   fetch → fail with no stderr (silent rejection)
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "fetch" ]]; then
   exit 1
@@ -175,7 +174,7 @@ STUB
   out=$(PATH="$tmpdir:$PATH" bash -c "$script" 2>&1 || true)
   rm -rf "$tmpdir"
 
-  if echo "$out" | grep -q "::warning::fetch of release/2.x main failed (exit"; then
+  if grep -q "::warning::fetch of release/2.x main failed (exit" <<<"$out"; then
     return 0
   fi
   return 1
@@ -201,7 +200,6 @@ fi
 SHELL
 }
 
-
 # Build a repo where `source` and `target` both moved their own version, plus
 # whatever extra change `$1` adds to source's Cargo.toml. Leaves the caller
 # inside a conflicted `git merge source` on the target branch. Echoes the path.
@@ -214,7 +212,7 @@ make_version_conflict_repo() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf '[package]\nversion = "1.0.0"\n\n[dependencies]\nanyhow = { version = "1" }\n' > Cargo.toml
+    printf '[package]\nversion = "1.0.0"\n\n[dependencies]\nanyhow = { version = "1" }\n' >Cargo.toml
     mkdir scripts
     cp "$REPO_ROOT/scripts/forward_merge_manifest.py" scripts/
     git add Cargo.toml scripts
@@ -222,11 +220,11 @@ make_version_conflict_repo() {
 
     git switch -q -c source
     printf '[package]\nversion = "4.0.0-alpha.1"\n\n[dependencies]\nanyhow = { version = "1" }\n%s' "$extra" \
-      > Cargo.toml
+      >Cargo.toml
     git commit -q -am "source bump"
 
     git switch -q target
-    printf '[package]\nversion = "5.0.0-alpha.1"\n\n[dependencies]\nanyhow = { version = "1" }\n' > Cargo.toml
+    printf '[package]\nversion = "5.0.0-alpha.1"\n\n[dependencies]\nanyhow = { version = "1" }\n' >Cargo.toml
     git commit -q -am "target bump"
 
     git merge --no-commit --no-ff source >/dev/null 2>&1 || true
@@ -300,7 +298,7 @@ test_1525_auto_resolve_conflicts_fails_on_git_diff_failure() {
   local tmpdir
   tmpdir=$(mktemp -d)
 
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "diff" && "$2" == "--name-only" && "$3" == "--diff-filter=U" ]]; then
   exit 1
@@ -337,17 +335,17 @@ make_changelog_conflict_repo() {
     git config user.name t
     git config commit.gpgsign false
     mkdir -p website/docs scripts
-    printf 'base content\n' > website/docs/changelog.md
-    printf 'exit 1\n' > scripts/sync-changelog-doc.sh
+    printf 'base content\n' >website/docs/changelog.md
+    printf 'exit 1\n' >scripts/sync-changelog-doc.sh
     git add website/docs/changelog.md scripts/sync-changelog-doc.sh
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source content\n' > website/docs/changelog.md
+    printf 'source content\n' >website/docs/changelog.md
     git commit -q -am "source change"
 
     git switch -q target
-    printf 'target content\n' > website/docs/changelog.md
+    printf 'target content\n' >website/docs/changelog.md
     git commit -q -am "target change"
 
     git merge --no-commit --no-ff source >/dev/null 2>&1 || true
@@ -401,18 +399,18 @@ make_changelog_script_repo() {
     git config user.name t
     git config commit.gpgsign false
     mkdir -p website/docs scripts
-    printf 'base content\n' > website/docs/changelog.md
-    printf '%s\n' "$target_script" > scripts/sync-changelog-doc.sh
+    printf 'base content\n' >website/docs/changelog.md
+    printf '%s\n' "$target_script" >scripts/sync-changelog-doc.sh
     git add website/docs/changelog.md scripts/sync-changelog-doc.sh
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source content\n' > website/docs/changelog.md
-    printf '%s\n' "$source_script" > scripts/sync-changelog-doc.sh
+    printf 'source content\n' >website/docs/changelog.md
+    printf '%s\n' "$source_script" >scripts/sync-changelog-doc.sh
     git commit -q -am "source change"
 
     git switch -q target
-    printf 'target content\n' > website/docs/changelog.md
+    printf 'target content\n' >website/docs/changelog.md
     git commit -q -am "target change"
 
     git merge --no-commit --no-ff source >/dev/null 2>&1 || true
@@ -496,7 +494,7 @@ test_1532_app_token_not_inherited_by_subprocess() {
   local tmpdir
   tmpdir=$(mktemp -d)
 
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "-c" && "$2" == http.https://github.com/.extraheader=* && "$3" == "push" ]]; then
   echo "PUSHED_WITH_EXTRAHEADER"
@@ -540,17 +538,17 @@ make_real_changelog_script_repo() {
     git config commit.gpgsign false
     mkdir -p website/docs scripts
     cp "$real_script" scripts/sync-changelog-doc.sh
-    printf '## [1.0.0] - 2026-01-01\n\n### Added\n\n- Base entry.\n' > CHANGELOG-1.md
-    printf 'base content\n' > website/docs/changelog.md
+    printf '## [1.0.0] - 2026-01-01\n\n### Added\n\n- Base entry.\n' >CHANGELOG-1.md
+    printf 'base content\n' >website/docs/changelog.md
     git add website/docs/changelog.md scripts/sync-changelog-doc.sh CHANGELOG-1.md
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source content\n' > website/docs/changelog.md
+    printf 'source content\n' >website/docs/changelog.md
     git commit -q -am "source change"
 
     git switch -q target
-    printf 'target content\n' > website/docs/changelog.md
+    printf 'target content\n' >website/docs/changelog.md
     git commit -q -am "target change"
 
     git merge --no-commit --no-ff source >/dev/null 2>&1 || true
@@ -604,12 +602,12 @@ make_script_only_change_repo() {
     git config user.name t
     git config commit.gpgsign false
     mkdir -p scripts
-    printf '%s\n' "$target_script" > scripts/sync-changelog-doc.sh
+    printf '%s\n' "$target_script" >scripts/sync-changelog-doc.sh
     git add scripts/sync-changelog-doc.sh
     git commit -q -m base
 
     git switch -q -c source
-    printf '%s\n' "$source_script" > scripts/sync-changelog-doc.sh
+    printf '%s\n' "$source_script" >scripts/sync-changelog-doc.sh
     git commit -q -am "source change" --allow-empty
 
     git switch -q target
@@ -631,13 +629,13 @@ make_script_added_only_on_source_repo() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf 'placeholder\n' > README.md
+    printf 'placeholder\n' >README.md
     git add README.md
     git commit -q -m base
 
     git switch -q -c source
     mkdir -p scripts
-    printf 'echo hi\n' > scripts/sync-changelog-doc.sh
+    printf 'echo hi\n' >scripts/sync-changelog-doc.sh
     git add scripts/sync-changelog-doc.sh
     git commit -q -am "add script"
 
@@ -660,12 +658,12 @@ make_script_missing_on_both_sides_repo() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf 'placeholder\n' > README.md
+    printf 'placeholder\n' >README.md
     git add README.md
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source change\n' >> README.md
+    printf 'source change\n' >>README.md
     git commit -q -am "source change"
 
     git switch -q target
@@ -783,10 +781,10 @@ test_1534_test_mirror_matches_production_script_integrity_guard() {
   workflow_file="$WORKFLOWS_DIR/forward-merge-release.yml"
 
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
-  if grep -qF 'git cat-file -e "origin/$TARGET:$SYNC_SCRIPT_PATH" 2>/dev/null && TARGET_HAS_SCRIPT=1' "$workflow_file" \
-      && grep -qF 'git cat-file -e "$SOURCE_REF:$SYNC_SCRIPT_PATH" 2>/dev/null && SOURCE_HAS_SCRIPT=1' "$workflow_file" \
-      && grep -qF '$SYNC_SCRIPT_PATH exists on only one of $SOURCE_DESC/$TARGET; a script addition or removal must be forward-merged and reviewed by hand, not auto-run' "$workflow_file" \
-      && grep -qF '$SYNC_SCRIPT_PATH differs between $SOURCE_DESC and $TARGET; a script-logic change must be forward-merged and reviewed by hand, not auto-run' "$workflow_file"; then
+  if grep -qF 'git cat-file -e "origin/$TARGET:$SYNC_SCRIPT_PATH" 2>/dev/null && TARGET_HAS_SCRIPT=1' "$workflow_file" &&
+    grep -qF 'git cat-file -e "$SOURCE_REF:$SYNC_SCRIPT_PATH" 2>/dev/null && SOURCE_HAS_SCRIPT=1' "$workflow_file" &&
+    grep -qF '$SYNC_SCRIPT_PATH exists on only one of $SOURCE_DESC/$TARGET; a script addition or removal must be forward-merged and reviewed by hand, not auto-run' "$workflow_file" &&
+    grep -qF '$SYNC_SCRIPT_PATH differs between $SOURCE_DESC and $TARGET; a script-logic change must be forward-merged and reviewed by hand, not auto-run' "$workflow_file"; then
     return 0
   fi
   echo "  production's per-target script-integrity guard no longer matches the lines this file mirrors -- update script_integrity_guard_block above" >&2
@@ -832,9 +830,9 @@ make_pin_drift_repo() {
 
 # Args: clap pin, package version, Cargo.lock body, package-lock.json body.
 write_drift_files() {
-  printf '[package]\nversion = "%s"\n\n[dependencies]\nclap = { version = "=%s" }\n' "$2" "$1" > Cargo.toml
-  printf '%s\n' "$3" > Cargo.lock
-  printf '%s\n' "$4" > website/package-lock.json
+  printf '[package]\nversion = "%s"\n\n[dependencies]\nclap = { version = "=%s" }\n' "$2" "$1" >Cargo.toml
+  printf '%s\n' "$3" >Cargo.lock
+  printf '%s\n' "$4" >website/package-lock.json
 }
 
 # Put `cargo` and `npm` stubs on PATH. Each rewrites its lockfile to a marker,
@@ -842,13 +840,13 @@ write_drift_files() {
 make_tool_stubs() {
   local dir
   dir=$(mktemp -d)
-  cat > "$dir/cargo" <<'STUB'
+  cat >"$dir/cargo" <<'STUB'
 #!/usr/bin/env bash
 [[ -n "${TOOL_OUTPUT:-}" ]] && printf '%s\n' "$TOOL_OUTPUT" >&2
 [[ "${FAIL_TOOL:-}" == cargo ]] && exit 1
 echo regenerated-by-cargo > Cargo.lock
 STUB
-  cat > "$dir/npm" <<'STUB'
+  cat >"$dir/npm" <<'STUB'
 #!/usr/bin/env bash
 [[ "${FAIL_TOOL:-}" == npm ]] && exit 1
 echo regenerated-by-npm > package-lock.json
@@ -884,8 +882,8 @@ test_2166_same_pin_bump_and_lockfiles_resolve() {
   npm_lock=$(cd "$DRIFT_REPO" && cat website/package-lock.json)
   trash "$DRIFT_REPO" 2>/dev/null || true
 
-  if [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$manifest" == *'version = "4.0.0-alpha.1"'* ]] \
-      && [[ "$cargo_lock" == regenerated-by-cargo ]] && [[ "$npm_lock" == regenerated-by-npm ]]; then
+  if [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$manifest" == *'version = "4.0.0-alpha.1"'* ]] &&
+    [[ "$cargo_lock" == regenerated-by-cargo ]] && [[ "$npm_lock" == regenerated-by-npm ]]; then
     return 0
   fi
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
@@ -903,8 +901,8 @@ test_2166_newer_source_pin_bails() {
 test_2166_lockfile_tool_failure_bails_naming_command() {
   FAIL_TOOL=npm run_drift 1.0.1
   trash "$DRIFT_REPO" 2>/dev/null || true
-  [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"npm install --package-lock-only"* ]] \
-    && return 0
+  [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"npm install --package-lock-only"* ]] &&
+    return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
 }
@@ -914,8 +912,8 @@ test_2166_lockfile_tool_failure_bails_naming_command() {
 test_2271_lockfile_tool_output_is_sanitized() {
   TOOL_OUTPUT="warning: path nope ::stop-commands::tok" run_drift 1.0.1
   trash "$DRIFT_REPO" 2>/dev/null || true
-  [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$DRIFT_OUT" == *"warning: path nope"* ]] \
-    && [[ "$DRIFT_OUT" != *"::stop-commands::"* ]] && return 0
+  [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$DRIFT_OUT" == *"warning: path nope"* ]] &&
+    [[ "$DRIFT_OUT" != *"::stop-commands::"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
 }
@@ -990,7 +988,7 @@ test_1540_push_with_app_token_clears_persisted_header_before_setting_new() {
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
   trash "$repo" 2>/dev/null || true
 
-  if [[ "$header_count" -eq 1 ]] && ! echo "$out" | grep -q "PERSISTED_TOKEN"; then
+  if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1015,7 +1013,7 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
   repo=$(mktemp -d)
   credfile=$(mktemp)
   printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic PERSISTED_TOKEN\n' \
-    > "$credfile"
+    >"$credfile"
   (
     cd "$repo" || exit 1
     git init -q .
@@ -1034,7 +1032,7 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
   trash "$repo" 2>/dev/null || true
   trash "$credfile" 2>/dev/null || true
 
-  if [[ "$header_count" -eq 1 ]] && ! echo "$out" | grep -q "PERSISTED_TOKEN"; then
+  if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1053,7 +1051,7 @@ test_1540_includeif_enumeration_real_failure_is_surfaced_and_halts() {
 
   tmpdir=$(mktemp -d)
 
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "config" && "$2" == "--local" && "$3" == "--unset-all" && "$4" == "http.https://github.com/.extraheader" ]]; then
   exit 5
@@ -1076,9 +1074,9 @@ STUB
   unset APP_TOKEN
   rm -rf "$tmpdir"
 
-  if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::failed to enumerate includeIf.gitdir entries before the App push (git config exit 128)" \
-      && ! echo "$out" | grep -q "git call reached past"; then
+  if [[ $rc -ne 0 ]] &&
+    grep -q "::error::failed to enumerate includeIf.gitdir entries before the App push (git config exit 128)" <<<"$out" &&
+    ! grep -q "git call reached past" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1100,7 +1098,7 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
   repo=$(mktemp -d)
   credfile="$runner_temp/git-credentials-test-uuid.config"
   printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic PERSISTED_TOKEN\n' \
-    > "$credfile"
+    >"$credfile"
   (
     cd "$repo" || exit 1
     git init -q .
@@ -1117,7 +1115,7 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
   trash "$repo" 2>/dev/null || true
   trash "$runner_temp" 2>/dev/null || true
 
-  if [[ "$file_survived" -eq 0 ]] && echo "$out" | grep -q '^AUTHORIZATION: basic'; then
+  if [[ "$file_survived" -eq 0 ]] && grep -q '^AUTHORIZATION: basic' <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1137,7 +1135,7 @@ test_1540_includeif_removal_does_not_delete_non_matching_files() {
   # Deliberately outside $RUNNER_TEMP.
   credfile=$(mktemp)
   printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic PERSISTED_TOKEN\n' \
-    > "$credfile"
+    >"$credfile"
   (
     cd "$repo" || exit 1
     git init -q .
@@ -1177,7 +1175,7 @@ test_1540_unset_all_real_failure_is_surfaced_and_halts() {
   # git stub: unset-all fails with a non-5 exit code (e.g. a config-file
   # lock failure). Any git call reached afterward is a sentinel failure —
   # the branching must halt before it.
-  cat > "$tmpdir/git" <<'STUB'
+  cat >"$tmpdir/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "config" && "$2" == "--local" && "$3" == "--unset-all" ]]; then
   echo "error: could not lock config file .git/config: Permission denied" >&2
@@ -1197,9 +1195,9 @@ STUB
   unset APP_TOKEN
   rm -rf "$tmpdir"
 
-  if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::failed to clear persisted extraheader before the App push (git config exit 255)" \
-      && ! echo "$out" | grep -q "git call reached past"; then
+  if [[ $rc -ne 0 ]] &&
+    grep -q "::error::failed to clear persisted extraheader before the App push (git config exit 255)" <<<"$out" &&
+    ! grep -q "git call reached past" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1228,7 +1226,7 @@ test_1540_unset_all_missing_key_is_silently_tolerated() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   trash "$repo" 2>/dev/null || true
 
-  if echo "$out" | grep -q "^AUTHORIZATION: basic" && ! echo "$out" | grep -q "::error::"; then
+  if grep -q "^AUTHORIZATION: basic" <<<"$out" && ! grep -q "::error::" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1260,8 +1258,8 @@ push_with_app_token config --get-all http.https://github.com/.extraheader"
   rc=$?
   trash "$repo" 2>/dev/null || true
 
-  if [[ $rc -ne 0 ]] \
-      && echo "$out" | grep -q "::error::push_with_app_token called more than once"; then
+  if [[ $rc -ne 0 ]] &&
+    grep -q "::error::push_with_app_token called more than once" <<<"$out"; then
     return 0
   fi
   printf '  rc: %s\n' "$rc" >&2
@@ -1325,10 +1323,10 @@ test_1543_test_mirror_matches_production_file_display_sanitization() {
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
   count=$(grep -c 'file_display="${file//::/  }"' "$workflow_file")
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
-  if [[ "$count" -eq 2 ]] \
-      && grep -qF '"  $file_display: regenerating from the merged CHANGELOG-*.md sources"' "$workflow_file" \
-      && grep -qF "\"  \$file_display: keeping \$TARGET's own version\"" "$workflow_file" \
-      && grep -qF '"::error::$file_display: conflict has no auto-resolution rule"' "$workflow_file"; then
+  if [[ "$count" -eq 2 ]] &&
+    grep -qF '"  $file_display: regenerating from the merged CHANGELOG-*.md sources"' "$workflow_file" &&
+    grep -qF "\"  \$file_display: keeping \$TARGET's own version\"" "$workflow_file" &&
+    grep -qF '"::error::$file_display: conflict has no auto-resolution rule"' "$workflow_file"; then
     return 0
   fi
   echo "  production's file_display sanitization no longer matches the lines this file mirrors -- update auto_resolve_conflicts and file_display_sanitize_block" >&2
@@ -1354,16 +1352,16 @@ make_merge_stdout_leak_repo() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf 'base\n' > 'conflict::stop-commands::marker.txt'
+    printf 'base\n' >'conflict::stop-commands::marker.txt'
     git add .
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source change\n' > 'conflict::stop-commands::marker.txt'
+    printf 'source change\n' >'conflict::stop-commands::marker.txt'
     git commit -q -am "source"
 
     git switch -q target
-    printf 'target change\n' > 'conflict::stop-commands::marker.txt'
+    printf 'target change\n' >'conflict::stop-commands::marker.txt'
     git commit -q -am "target"
   )
   printf '%s\n' "$repo"
@@ -1395,8 +1393,8 @@ test_1543_test_mirror_matches_production_merge_output_suppression() {
   workflow_file="$WORKFLOWS_DIR/forward-merge-release.yml"
 
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
-  if grep -qF 'MERGE_ERR=$(git merge --no-commit --no-ff "$SOURCE_REF" 2>&1 >/dev/null)' "$workflow_file" \
-      && grep -qF 'git merge --no-edit "$SOURCE_REF" >/dev/null 2>&1' "$workflow_file"; then
+  if grep -qF 'MERGE_ERR=$(git merge --no-commit --no-ff "$SOURCE_REF" 2>&1 >/dev/null)' "$workflow_file" &&
+    grep -qF 'git merge --no-edit "$SOURCE_REF" >/dev/null 2>&1' "$workflow_file"; then
     return 0
   fi
   echo "  production's merge invocations no longer discard their stdout -- update forward-merge-release.yml (the trial merge must use 2>&1 >/dev/null into MERGE_ERR, the real merge >/dev/null 2>&1)" >&2
@@ -1484,7 +1482,7 @@ test_1675_empty_source_after_prefix_strip_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1499,7 +1497,7 @@ test_1675_missing_to_separator_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1514,7 +1512,7 @@ test_1675_multiple_to_separators_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1529,7 +1527,7 @@ test_1675_arbitrary_ref_embedded_in_head_fails_loudly() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && echo "$out" | grep -q "::error::could not parse a valid source branch"; then
+  if [[ $rc -ne 0 ]] && grep -q "::error::could not parse a valid source branch" <<<"$out"; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1611,15 +1609,15 @@ test_1675_test_mirror_matches_production_source_branch_retry() {
   workflow_file="$WORKFLOWS_DIR/forward-merge-release.yml"
 
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
-  if grep -qF "rest=\"\${PR_HEAD_REF#forward-merge/}\"" "$workflow_file" \
-      && grep -qF 'source_branch="${rest%-to-*}"' "$workflow_file" \
-      && grep -qF "startsWith(github.event.pull_request.head.ref, 'forward-merge/')" "$workflow_file" \
-      && grep -qF 'github.event.pull_request.merged == true' "$workflow_file" \
-      && grep -qF 'github.event.pull_request.head.repo.full_name == github.repository' "$workflow_file" \
-      && grep -qF "startsWith(github.event.pull_request.base.ref, 'release/')" "$workflow_file" \
-      && grep -qF 'if [[ ! "$source_branch" =~ ^(release/[0-9]+\.x|main)$ ]]; then' "$workflow_file" \
-      && grep -qF 'head_ref_display="${PR_HEAD_REF//::/  }"' "$workflow_file" \
-      && grep -qF "forward-merge PR head ref '\$head_ref_display'" "$workflow_file"; then
+  if grep -qF "rest=\"\${PR_HEAD_REF#forward-merge/}\"" "$workflow_file" &&
+    grep -qF 'source_branch="${rest%-to-*}"' "$workflow_file" &&
+    grep -qF "startsWith(github.event.pull_request.head.ref, 'forward-merge/')" "$workflow_file" &&
+    grep -qF 'github.event.pull_request.merged == true' "$workflow_file" &&
+    grep -qF 'github.event.pull_request.head.repo.full_name == github.repository' "$workflow_file" &&
+    grep -qF "startsWith(github.event.pull_request.base.ref, 'release/')" "$workflow_file" &&
+    grep -qF 'if [[ ! "$source_branch" =~ ^(release/[0-9]+\.x|main)$ ]]; then' "$workflow_file" &&
+    grep -qF 'head_ref_display="${PR_HEAD_REF//::/  }"' "$workflow_file" &&
+    grep -qF "forward-merge PR head ref '\$head_ref_display'" "$workflow_file"; then
     return 0
   fi
   echo "  production's source-branch retry logic no longer matches the lines this file mirrors -- update determine_source_branch_block/job_admits_run above" >&2
@@ -1650,8 +1648,8 @@ test_2240_malformed_head_ref_error_is_sanitized() {
     bash -c "$(determine_source_branch_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -ne 0 ]] && [[ "$out" == *"::error::could not parse a valid source branch"* ]] \
-      && [[ "$out" != *"::stop-commands::"* ]]; then
+  if [[ $rc -ne 0 ]] && [[ "$out" == *"::error::could not parse a valid source branch"* ]] &&
+    [[ "$out" != *"::stop-commands::"* ]]; then
     return 0
   fi
   printf '  out: %s\n' "$out" >&2
@@ -1665,8 +1663,8 @@ test_2240_unversioned_branch_warning_is_sanitized() {
     bash -c "$(target_list_block)" 2>&1)
   rc=$?
 
-  if [[ $rc -eq 0 ]] && [[ "$out" == *"::warning::"*"is not a versioned release/X.x branch"* ]] \
-      && [[ "$out" != *"::stop-commands::"* ]]; then
+  if [[ $rc -eq 0 ]] && [[ "$out" == *"::warning::"*"is not a versioned release/X.x branch"* ]] &&
+    [[ "$out" != *"::stop-commands::"* ]]; then
     return 0
   fi
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1681,7 +1679,7 @@ test_2240_unversioned_branch_warning_is_sanitized() {
 test_2240_cascade_targets_are_regex_bounded() {
   local stubs branches out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 printf '  origin/release/3.x\n  origin/release/x::stop-commands::tok\n  origin/release/4.x\n  origin/feature\n'
 STUB
@@ -1725,7 +1723,7 @@ test_2271_no_conflicted_files_bails() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf 'x\n' > file
+    printf 'x\n' >file
     git add file
     git commit -q -m base
   )
@@ -1747,8 +1745,8 @@ test_2271_manifest_parse_failure_is_could_not_check() {
     bash -c "$(resolve_block)" 2>&1 || true)
   trash "$repo" 2>/dev/null || true
 
-  [[ "$out" == *BAILED* ]] && [[ "$out" == *"could not check whether keeping"* ]] \
-    && [[ "$out" != *"more than version numbers"* ]] && return 0
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"could not check whether keeping"* ]] &&
+    [[ "$out" != *"more than version numbers"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1760,7 +1758,7 @@ test_2271_manifest_checkout_failure_bails() {
   repo=$(make_version_conflict_repo)
   stubs=$(mktemp -d)
   real_git=$(command -v git)
-  cat > "$stubs/git" <<STUB
+  cat >"$stubs/git" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1" == checkout && "\$2" == --ours ]]; then
   exit 1
@@ -1804,15 +1802,15 @@ SHELL
 test_2271_failed_pr_create_is_not_reported_as_opened() {
   local stubs out
   stubs=$(mktemp -d)
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$stubs/git"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$stubs/gh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$stubs/git"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$stubs/gh"
   chmod +x "$stubs/git" "$stubs/gh"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x SOURCE_DESC=release/3.x bash -c "$(new_merge_branch_block)" 2>&1 || true)
   trash "$stubs" 2>/dev/null || true
 
-  [[ "$out" == *"::error::Failed to create PR for"* ]] \
-    && [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::Failed to create PR for"* ]] &&
+    [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1820,7 +1818,7 @@ test_2271_failed_pr_create_is_not_reported_as_opened() {
 test_2271_ls_remote_failure_without_stderr_says_so() {
   local stubs out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 [[ "$1" == ls-remote ]] && exit 128
 exit 0
@@ -1830,8 +1828,8 @@ STUB
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
   trash "$stubs" 2>/dev/null || true
 
-  [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128; no stderr)"* ]] \
-    && return 0
+  [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128; no stderr)"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1855,7 +1853,7 @@ make_approve_stubs() {
   dir=$(mktemp -d)
   # APPROVE_FAIL makes every approval fail, APPROVE_FAIL_ONCE only the first.
   # LIST_FAIL makes every list fail, LIST_FAIL_ROUND only that round.
-  cat > "$dir/gh" <<'STUB'
+  cat >"$dir/gh" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1 $2 $3" == "api -X POST" ]]; then
   if [[ -n "${APPROVE_FAIL:-}" ]] \
@@ -1904,7 +1902,7 @@ approve_pending_runs '$sha' '$MB'" 2>&1 || true
 test_2273_approves_only_own_runs_on_the_merge_branch() {
   local dir out approved
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
+  runs_json >"$dir/runs.1"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
   trash "$dir" 2>/dev/null || true
@@ -1916,14 +1914,14 @@ test_2273_approves_only_own_runs_on_the_merge_branch() {
 test_2273_approves_a_run_gated_after_the_first_hit() {
   local dir out approved
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
+  runs_json >"$dir/runs.1"
   runs_json | sed 's/"id":13,"conclusion":"action_required","head_branch":"other"/"id":15,"conclusion":"action_required","head_branch":"'"${MB//\//\\/}"'"/' \
-    > "$dir/runs.3"
+    >"$dir/runs.3"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(sort "$dir/approved" 2>/dev/null | tr '\n' ' ')
   trash "$dir" 2>/dev/null || true
-  [[ "$approved" == "repos/owner/repo/actions/runs/11/approve repos/owner/repo/actions/runs/15/approve " ]] \
-    && return 0
+  [[ "$approved" == "repos/owner/repo/actions/runs/11/approve repos/owner/repo/actions/runs/15/approve " ]] &&
+    return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1933,8 +1931,8 @@ test_2273_list_failure_is_a_sanitized_warning() {
   dir=$(make_approve_stubs)
   out=$(LIST_FAIL=1 run_approve "$dir" "$SHA40")
   trash "$dir" 2>/dev/null || true
-  [[ "$out" == *"::warning::"*"HTTP 401 Bad credentials"* ]] && [[ "$out" != *"::stop-commands::"* ]] \
-    && return 0
+  [[ "$out" == *"::warning::"*"HTTP 401 Bad credentials"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1942,11 +1940,11 @@ test_2273_list_failure_is_a_sanitized_warning() {
 test_2273_approve_failure_is_a_sanitized_warning() {
   local dir out
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
+  runs_json >"$dir/runs.1"
   out=$(APPROVE_FAIL=1 run_approve "$dir" "$SHA40")
   trash "$dir" 2>/dev/null || true
-  [[ "$out" == *"::warning::failed to approve run 11"*"HTTP 403"* ]] && [[ "$out" != *"::stop-commands::"* ]] \
-    && return 0
+  [[ "$out" == *"::warning::failed to approve run 11"*"HTTP 403"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1959,9 +1957,9 @@ test_2273_list_is_filtered_and_paginated() {
   out=$(run_approve "$dir" "$SHA40")
   listed=$(head -1 "$dir/listed" 2>/dev/null)
   trash "$dir" 2>/dev/null || true
-  [[ "$listed" == *"--paginate"* ]] && [[ "$listed" == *"head_sha=$SHA40"* ]] \
-    && [[ "$listed" == *"status=action_required"* ]] && [[ "$listed" == *"branch=$MB"* ]] \
-    && [[ "$listed" == *"per_page=100"* ]] && return 0
+  [[ "$listed" == *"--paginate"* ]] && [[ "$listed" == *"head_sha=$SHA40"* ]] &&
+    [[ "$listed" == *"status=action_required"* ]] && [[ "$listed" == *"branch=$MB"* ]] &&
+    [[ "$listed" == *"per_page=100"* ]] && return 0
   printf '  listed: %s\n  out: %s\n' "$listed" "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -1969,8 +1967,8 @@ test_2273_list_is_filtered_and_paginated() {
 test_2273_failed_approval_is_retried() {
   local dir out approved
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
-  runs_json > "$dir/runs.2"
+  runs_json >"$dir/runs.1"
+  runs_json >"$dir/runs.2"
   out=$(APPROVE_FAIL_ONCE=1 run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
   trash "$dir" 2>/dev/null || true
@@ -1983,7 +1981,7 @@ test_2273_failed_approval_is_retried() {
 test_2273_one_failed_round_is_not_a_list_warning() {
   local dir out
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
+  runs_json >"$dir/runs.1"
   out=$(LIST_FAIL_ROUND=6 run_approve "$dir" "$SHA40")
   trash "$dir" 2>/dev/null || true
   [[ "$out" != *"could not list runs"* ]] && return 0
@@ -1995,7 +1993,7 @@ test_2273_one_failed_round_is_not_a_list_warning() {
 test_2273_filter_skips_runs_with_missing_fields() {
   local dir out approved
   dir=$(make_approve_stubs)
-  cat > "$dir/runs.1" <<EOF
+  cat >"$dir/runs.1" <<EOF
 {"workflow_runs":[
  {"id":21,"conclusion":"action_required","head_branch":"$MB","head_repository":null},
  {"id":22,"conclusion":"action_required","head_branch":"$MB"},
@@ -2006,8 +2004,8 @@ EOF
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
   trash "$dir" 2>/dev/null || true
-  [[ "$approved" == "repos/owner/repo/actions/runs/24/approve" ]] && [[ "$out" != *"::warning::"* ]] \
-    && return 0
+  [[ "$approved" == "repos/owner/repo/actions/runs/24/approve" ]] && [[ "$out" != *"::warning::"* ]] &&
+    return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2039,8 +2037,8 @@ test_2273_nothing_pending_never_approves() {
   local approved
   approved=$(cat "$dir/approved" 2>/dev/null)
   trash "$dir" 2>/dev/null || true
-  [[ -z "$approved" ]] && [[ "$out" == *"No run for $SHA40 waited for approval"* ]] \
-    && [[ "$out" != *"::warning::"* ]] && return 0
+  [[ -z "$approved" ]] && [[ "$out" == *"No run for $SHA40 waited for approval"* ]] &&
+    [[ "$out" != *"::warning::"* ]] && return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2049,7 +2047,7 @@ test_2273_nothing_pending_never_approves() {
 test_2273_approve_failure_does_not_halt() {
   local dir out
   dir=$(make_approve_stubs)
-  runs_json > "$dir/runs.1"
+  runs_json >"$dir/runs.1"
   out=$(PATH="$dir:$PATH" STUB_DIR="$dir" APPROVE_FAIL=1 bash -c "$(approve_block)
 approve_pending_runs '$SHA40' '$MB'
 echo reached-end" 2>&1)
@@ -2134,8 +2132,8 @@ test_2294_retry_target_not_downstream_fails() {
     RETRY_HEAD="forward-merge/release/4.x-to-release/3.x::stop-commands::tok" \
     bash -c "$(retry_targets_block)" 2>&1)
   rc=$?
-  [[ $rc -ne 0 ]] && [[ "$out" == *"::error::retry target"* ]] \
-    && [[ "$out" != *"::stop-commands::"* ]] && return 0
+  [[ $rc -ne 0 ]] && [[ "$out" == *"::error::retry target"* ]] &&
+    [[ "$out" != *"::stop-commands::"* ]] && return 0
   printf '  out: %s\n  rc: %s\n' "${out//$'\n'/ | }" "$rc" >&2
   return 1
 }
@@ -2156,7 +2154,7 @@ test_2294_retry_base_must_match_head_target() {
 test_2294_retry_stops_at_its_up_to_date_target() {
   local stubs out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   rev-parse) echo deadbeef ;;
@@ -2167,8 +2165,8 @@ STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" RETRY_TARGET=release/4.x bash -c "$(up_to_date_skip_block)" 2>&1 || true)
   trash "$stubs" 2>/dev/null || true
-  [[ "$out" == *"Retry reached its own target release/4.x"* ]] && [[ "$out" != *"INTO:main"* ]] \
-    && return 0
+  [[ "$out" == *"Retry reached its own target release/4.x"* ]] && [[ "$out" != *"INTO:main"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2204,7 +2202,7 @@ SHELL
 target_check_stubs() {
   local dir
   dir=$(mktemp -d)
-  cat > "$dir/git" <<STUB
+  cat >"$dir/git" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
   rev-parse) [[ $1 -eq 0 ]] && echo deadbeef; exit $1 ;;
@@ -2221,8 +2219,8 @@ test_2280_unreadable_target_ref_halts() {
   dir=$(target_check_stubs 128 1)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
   trash "$dir" 2>/dev/null || true
-  [[ "$out" == *"::error::cannot read origin/release/4.x"* ]] && [[ "$out" != *NEXT* ]] \
-    && [[ "$out" == *"HALTED=target ref unreadable at release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::cannot read origin/release/4.x"* ]] && [[ "$out" != *NEXT* ]] &&
+    [[ "$out" == *"HALTED=target ref unreadable at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2232,8 +2230,8 @@ test_2280_ancestry_check_failure_halts() {
   dir=$(target_check_stubs 0 128)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
   trash "$dir" 2>/dev/null || true
-  [[ "$out" == *"::error::git merge-base --is-ancestor failed (exit 128)"* ]] && [[ "$out" != *NEXT* ]] \
-    && [[ "$out" == *"HALTED=ancestry check failed at release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::git merge-base --is-ancestor failed (exit 128)"* ]] && [[ "$out" != *NEXT* ]] &&
+    [[ "$out" == *"HALTED=ancestry check failed at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2272,7 +2270,7 @@ SHELL
 test_2285_up_to_date_target_advances_the_chain() {
   local stubs out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   rev-parse) echo deadbeef ;;
@@ -2323,11 +2321,11 @@ test_2271_merge_without_merge_head_names_git_reason() {
     git config user.email t@t
     git config user.name t
     git config commit.gpgsign false
-    printf 'a\n' > a
+    printf 'a\n' >a
     git add a
     git commit -q -m target
     git switch -q --orphan source
-    printf 'b\n' > b
+    printf 'b\n' >b
     git add b
     git commit -q -m source
     git switch -q target
@@ -2336,9 +2334,9 @@ test_2271_merge_without_merge_head_names_git_reason() {
     bash -c "$(trial_merge_block)" 2>&1 || true)
   trash "$repo" 2>/dev/null || true
 
-  [[ "$out" == *"::error::git merge of release/3.x into release/4.x failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] \
-    && [[ "$out" == *"HALTED=merge failed at release/4.x"* ]] \
-    && [[ "$out" != *"Failed to abort merge"* ]] && return 0
+  [[ "$out" == *"::error::git merge of release/3.x into release/4.x failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
+    [[ "$out" == *"HALTED=merge failed at release/4.x"* ]] &&
+    [[ "$out" != *"Failed to abort merge"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2346,7 +2344,7 @@ test_2271_merge_without_merge_head_names_git_reason() {
 test_2271_stale_branch_merge_without_merge_head_names_git_reason() {
   local stubs out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   merge) echo "fatal: refusing to merge unrelated histories" >&2; exit 128 ;;
@@ -2362,9 +2360,9 @@ STUB
 echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true)
   trash "$stubs" 2>/dev/null || true
 
-  [[ "$out" == *"failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] \
-    && [[ "$out" == *"HALTED=merge failed updating forward-merge/release/3.x-to-release/4.x"* ]] \
-    && [[ "$out" != *"Failed to abort merge"* ]] && return 0
+  [[ "$out" == *"failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
+    [[ "$out" == *"HALTED=merge failed updating forward-merge/release/3.x-to-release/4.x"* ]] &&
+    [[ "$out" != *"Failed to abort merge"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2380,7 +2378,7 @@ echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true)
 stale_arm_git_stub() {
   local dir
   dir=$(mktemp -d)
-  cat > "$dir/git" <<STUB
+  cat >"$dir/git" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
   merge-base) exit $1 ;;
@@ -2391,7 +2389,7 @@ esac
 exit 0
 STUB
   # A second guard: if a call ever escapes the gh function, fail loudly.
-  printf '#!/usr/bin/env bash\necho "real gh reached from a test: $*" >&2\nexit 97\n' > "$dir/gh"
+  printf '#!/usr/bin/env bash\necho "real gh reached from a test: $*" >&2\nexit 97\n' >"$dir/gh"
   chmod +x "$dir/git" "$dir/gh"
   printf '%s\n' "$dir"
 }
@@ -2411,8 +2409,8 @@ echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true
 test_2272_orphan_branch_is_updated_and_gets_a_new_pr() {
   local out
   out=$(GH_PRS_JSON="[]" run_stale_arm 1)
-  [[ "$out" == *"PUSHED:"* ]] && [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] \
-    && [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
+  [[ "$out" == *"PUSHED:"* ]] && [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] &&
+    [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2420,8 +2418,8 @@ test_2272_orphan_branch_is_updated_and_gets_a_new_pr() {
 test_2272_orphan_branch_already_current_gets_a_new_pr() {
   local out
   out=$(GH_PRS_JSON="[]" run_stale_arm 0)
-  [[ "$out" != *"PUSHED:"* ]] && [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] \
-    && [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
+  [[ "$out" != *"PUSHED:"* ]] && [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] &&
+    [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2434,10 +2432,10 @@ test_2272_open_pr_is_updated_in_place() {
   local calls
   calls=$(cat "$log")
   trash "$log" 2>/dev/null || true
-  [[ "$out" == *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] \
-    && [[ "$out" == *"HELD=PR already open for release/4.x (branch updated with release/3.x)"* ]] \
-    && [[ "$calls" == *"pr list --head forward-merge/release/3.x-to-release/4.x --state open"* ]] \
-    && return 0
+  [[ "$out" == *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] &&
+    [[ "$out" == *"HELD=PR already open for release/4.x (branch updated with release/3.x)"* ]] &&
+    [[ "$calls" == *"pr list --head forward-merge/release/3.x-to-release/4.x --state open"* ]] &&
+    return 0
   printf '  calls: %s\n' "$calls" >&2
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -2448,8 +2446,8 @@ test_2272_open_pr_is_updated_in_place() {
 test_2272_fork_pr_with_same_head_name_does_not_count() {
   local out
   out=$(GH_PRS_JSON='[{"number":9,"isCrossRepository":true}]' run_stale_arm 1)
-  [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] \
-    && [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
+  [[ "$out" == *"GH_CALL:pr create --base release/4.x"* ]] &&
+    [[ "$out" == *"HELD=PR opened for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2459,8 +2457,8 @@ test_2272_fork_pr_with_same_head_name_does_not_count() {
 test_2272_new_pr_lists_the_branch_own_commits() {
   local out
   out=$(GH_PRS_JSON="[]" GIT_LOG_OUT="- abc1234 hand-made resolution" run_stale_arm 1)
-  [[ "$out" == *"GH_CALL:pr create"*"Review them before you merge:"*"- abc1234 hand-made resolution"* ]] \
-    && return 0
+  [[ "$out" == *"GH_CALL:pr create"*"Review them before you merge:"*"- abc1234 hand-made resolution"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2468,9 +2466,9 @@ test_2272_new_pr_lists_the_branch_own_commits() {
 test_2272_current_branch_with_open_pr_halts_without_push() {
   local out
   out=$(run_stale_arm 0)
-  [[ "$out" != *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] \
-    && [[ "$out" == *"HELD=PR already open for release/4.x"* ]] \
-    && [[ "$out" != *"(branch updated"* ]] && return 0
+  [[ "$out" != *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] &&
+    [[ "$out" == *"HELD=PR already open for release/4.x"* ]] &&
+    [[ "$out" != *"(branch updated"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2478,9 +2476,9 @@ test_2272_current_branch_with_open_pr_halts_without_push() {
 test_2272_unreadable_pr_list_halts() {
   local out
   out=$(GH_PRS_JSON="warning: x" run_stale_arm 1)
-  [[ "$out" == *"returned output that is not a PR list"* ]] && [[ "$out" != *"PUSHED:"* ]] \
-    && [[ "$out" != *"GH_CALL:pr create"* ]] \
-    && [[ "$out" == *"HALTED=PR lookup failed for release/4.x"* ]] && return 0
+  [[ "$out" == *"returned output that is not a PR list"* ]] && [[ "$out" != *"PUSHED:"* ]] &&
+    [[ "$out" != *"GH_CALL:pr create"* ]] &&
+    [[ "$out" == *"HALTED=PR lookup failed for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2488,8 +2486,8 @@ test_2272_unreadable_pr_list_halts() {
 test_2272_failed_pr_create_on_orphan_branch_halts() {
   local out
   out=$(GH_PRS_JSON="[]" GH_CREATE_FAIL=1 run_stale_arm 1)
-  [[ "$out" == *"::error::Failed to create PR for forward-merge/release/3.x-to-release/4.x"* ]] \
-    && [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::Failed to create PR for forward-merge/release/3.x-to-release/4.x"* ]] &&
+    [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2497,9 +2495,9 @@ test_2272_failed_pr_create_on_orphan_branch_halts() {
 test_2272_pr_lookup_failure_halts() {
   local out
   out=$(GH_FAIL=1 run_stale_arm 1)
-  [[ "$out" == *"::error::gh pr list for forward-merge/release/3.x-to-release/4.x failed: HTTP 502"* ]] \
-    && [[ "$out" != *"::stop-commands::"* ]] && [[ "$out" != *"PUSHED:"* ]] \
-    && [[ "$out" == *"HALTED=PR lookup failed for release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::gh pr list for forward-merge/release/3.x-to-release/4.x failed: HTTP 502"* ]] &&
+    [[ "$out" != *"::stop-commands::"* ]] && [[ "$out" != *"PUSHED:"* ]] &&
+    [[ "$out" == *"HALTED=PR lookup failed for release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2527,7 +2525,7 @@ SHELL
 test_2271_ls_remote_failure_prints_sanitized_stderr() {
   local stubs out
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<'STUB'
+  cat >"$stubs/git" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == ls-remote ]]; then
   echo "fatal: Authentication failed ::stop-commands::tok" >&2
@@ -2540,9 +2538,9 @@ STUB
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
   trash "$stubs" 2>/dev/null || true
 
-  [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128): fatal: Authentication failed"* ]] \
-    && [[ "$out" != *"::stop-commands::"* ]] \
-    && [[ "$out" == *"HALTED=ls-remote failed at release/4.x"* ]] && return 0
+  [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128): fatal: Authentication failed"* ]] &&
+    [[ "$out" != *"::stop-commands::"* ]] &&
+    [[ "$out" == *"HALTED=ls-remote failed at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2615,13 +2613,13 @@ make_stale_merge_branch_repo() {
     git config commit.gpgsign false
     git remote add origin "$origin_dir"
 
-    echo base > shared.txt
+    echo base >shared.txt
     git add shared.txt
     git commit -q -m base
     git push -q origin target
 
     git switch -q -c source
-    echo "source: older change" >> shared.txt
+    echo "source: older change" >>shared.txt
     git commit -q -am "source older commit"
     git push -q origin source
 
@@ -2630,16 +2628,16 @@ make_stale_merge_branch_repo() {
     git switch -q -c "forward-merge/rel-to-target" target
     git merge -q --no-edit source
     if [[ "$mode" == conflict ]]; then
-      echo "human's own hand resolution" > shared.txt
+      echo "human's own hand resolution" >shared.txt
       git commit -q -am "human hand-resolution on the stale branch"
     elif [[ "$mode" == bot-conflict ]]; then
-      echo "cascade's own stale resolution" > shared.txt
+      echo "cascade's own stale resolution" >shared.txt
       git -c user.name="github-actions[bot]" \
         -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
         commit -q -am "cascade resolution on the stale branch"
     elif [[ "$mode" == bot-author-human-committer ]]; then
       # A person amended a cascade commit: the author stays the bot, the committer changes.
-      echo "human fix on a cascade commit" > shared.txt
+      echo "human fix on a cascade commit" >shared.txt
       GIT_AUTHOR_NAME="github-actions[bot]" \
         GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
         git commit -q -am "cascade resolution, amended by a person"
@@ -2649,7 +2647,7 @@ make_stale_merge_branch_repo() {
     # The new commit that landed on source after the branch above was
     # created -- what the block under test must merge forward.
     git switch -q source
-    echo "source: newer change" >> shared.txt
+    echo "source: newer change" >>shared.txt
     git commit -q -am "source newer commit"
     git push -q origin source
 
@@ -2678,7 +2676,7 @@ test_2220_stale_branch_is_updated_not_halted() {
   origin_dir="${dirs#* }"
 
   git_stub=$(mktemp -d)
-  cat > "$git_stub/git" <<STUB
+  cat >"$git_stub/git" <<STUB
 #!/usr/bin/env bash
 for arg in "\$@"; do
   if [[ "\$arg" == "--force" || "\$arg" == "--force-with-lease" ]]; then
@@ -2709,11 +2707,11 @@ STUB
   final_content=$(git -C "$origin_dir" show "forward-merge/rel-to-target:shared.txt")
   rm -rf "$work_dir" "$origin_dir"
 
-  if ! echo "$final_content" | grep -q "older change"; then
+  if ! grep -q "older change" <<<"$final_content"; then
     echo "  updated branch lost the pre-existing (older) content -- got: $final_content" >&2
     return 1
   fi
-  if ! echo "$final_content" | grep -q "newer change"; then
+  if ! grep -q "newer change" <<<"$final_content"; then
     echo "  updated branch never picked up the new source commit -- got: $final_content" >&2
     return 1
   fi
@@ -2735,7 +2733,7 @@ test_2220_conflicting_update_never_force_pushes() {
   before_content=$(git -C "$origin_dir" show "forward-merge/rel-to-target:shared.txt")
 
   git_stub=$(mktemp -d)
-  cat > "$git_stub/git" <<STUB
+  cat >"$git_stub/git" <<STUB
 #!/usr/bin/env bash
 for arg in "\$@"; do
   if [[ "\$arg" == "--force" || "\$arg" == "--force-with-lease" ]]; then
@@ -2763,7 +2761,7 @@ STUB
     echo "  after:  $after_content" >&2
     return 1
   fi
-  if ! echo "$out" | grep -q "Merge conflict"; then
+  if ! grep -q "Merge conflict" <<<"$out"; then
     echo "  expected a merge-conflict message; got:" >&2
     printf '    %s\n' "${out//$'\n'/$'\n'    }" >&2
     return 1
@@ -2786,8 +2784,8 @@ run_reset_case() {
   work_dir="${dirs% *}"
   origin_dir="${dirs#* }"
   before=$(git -C "$origin_dir" rev-parse "forward-merge/rel-to-target")
-  (cd "$work_dir" && git switch -q --detach origin/target \
-    && git merge -q --no-edit origin/source) || return 1
+  (cd "$work_dir" && git switch -q --detach origin/target &&
+    git merge -q --no-edit origin/source) || return 1
   if [[ -n "$prs" ]]; then export GH_PRS_JSON="$prs"; else unset GH_PRS_JSON; fi
   out=$(cd "$work_dir" && PATH="${RESET_CASE_PATH_PREFIX:+$RESET_CASE_PATH_PREFIX:}$PATH" \
     SOURCE_REF=origin/source TARGET=target SOURCE_DESC=release/x \
@@ -2799,17 +2797,17 @@ run_reset_case() {
   printf '%s\nBEFORE_SHA=%s\nAFTER_SHA=%s\nREMOTE_SHARED=%s\n' "$out" "$before" "$after" "$shared"
 }
 
-reset_case_sha() { sed -n "s/^$2=//p" <<< "$1"; }
+reset_case_sha() { sed -n "s/^$2=//p" <<<"$1"; }
 
 test_2504_cascade_only_stale_branch_with_no_pr_is_reset() {
   local out before after
   out=$(run_reset_case bot-conflict "[]")
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ -n "$before" && "$before" != "$after" ]] \
-    && [[ "$out" == *"Reset stale forward-merge/rel-to-target (old tip $before)"* ]] \
-    && [[ "$out" == *"REMOTE_SHARED=base|source: older change|source: newer change"* ]] \
-    && [[ "$out" == *"GH_CALL:pr create --base target"* ]] && return 0
+  [[ -n "$before" && "$before" != "$after" ]] &&
+    [[ "$out" == *"Reset stale forward-merge/rel-to-target (old tip $before)"* ]] &&
+    [[ "$out" == *"REMOTE_SHARED=base|source: older change|source: newer change"* ]] &&
+    [[ "$out" == *"GH_CALL:pr create --base target"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2820,10 +2818,10 @@ test_2504_reset_pr_body_names_the_old_tip_and_dropped_commits() {
   local out before
   out=$(run_reset_case bot-conflict "[]")
   before=$(reset_case_sha "$out" BEFORE_SHA)
-  [[ "$out" == *"(forced update)"* ]] \
-    && [[ "$out" == *"GH_CALL:pr create"*"reset it to a fresh merge"*"Old tip: $before"*"cascade resolution on the stale branch"* ]] \
-    && [[ "$out" == *"Restore it with: git push --force-with-lease=forward-merge/rel-to-target:"*" origin $before:refs/heads/forward-merge/rel-to-target"* ]] \
-    && return 0
+  [[ "$out" == *"(forced update)"* ]] &&
+    [[ "$out" == *"GH_CALL:pr create"*"reset it to a fresh merge"*"Old tip: $before"*"cascade resolution on the stale branch"* ]] &&
+    [[ "$out" == *"Restore it with: git push --force-with-lease=forward-merge/rel-to-target:"*" origin $before:refs/heads/forward-merge/rel-to-target"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2833,8 +2831,8 @@ test_2504_stale_branch_with_an_open_pr_is_not_reset() {
   out=$(run_reset_case bot-conflict)
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] \
-    && [[ "$out" != *"Reset stale"* ]] && return 0
+  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] &&
+    [[ "$out" != *"Reset stale"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2844,8 +2842,8 @@ test_2504_stale_branch_with_a_human_commit_is_not_reset() {
   out=$(run_reset_case conflict "[]")
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] \
-    && [[ "$out" != *"Reset stale"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] && return 0
+  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] &&
+    [[ "$out" != *"Reset stale"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2855,8 +2853,8 @@ test_2504_stale_branch_amended_by_a_person_is_not_reset() {
   out=$(run_reset_case bot-author-human-committer "[]")
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] \
-    && [[ "$out" != *"Reset stale"* ]] && return 0
+  [[ "$before" == "$after" ]] && [[ "$out" == *"Merge conflict"* ]] &&
+    [[ "$out" != *"Reset stale"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2866,7 +2864,7 @@ test_2504_stale_branch_amended_by_a_person_is_not_reset() {
 test_2504_unreadable_branch_history_halts_and_names_the_error() {
   local stubs out before after
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<STUB
+  cat >"$stubs/git" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1" == log && "\$*" == *"--format=%ae %ce"* ]]; then
   echo "fatal: bad object deadbeef" >&2
@@ -2879,9 +2877,9 @@ STUB
   trash "$stubs" 2>/dev/null || true
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ "$before" == "$after" ]] && [[ "$out" != *"Reset stale"* ]] \
-    && [[ "$out" == *"fatal: bad object deadbeef"* ]] && [[ "$out" == *"Merge conflict"* ]] \
-    && return 0
+  [[ "$before" == "$after" ]] && [[ "$out" != *"Reset stale"* ]] &&
+    [[ "$out" == *"fatal: bad object deadbeef"* ]] && [[ "$out" == *"Merge conflict"* ]] &&
+    return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -2904,13 +2902,13 @@ test_2795_stale_branch_that_merges_cleanly_is_reset() {
 # extracting nothing.
 test_2220_test_mirror_matches_production_stale_branch_update() {
   # shellcheck disable=SC2016 # literal grep -F patterns, not expressions to expand
-  if grep -qF 'if [[ $ls_rc -eq 0 ]]; then' "$WORKFLOW" \
-      && grep -qF 'elif [[ $ls_rc -ne 2 ]]; then' "$WORKFLOW" \
-      && grep -qF 'if ! git fetch origin "$MERGE_BRANCH"; then' "$WORKFLOW" \
-      && grep -qF 'if ! git checkout -B "$MERGE_BRANCH" "origin/$MERGE_BRANCH"; then' "$WORKFLOW" \
-      && grep -qF 'if ! push_with_app_token origin "$MERGE_BRANCH" ${RESET_LEASE:+"$RESET_LEASE"}; then' "$WORKFLOW" \
-      && grep -qF 'FRESH_SHA=$(git rev-parse HEAD)' "$WORKFLOW" \
-      && grep -qF 'RESET_LEASE="--force-with-lease=$MERGE_BRANCH:$OLD_SHA"' "$WORKFLOW"; then
+  if grep -qF 'if [[ $ls_rc -eq 0 ]]; then' "$WORKFLOW" &&
+    grep -qF 'elif [[ $ls_rc -ne 2 ]]; then' "$WORKFLOW" &&
+    grep -qF 'if ! git fetch origin "$MERGE_BRANCH"; then' "$WORKFLOW" &&
+    grep -qF 'if ! git checkout -B "$MERGE_BRANCH" "origin/$MERGE_BRANCH"; then' "$WORKFLOW" &&
+    grep -qF 'if ! push_with_app_token origin "$MERGE_BRANCH" ${RESET_LEASE:+"$RESET_LEASE"}; then' "$WORKFLOW" &&
+    grep -qF 'FRESH_SHA=$(git rev-parse HEAD)' "$WORKFLOW" &&
+    grep -qF 'RESET_LEASE="--force-with-lease=$MERGE_BRANCH:$OLD_SHA"' "$WORKFLOW"; then
     return 0
   fi
   echo "  production's stale-branch-update block no longer matches the lines this file mirrors -- update existing_branch_update_block above" >&2
@@ -2921,15 +2919,11 @@ test_2220_test_mirror_matches_production_stale_branch_update() {
 # Run
 # ---------------------------------------------------------------------------
 
-
-
-
 run_test "Issue #482: fetch failure with stderr is logged and cascade halted" \
   test_482_fetch_fail_with_stderr
 
 run_test "Issue #482: fetch failure with empty stderr is logged" \
   test_482_fetch_fail_empty_stderr
-
 
 run_test "Issue #1381: version-only manifest conflict keeps the target's version" \
   test_1381_version_only_conflict_keeps_target_version
@@ -2957,10 +2951,6 @@ run_test "Issue #1534: a script missing on both sides skips the check" \
 
 run_test "Issue #1534: the test mirror still matches production's script-integrity guard" \
   test_1534_test_mirror_matches_production_script_integrity_guard
-
-
-
-
 
 run_test "Issue #1532: identical scripts/sync-changelog-doc.sh runs the target's pinned copy" \
   test_1532_identical_script_runs_target_copy
@@ -2997,8 +2987,6 @@ run_test "Issue #1540: a real config-write failure while clearing the header is 
 
 run_test "Issue #1540: the benign no-such-key case is silently tolerated" \
   test_1540_unset_all_missing_key_is_silently_tolerated
-
-
 
 run_test "Issue #1543: a stop-commands sequence in a filename is stripped from log display" \
   test_1543_stop_commands_sequence_stripped_from_display
@@ -3163,8 +3151,6 @@ run_test "Issue #2504: an unreadable branch history keeps the branch and names t
 run_test "Issue #2795: a stale branch that merges cleanly is reset" \
   test_2795_stale_branch_that_merges_cleanly_is_reset
 
-
-
 test_2796_app_credentials_select_the_app() {
   run_helper check_cascade_credential SYNC_APP_ID=1 SYNC_APP_PRIVATE_KEY=k
   [[ "$RUN_RC" -eq 0 && -z "$RUN_ERR" ]]
@@ -3178,7 +3164,7 @@ test_2796_no_credentials_fails_and_names_the_fix() {
 # Stubs gh. Records its arguments in $GH_LOG and exits with $GH_STUB_RC.
 make_gh_stub() {
   local dir="$1"
-  cat > "$dir/gh" <<'STUB'
+  cat >"$dir/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 [[ "$GH_STUB_RC" -eq 0 ]] || echo "auto-merge is disabled" >&2
@@ -3211,9 +3197,9 @@ enable_auto_merge forward-merge/release/3.x-to-main" 2>&1) || rc=$?
   logged=$(<"$dir/log")
   summary=$(<"$dir/summary")
   rm -rf "$dir"
-  [[ "$rc" -eq 0 && "$out" == *"::warning::"* && "$out" == *"auto-merge is disabled"* ]] \
-    && [[ "$logged" == *"pr comment forward-merge/release/3.x-to-main"* ]] \
-    && [[ "$summary" == *"Auto-merge refused for forward-merge/release/3.x-to-main"* ]]
+  [[ "$rc" -eq 0 && "$out" == *"::warning::"* && "$out" == *"auto-merge is disabled"* ]] &&
+    [[ "$logged" == *"pr comment forward-merge/release/3.x-to-main"* ]] &&
+    [[ "$summary" == *"Auto-merge refused for forward-merge/release/3.x-to-main"* ]]
 }
 
 test_2796_pr_opened_exits_zero_and_writes_the_summary() {
@@ -3276,10 +3262,10 @@ finish_cascade" 2>&1 >/dev/null) || rc=$?
 
 # shellcheck disable=SC2016 # literal workflow text, not an expression to expand
 test_2796_app_token_stays_out_of_checkout_and_step_env() {
-  [[ -r "$WORKFLOW" ]] \
-    && grep -Fq 'APP_TOKEN: ${{ steps.app.outputs.token }}' "$WORKFLOW" \
-    && ! grep -Fq 'token: ${{ steps.app.outputs.token' "$WORKFLOW" \
-    && ! grep -Fq 'GH_TOKEN: ${{ steps.app.outputs.token' "$WORKFLOW"
+  [[ -r "$WORKFLOW" ]] &&
+    grep -Fq 'APP_TOKEN: ${{ steps.app.outputs.token }}' "$WORKFLOW" &&
+    ! grep -Fq 'token: ${{ steps.app.outputs.token' "$WORKFLOW" &&
+    ! grep -Fq 'GH_TOKEN: ${{ steps.app.outputs.token' "$WORKFLOW"
 }
 
 run_test "Issue #2797: a missing App key fails and names the secret" \
@@ -3303,7 +3289,7 @@ test_2798_missing_workflow_function_fails_loudly() {
 test_2803_approve_reports_an_unparsable_run_list() {
   local dir out
   dir=$(mktemp -d)
-  printf '#!/usr/bin/env bash\necho "this is not json"\n' > "$dir/gh"
+  printf '#!/usr/bin/env bash\necho "this is not json"\n' >"$dir/gh"
   chmod +x "$dir/gh"
   out=$(env -i PATH="$dir:$PATH" GITHUB_REPOSITORY=o/r bash -c "sleep() { :; }
 $(workflow_function approve_pending_runs)
@@ -3318,7 +3304,7 @@ approve_pending_runs 0123456789abcdef0123456789abcdef01234567 forward-merge/x" 2
 test_2803_failed_drop_listing_halts_before_the_reset() {
   local stubs out before after
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<STUB
+  cat >"$stubs/git" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1" == log && "\$*" == *"--format=- %h %s"* ]]; then
   echo "fatal: listing broke" >&2
@@ -3331,9 +3317,9 @@ STUB
   trash "$stubs" 2>/dev/null || true
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ -n "$before" && "$before" == "$after" ]] \
-    && [[ "$out" == *"::error::Cannot list the commits a reset of forward-merge/rel-to-target would drop"* ]] \
-    && [[ "$out" != *"Reset stale"* ]] && return 0
+  [[ -n "$before" && "$before" == "$after" ]] &&
+    [[ "$out" == *"::error::Cannot list the commits a reset of forward-merge/rel-to-target would drop"* ]] &&
+    [[ "$out" != *"Reset stale"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -3352,9 +3338,18 @@ test_2803_cascade_only_matches_the_author_rule() {
     for ((k = 0; k < n; k++)); do
       case $((RANDOM % 4)) in
         0) pair="$bot $bot" ;;
-        1) pair="$human $bot"; expect=1 ;;
-        2) pair="$bot $human"; expect=1 ;;
-        *) pair="$human $human"; expect=1 ;;
+        1)
+          pair="$human $bot"
+          expect=1
+          ;;
+        2)
+          pair="$bot $human"
+          expect=1
+          ;;
+        *)
+          pair="$human $human"
+          expect=1
+          ;;
       esac
       log+="$pair"$'\n'
     done
@@ -3373,9 +3368,9 @@ branch_is_cascade_only" >/dev/null 2>&1 || rc=$?
 test_2803_ancestry_check_failure_halts_the_update() {
   local out
   out=$(run_stale_arm 128)
-  [[ "$out" == *"::error::git merge-base failed for forward-merge/release/3.x-to-release/4.x (exit 128)"* ]] \
-    && [[ "$out" == *"HALTED=ancestry check failed for forward-merge/release/3.x-to-release/4.x"* ]] \
-    && [[ "$out" != *"PUSHED:"* ]] && return 0
+  [[ "$out" == *"::error::git merge-base failed for forward-merge/release/3.x-to-release/4.x (exit 128)"* ]] &&
+    [[ "$out" == *"HALTED=ancestry check failed for forward-merge/release/3.x-to-release/4.x"* ]] &&
+    [[ "$out" != *"PUSHED:"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -3384,7 +3379,7 @@ test_2803_ancestry_check_failure_halts_the_update() {
 test_2803_failed_reset_checkout_halts() {
   local stubs out before after
   stubs=$(mktemp -d)
-  cat > "$stubs/git" <<STUB
+  cat >"$stubs/git" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1" == checkout && "\$2" == -B && "\$4" != origin/* ]]; then
   echo "error: checkout broke" >&2
@@ -3397,9 +3392,9 @@ STUB
   trash "$stubs" 2>/dev/null || true
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
-  [[ -n "$before" && "$before" == "$after" ]] \
-    && [[ "$out" == *"::error::Failed to reset forward-merge/rel-to-target to the fresh merge"* ]] \
-    && [[ "$out" != *"Reset stale"* ]] && return 0
+  [[ -n "$before" && "$before" == "$after" ]] &&
+    [[ "$out" == *"::error::Failed to reset forward-merge/rel-to-target to the fresh merge"* ]] &&
+    [[ "$out" != *"Reset stale"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
 }
@@ -3434,23 +3429,23 @@ make_attribution_conflict_repo() {
     git config user.name t
     git config commit.gpgsign false
     mkdir -p website/docs scripts
-    printf 'base\n' > THIRD-PARTY-LICENSES.md
-    printf 'base\n' > website/docs/third-party-licenses.md
-    printf '%s\n' "$generator" > scripts/gen-attribution.sh
+    printf 'base\n' >THIRD-PARTY-LICENSES.md
+    printf 'base\n' >website/docs/third-party-licenses.md
+    printf '%s\n' "$generator" >scripts/gen-attribution.sh
     git add THIRD-PARTY-LICENSES.md website/docs/third-party-licenses.md scripts/gen-attribution.sh
     git commit -q -m base
 
     git switch -q -c source
-    printf 'source\n' > THIRD-PARTY-LICENSES.md
-    printf 'source\n' > website/docs/third-party-licenses.md
+    printf 'source\n' >THIRD-PARTY-LICENSES.md
+    printf 'source\n' >website/docs/third-party-licenses.md
     if [[ -n "$source_generator" ]]; then
-      printf '%s\n' "$source_generator" > scripts/gen-attribution.sh
+      printf '%s\n' "$source_generator" >scripts/gen-attribution.sh
     fi
     git commit -q -am "source change"
 
     git switch -q target
-    printf 'target\n' > THIRD-PARTY-LICENSES.md
-    printf 'target\n' > website/docs/third-party-licenses.md
+    printf 'target\n' >THIRD-PARTY-LICENSES.md
+    printf 'target\n' >website/docs/third-party-licenses.md
     git commit -q -am "target change"
 
     git merge --no-commit --no-ff source >/dev/null 2>&1 || true
