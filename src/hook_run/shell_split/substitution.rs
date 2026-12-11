@@ -4,7 +4,7 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
-use super::scan::take_until_close;
+use super::scan::{take_backtick, take_until_close};
 use super::{NestingTooDeep, split_at_depth};
 
 /// A substitution that [`read_substitution`] read, already split at the next depth.
@@ -33,7 +33,7 @@ pub(super) fn read_substitution(
             Ok(Some(Substitution::Hoisted(inner)))
         }
         '`' if !single => {
-            let inner: String = chars.by_ref().take_while(|&c| c != '`').collect();
+            let inner = take_backtick(chars);
             Ok(Some(Substitution::Hoisted(split_at_depth(
                 &inner,
                 depth + 1,

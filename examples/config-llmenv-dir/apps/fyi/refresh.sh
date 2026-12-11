@@ -19,14 +19,18 @@ trap 'rmdir "$LOCKDIR" 2>/dev/null || true' EXIT
 # a proxy: if the lockdir is older than the script's own start time minus a
 # generous timeout, it's stale.
 if [[ -d "$LOCKDIR" ]]; then
+  now="$(date +%s)"
   if [[ "$(uname)" == "Darwin" ]]; then
-    lock_age=$(($(date +%s) - $(stat -f %m "$LOCKDIR" 2>/dev/null || echo 0)))
+    mtime="$(stat -f %m "$LOCKDIR" 2>/dev/null || echo 0)"
   else
-    lock_age=$(($(date +%s) - $(stat -c %Y "$LOCKDIR" 2>/dev/null || echo 0)))
+    mtime="$(stat -c %Y "$LOCKDIR" 2>/dev/null || echo 0)"
   fi
+  lock_age=$((now - mtime))
   if [[ ${lock_age:-0} -gt 600 ]]; then
     rmdir "$LOCKDIR" 2>/dev/null || true
-    mkdir "$LOCKDIR" 2>/dev/null || { echo "refresh already running; exiting" >&2; exit 0; }
+    mkdir "$LOCKDIR" 2>/dev/null || {
+      echo "refresh already running; exiting" >&2; exit 0
+    }
   fi
 fi
 
@@ -37,7 +41,9 @@ mkdir -p data
 llmenv sync
 llmenv plugin-sync
 llmenv regenerate
-eval "$(llmenv export)"
+# `llmenv export` prints the shell lines that set the llmenv environment, and `eval` is how it is
+# used. The text comes from the llmenv binary on this machine, not from input.
+eval "$(llmenv export)" # nosemgrep
 
 echo "calling refresh prompt:"
 # ponytail: --dangerously-skip-permissions because this is an unattended job on

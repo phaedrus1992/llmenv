@@ -141,7 +141,8 @@ proptest! {
     #[test]
     fn a_literal_gt_before_an_ampersand_starts_a_new_segment(
         literal in prop::sample::select(vec!["\\>", "\">\"", "'>'"]),
-        next in "[a-z]{1,6}",
+        // A shell after `echo` reads the echoed text as commands, which adds a segment.
+        next in "[a-z]{1,6}".prop_filter("a shell", |word| !SHELLS.contains(&word.as_str())),
     ) {
         prop_assert_eq!(segment_count(&format!("echo {literal}& {next}")), 2);
     }

@@ -12,6 +12,9 @@
 # come to 736 mutants. Widen this list once they're clean.
 #
 # `crates/*` mutants only appear with `--workspace`; the workflow passes it.
+#
+# A `--file` flag adds to the globs below and does not narrow them. For a local run on one file,
+# pass `--no-config` as well, or the run covers the whole scope.
 examine_globs = [
   "crates/llmenv-config/src/**",
   "src/merge/**",
