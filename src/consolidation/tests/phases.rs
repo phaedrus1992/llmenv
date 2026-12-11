@@ -203,6 +203,7 @@ async fn a_resume_after_the_model_step_skips_recall_and_the_model_and_settles() 
 
 #[tokio::test]
 async fn a_failed_store_keeps_the_checkpoint_at_summarized_with_its_summary() {
+    let _turn = STORE_NOTICE_TURN.lock().await;
     let server = wiremock::MockServer::start().await;
     mount_icm(&server, false).await;
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("client");

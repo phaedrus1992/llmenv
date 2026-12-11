@@ -91,11 +91,16 @@ where
     {
         agent_notice::record(problem_notice("was not saved", &e));
     }
-    if is_open(&next, now) && !is_open(&before, now) {
+    if opened(&before, &next, now) {
         tracing::error!("write breaker opened after {FAILURE_THRESHOLD} slow write calls");
         agent_notice::record(trip_notice());
     }
     result
+}
+
+/// True for the call that opens the window, and for no other call.
+fn opened(before: &State, after: &State, now: u64) -> bool {
+    is_open(after, now) && !is_open(before, now)
 }
 
 /// The notice for the write that opened the breaker.
