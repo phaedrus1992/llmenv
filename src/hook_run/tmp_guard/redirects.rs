@@ -3,7 +3,7 @@
 
 use super::UNCHECKABLE;
 use super::ansi_c::decode_ansi_c_words;
-use crate::hook_run::shell_split::take_until_close;
+use crate::hook_run::shell_split::{take_backtick_raw, take_until_close};
 
 /// The text of a command, or of a script that it hands to another shell, as the splitter must read
 /// it. An ANSI-C quoted word is decoded first, because the splitter drops its quotes.
@@ -45,9 +45,8 @@ pub(super) fn space_redirects(command: &str) -> String {
                 out.push(')');
             }
             (_, '`') => {
-                let inner: String = chars.by_ref().take_while(|&c| c != '`').collect();
                 out.push('`');
-                out.push_str(&space_redirects(&inner));
+                out.push_str(&space_redirects(&take_backtick_raw(&mut chars)));
                 out.push('`');
             }
             (Some(_), c) => out.push(c),
@@ -55,6 +54,8 @@ pub(super) fn space_redirects(command: &str) -> String {
                 quote = Some(c);
                 out.push(c);
             }
+            // A process substitution, `>(...)`, stays whole. A space after the `>` would end it.
+            (None, '>') if chars.peek() == Some(&'(') => out.push(c),
             // `>&` stays one word. A space after `>` would leave `&` as a segment break, so the
             // descriptor number would read as a file name (#4305).
             (None, '>') if chars.peek() == Some(&'&') => out.push_str(" >"),

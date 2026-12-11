@@ -193,3 +193,91 @@ fn a_shift_is_not_a_heredoc() {
     assert!(bash("x=$((1 << 2))\ntouch /tmp/x").is_some());
     assert!(bash("cat <<< 'a'; touch /tmp/x").is_some());
 }
+
+/// A `#` inside backticks does not end the backtick pair, so the command after the pair is still
+/// read. Quotes inside the pair hide a `#` from the comment rule.
+#[test]
+fn a_hash_inside_backticks_does_not_hide_the_rest() {
+    let denied = [
+        "echo `true #` > /tmp/x",
+        "echo `echo ' # '` > /tmp/x",
+        "x=`echo \"a #b\"`; touch /tmp/x",
+        "x=`echo 'a #b'`; touch /tmp/x",
+        "x=`echo a # note\n`; touch /tmp/x",
+        "echo `echo \\`true #\\``; touch /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
+/// A data program that feeds a process substitution can hand its heredoc to a shell.
+#[test]
+fn a_heredoc_that_feeds_a_process_substitution_is_read() {
+    let denied = [
+        "cat <<EOF > >(sh)\ntouch /tmp/pwn\nEOF",
+        "cat <<EOF | tee >(bash)\ntouch /tmp/pwn\nEOF",
+        "cat <<'EOF' | tee >(bash)\ntouch /tmp/pwn\nEOF",
+        "tee >(sh) <<EOF\ntouch /tmp/pwn\nEOF",
+        "git -c alias.x='!sh' x <<EOF\ntouch /tmp/pwn\nEOF",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
+/// A process substitution after a redirect or a pipe is a command. `space_redirects` must not put a
+/// space between the `>` and the `(`.
+#[test]
+fn a_process_substitution_that_runs_a_write_is_read() {
+    let denied = [
+        "echo hi > >(tee /tmp/x)",
+        "echo hi >>(tee /tmp/x)",
+        "tee >(cat > /tmp/x) < /dev/null",
+        "cat <(touch /tmp/x)",
+        "echo hi | tee >(touch /tmp/x)",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+    assert_eq!(bash("echo hi > >(cat)"), None);
+}
+
+/// Nested backticks use escaped inner backticks. The inner pair is a command too.
+#[test]
+fn a_nested_backtick_pair_is_read() {
+    let denied = [
+        "echo `echo \\`touch /tmp/x\\``",
+        "x=\"`echo \\`touch /tmp/x\\``\"",
+        "echo `echo \\`true\\`; touch /tmp/x`",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
+/// An ANSI-C string that the decoder cannot read still ends at its first unescaped quote.
+#[test]
+fn an_undecodable_ansi_c_string_keeps_the_quote_state() {
+    let denied = [
+        "echo $'\\777' 'a '>/tmp/x",
+        "echo $'it\\'s \\777' 'a '>/tmp/x",
+        "echo $'\\777\\'' \"a \">/tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}
+
+/// A `#` inside `${...}` is part of the expansion, so a substitution after it still runs.
+#[test]
+fn a_hash_inside_a_parameter_expansion_is_not_a_comment() {
+    let denied = [
+        "echo ${x:- #$(touch /tmp/x)}",
+        "echo ${x:- # } $(touch /tmp/x)",
+        "echo ${x#a #b}; touch /tmp/x",
+    ];
+    for command in denied {
+        assert!(bash(command).is_some(), "allowed: {command:?}");
+    }
+}

@@ -185,7 +185,7 @@ mod runners;
 mod scan;
 mod subcommands;
 mod substitution;
-pub(in crate::hook_run) use scan::take_until_close;
+pub(in crate::hook_run) use scan::{take_backtick_raw, take_until_close};
 pub(crate) use subcommands::GIT_GLOBAL_VALUE_OPTIONS;
 use subcommands::{gh_subcommands, git_subcommand, starts_commit_or_pr};
 use substitution::{Substitution, part, read_substitution};

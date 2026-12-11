@@ -115,6 +115,60 @@ fn a_missing_delimiter_line_ends_the_body_at_the_end_of_the_text() {
 }
 
 #[test]
+fn a_comment_inside_backticks_ends_at_the_closing_backtick() {
+    assert_eq!(strip_noise("x=`ls # a`; ls").unwrap(), "x=`ls `; ls");
+    assert_eq!(
+        strip_noise("x=`ls # a\nls`; ls").unwrap(),
+        "x=`ls \nls`; ls"
+    );
+}
+
+#[test]
+fn a_quote_inside_backticks_hides_a_hash() {
+    for text in ["x=`echo \"a #b\"`; ls", "x=`echo 'a #b'`; ls"] {
+        assert_eq!(strip_noise(text).unwrap(), text, "changed: {text}");
+    }
+}
+
+#[test]
+fn a_hash_inside_a_parameter_expansion_stays() {
+    for text in ["echo ${x:- #a}", "echo ${x#a #b}", "echo \"${x:- #a}\" # c"] {
+        let stripped = strip_noise(text).unwrap();
+        assert!(
+            stripped.starts_with(&text[..text.len().min(14)]),
+            "{text} -> {stripped}"
+        );
+    }
+    assert_eq!(
+        strip_noise("echo ${x:- #a}; ls # c").unwrap(),
+        "echo ${x:- #a}; ls "
+    );
+}
+
+#[test]
+fn a_heredoc_line_with_a_process_substitution_or_an_alias_keeps_its_body() {
+    for text in [
+        "cat <<E > >(sh)\nls\nE",
+        "cat <<E | tee >(sh)\nls\nE",
+        "tee <(sh) <<E\nls\nE",
+        "git -c alias.x='!sh' x <<E\nls\nE",
+    ] {
+        assert_eq!(strip_noise(text).unwrap(), text, "changed: {text:?}");
+    }
+}
+
+#[test]
+fn a_backtick_pair_ends_at_an_unescaped_backtick() {
+    use super::scan::take_backtick;
+    let take = |text: &str| take_backtick(&mut text.chars().peekable());
+    assert_eq!(take("ls` rest"), "ls");
+    assert_eq!(take("echo \\`ls\\`` rest"), "echo `ls`");
+    assert_eq!(take("echo \\\\ \\$x` rest"), "echo \\ $x");
+    assert_eq!(take("echo '`' rest"), "echo '");
+    assert_eq!(take("no closer"), "no closer");
+}
+
+#[test]
 fn nesting_past_the_bound_fails_closed() {
     let within = format!("{}ls{}", "$(".repeat(32), ")".repeat(32));
     assert!(strip_noise(&within).is_ok());
