@@ -374,18 +374,19 @@ impl Recorder {
     /// Record one job. The working folder and the config come before the memory server, so a
     /// failure of either names the local parts instead of the server (#4216).
     fn record(&mut self, checkpoint: &Checkpoint, payload: RecordPayload) -> Result<(), Failure> {
-        self.record_with(checkpoint, payload, detached::client_for_cwd)
+        let cwd = enter(checkpoint).map_err(state_failure)?;
+        self.record_in(cwd, payload, detached::client_for_cwd)
     }
 
-    /// [`Recorder::record`] with the client factory passed in, so a test needs no config. The
-    /// factory runs once for each working folder.
-    fn record_with(
+    /// Record one job whose working folder is `cwd`. The factory runs once for each folder. A test
+    /// calls this and not [`Recorder::record`], because entering a folder changes the working
+    /// folder of the whole process.
+    fn record_in(
         &mut self,
-        checkpoint: &Checkpoint,
+        cwd: PathBuf,
         payload: RecordPayload,
         make_client: impl FnOnce() -> anyhow::Result<McpHttpClient>,
     ) -> Result<(), Failure> {
-        let cwd = enter(checkpoint).map_err(state_failure)?;
         if self.client.as_ref().is_none_or(|(held, _)| held != &cwd) {
             self.client = Some((cwd, make_client().map_err(state_failure)?));
         }

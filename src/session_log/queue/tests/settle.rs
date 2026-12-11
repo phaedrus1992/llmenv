@@ -177,13 +177,6 @@ mod recorder {
         .unwrap()
     }
 
-    /// A checkpoint whose working directory is `cwd`, which `record` enters.
-    fn job_in(cwd: &Path) -> Checkpoint {
-        let mut c = Checkpoint::new(JobKind::SessionLogRecord, json!({}), None);
-        c.cwd = Some(cwd.display().to_string());
-        c
-    }
-
     // #4338: the drain records through the write breaker. Three slow calls open it, and the
     // next record makes no call and fails with the skip that the drain treats as quiet.
     #[tokio::test(flavor = "multi_thread")]
@@ -203,13 +196,12 @@ mod recorder {
         let (state_path, cwd_path) = (state.path().to_path_buf(), cwd.path().to_path_buf());
         let (slow, skip) = tokio::task::spawn_blocking(move || {
             let mut recorder = crate::session_log::queue::Recorder::new(&state_path).unwrap();
-            let job = job_in(&cwd_path);
             let mut errors = Vec::new();
             for n in 0..4 {
                 let uri = uri.clone();
                 errors.push(
                     recorder
-                        .record_with(&job, payload(&format!("r{n}")), move || {
+                        .record_in(cwd_path.clone(), payload(&format!("r{n}")), move || {
                             McpHttpClient::test_new(uri, Duration::from_millis(50))
                         })
                         .unwrap_err(),
@@ -247,12 +239,11 @@ mod recorder {
         let (state_path, cwd_path) = (state.path().to_path_buf(), cwd.path().to_path_buf());
         let made = tokio::task::spawn_blocking(move || {
             let mut recorder = crate::session_log::queue::Recorder::new(&state_path).unwrap();
-            let job = job_in(&cwd_path);
             let mut made = 0;
             for n in 0..2 {
                 let uri = uri.clone();
                 recorder
-                    .record_with(&job, payload(&format!("ok{n}")), || {
+                    .record_in(cwd_path.clone(), payload(&format!("ok{n}")), || {
                         made += 1;
                         McpHttpClient::test_new(uri, Duration::from_secs(2))
                     })
@@ -279,19 +270,11 @@ mod recorder {
     }
 
     #[test]
-    fn a_folder_or_a_client_that_cannot_be_set_up_names_the_local_parts() {
+    fn a_client_that_cannot_be_made_names_the_local_parts() {
         let state = tempfile::tempdir().unwrap();
         let mut recorder = crate::session_log::queue::Recorder::new(state.path()).unwrap();
-        let mut gone = Checkpoint::new(JobKind::SessionLogRecord, json!({}), None);
-        gone.cwd = Some("/definitely/not/a/folder".to_string());
         let err = recorder
-            .record_with(&gone, payload("x"), || anyhow::bail!("unused"))
-            .unwrap_err();
-        assert_eq!(err.notice, DRAIN_STATE_NOTICE);
-
-        let cwd = tempfile::tempdir().unwrap();
-        let err = recorder
-            .record_with(&job_in(cwd.path()), payload("y"), || {
+            .record_in(state.path().to_path_buf(), payload("y"), || {
                 anyhow::bail!("no backend")
             })
             .unwrap_err();

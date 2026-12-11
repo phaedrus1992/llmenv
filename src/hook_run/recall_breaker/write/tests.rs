@@ -90,39 +90,28 @@ async fn a_success_closes_a_breaker_that_counted_failures() {
     assert_eq!(load(&path, 0).unwrap(), State::default());
 }
 
-// The breaker tells the agent once, on the call that opens it. A single slow call, a success, and
-// a call after the trip add no notice.
-#[tokio::test]
-async fn the_trip_notice_comes_once_on_the_call_that_opens_the_breaker() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = path_in(dir.path());
-    crate::agent_notice::forget_containing("memory writes are skipped");
-    let seen = || {
-        crate::agent_notice::current()
-            .unwrap_or_default()
-            .matches("memory writes are skipped")
-            .count()
+// The breaker tells the agent on the call that opens it, and on no other call.
+#[test]
+fn only_the_call_that_opens_the_window_trips_the_notice() {
+    let closed = State::default();
+    let open = State {
+        consecutive_failures: 0,
+        open_until_unix: 1_000,
     };
-    guard_write(&path, async { Ok(()) }).await.unwrap();
-    assert_eq!(seen(), 0, "a success gives no notice");
-    for _ in 0..(FAILURE_THRESHOLD - 1) {
-        let err = timeout_error().await;
-        guard_write(&path, async { Err::<(), _>(err) })
-            .await
-            .unwrap_err();
-    }
-    assert_eq!(seen(), 0, "failures below the threshold give no notice");
-    let err = timeout_error().await;
-    guard_write(&path, async { Err::<(), _>(err) })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        seen(),
-        1,
-        "the call that opens the breaker gives the notice"
+    assert!(opened(&closed, &open, 500), "closed to open is the trip");
+    assert!(
+        !opened(&closed, &closed, 500),
+        "a closed breaker stays quiet"
     );
-    guard_write(&path, async { Ok(()) }).await.unwrap_err();
-    assert_eq!(seen(), 1, "a skipped call adds none");
+    assert!(
+        !opened(&open, &open, 500),
+        "an open breaker does not trip again"
+    );
+    assert!(!opened(&open, &closed, 500), "a close is not a trip");
+    assert!(
+        !opened(&closed, &open, 1_000),
+        "a window that already ended is closed"
+    );
 }
 
 #[test]

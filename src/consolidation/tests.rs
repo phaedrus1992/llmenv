@@ -110,12 +110,17 @@ async fn store_calls(server: &wiremock::MockServer) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The notice list is shared by every test of a process. A test that asserts on the store-rule
+/// notice, and a test that raises it, take this turn.
+static STORE_NOTICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 // #4338: an open write breaker stops the rule loop. Each later rule would skip too, so the
 // run ends with no store call and no notice for each rule.
 #[tokio::test]
 async fn an_open_write_breaker_stops_the_rule_loop_without_a_notice_per_rule() {
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
+    let _turn = STORE_NOTICE_TURN.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(200).set_body_json(ok_body("[]")))
