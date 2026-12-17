@@ -91,7 +91,9 @@ fn cleartext_check_judges_wrapped_ipv4_in_ipv6() {
     assert!(is_cleartext_safe(&ip("::ffff:10.0.0.1")));
     assert!(!is_cleartext_safe(&ip("64:ff9b::808:808")));
     assert!(!is_cleartext_safe(&ip("2002:808:808::1")));
-    assert!(!is_cleartext_safe(&ip("fe80::1")));
+    // Link-local never leaves the link, so it is the operator's own network (#4457).
+    assert!(is_cleartext_safe(&ip("fe80::1")));
+    assert!(!is_cleartext_safe(&ip("2001:db8::1")));
 }
 
 #[test]
