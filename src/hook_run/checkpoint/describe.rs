@@ -99,7 +99,7 @@ pub(crate) fn stuck_notice(count: usize, example: &str) -> String {
 /// Doctor's description of one checkpoint: kind, age, attempts, phase, and what to read.
 #[must_use]
 pub(crate) fn describe(checkpoint: &Checkpoint, now: u64, log: &Path) -> String {
-    let failed = if checkpoint.attempts >= MAX_ATTEMPTS {
+    let failed = if checkpoint.is_exhausted() {
         " (failed: all attempts used)"
     } else {
         ""
@@ -108,7 +108,8 @@ pub(crate) fn describe(checkpoint: &Checkpoint, now: u64, log: &Path) -> String 
         "{} started {}, {}/{MAX_ATTEMPTS} attempts{failed}, phase {}; log: {}",
         checkpoint.kind.as_str(),
         age_text(checkpoint.started_at, now),
-        checkpoint.attempts,
+        // An ended queued record that its drop could not remove holds one more than the cap.
+        checkpoint.attempts.min(MAX_ATTEMPTS),
         checkpoint.phase,
         log.display()
     )
