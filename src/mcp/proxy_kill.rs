@@ -6,6 +6,13 @@ use std::time::Duration;
 
 use crate::mcp::proxy_ops::{StopOutcome, proxy_target, wait_for_exit};
 
+/// Whether `pid` leads its own process group, so a signal to the group reaches only what that
+/// process started. A pid that is gone, or that belongs to the group of another process, does
+/// not lead its own group (#4278).
+pub(crate) fn leads_own_group(pid: rustix::process::Pid) -> bool {
+    rustix::process::getpgid(Some(pid)).is_ok_and(|group| group == pid)
+}
+
 /// Send SIGKILL to the proxy that the pidfile names, and wait up to `wait` for it to exit. The
 /// pidfile and the command line are checked again, so a pid that was reused after the SIGTERM wait
 /// is not signaled. The proxy starts as the leader of its own process group, and `icm serve` runs
@@ -22,8 +29,7 @@ pub(crate) fn kill_proxy(pid_path: &Path, wait: Duration) -> anyhow::Result<Stop
         ControlFlow::Continue(target) => target,
     };
     let signal = rustix::process::Signal::KILL;
-    let leads_group = rustix::process::getpgid(Some(target)).is_ok_and(|group| group == target);
-    let sent = if leads_group {
+    let sent = if leads_own_group(target) {
         rustix::process::kill_process_group(target, signal)
     } else {
         rustix::process::kill_process(target, signal)
