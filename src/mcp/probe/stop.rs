@@ -3,9 +3,10 @@
 /// Send `SIGTERM` to the process group that `pid` leads. The probe starts the server with
 /// `process_group(0)`, so `pid` is the group's own id. A direct syscall: no `kill` process starts.
 ///
-/// A pid that does not lead its own group is refused, because the signal would reach the group of
-/// another process (#4278). The check and the signal are two system calls, so the caller MUST
-/// still own the child handle: an unreaped child keeps its pid from reuse.
+/// A pid that belongs to another group is refused, because the signal would reach the group of
+/// another process (#4278). The caller MUST still own the unreaped child, so the pid stays its
+/// own. An exited leader that is not reaped is a zombie: macOS reports no group for it, and the
+/// signal still goes out, because its group keeps running.
 fn signal_group(pid: u32) -> std::io::Result<()> {
     let pid = i32::try_from(pid)
         .ok()
@@ -18,11 +19,15 @@ fn signal_group(pid: u32) -> std::io::Result<()> {
             "refusing to signal the process group of pid 1",
         ));
     }
-    if !crate::mcp::proxy_kill::leads_own_group(pid) {
-        return Err(std::io::Error::other(format!(
-            "pid {} does not lead its own process group, so its group is not signaled",
-            pid.as_raw_nonzero()
-        )));
+    match crate::mcp::proxy_kill::process_group_of(pid) {
+        Ok(group) if group != pid => {
+            return Err(std::io::Error::other(format!(
+                "pid {} does not lead its own process group, so its group is not signaled",
+                pid.as_raw_nonzero()
+            )));
+        }
+        Ok(_) | Err(rustix::io::Errno::SRCH) => {}
+        Err(e) => return Err(e.into()),
     }
     rustix::process::kill_process_group(pid, rustix::process::Signal::TERM)
         .map_err(std::io::Error::from)
@@ -78,6 +83,47 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none(), "the child must stay");
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    // A leader that exited but is not reaped still holds its pid, and its group keeps running.
+    // macOS answers `getpgid` of such a zombie with ESRCH, and the signal must still go out.
+    #[test]
+    fn signal_group_reaches_the_group_of_a_leader_that_already_exited() {
+        use std::os::unix::process::CommandExt;
+        let mut leader = std::process::Command::new("sh")
+            .args(["-c", "sleep 30 & exit 0"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pgid = leader.id();
+        // The leader stays a zombie until `wait`, so the pid is still its own.
+        while !std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pgid.to_string()])
+            .output()
+            .unwrap()
+            .stdout
+            .starts_with(b"Z")
+        {
+            std::thread::yield_now();
+        }
+        signal_group(pgid).unwrap();
+        leader.wait().unwrap();
+        let alive = |pgid: u32| {
+            let out = std::process::Command::new("ps")
+                .args(["-eo", "pgid="])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .any(|p| p == pgid.to_string())
+        };
+        for _ in 0..200 {
+            if !alive(pgid) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("group {pgid} still has members 4s after the signal");
     }
 
     #[test]

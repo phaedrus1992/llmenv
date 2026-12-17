@@ -13,6 +13,14 @@ pub(crate) fn leads_own_group(pid: rustix::process::Pid) -> bool {
     rustix::process::getpgid(Some(pid)).is_ok_and(|group| group == pid)
 }
 
+/// The process group of `pid`, as `getpgid` reports it. macOS answers ESRCH for a zombie, so a
+/// caller that owns an unreaped child reads ESRCH as an exited leader, not as a missing group.
+pub(crate) fn process_group_of(
+    pid: rustix::process::Pid,
+) -> rustix::io::Result<rustix::process::Pid> {
+    rustix::process::getpgid(Some(pid))
+}
+
 /// Send SIGKILL to the proxy that the pidfile names, and wait up to `wait` for it to exit. The
 /// pidfile and the command line are checked again, so a pid that was reused after the SIGTERM wait
 /// is not signaled. The proxy starts as the leader of its own process group, and `icm serve` runs
