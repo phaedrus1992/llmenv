@@ -23,7 +23,7 @@ fn a_bash_command_logs_no_bearer_token_url_password_or_github_token() {
     let (tool, content) = event_content(HookEvent::PreToolUse, &payload);
     assert_eq!(tool.as_deref(), Some("Bash"));
     for secret in [BEARER, URL_PASSWORD, &github_token()] {
-        assert!(!content.contains(secret), "{secret} leaked: {content}");
+        assert!(!content.contains(secret), "a secret form was logged");
     }
     assert!(
         content.contains("curl"),

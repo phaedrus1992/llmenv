@@ -165,7 +165,7 @@ mod tests {
         let text = format!("{anthropic} {aws} {slack}\n{pem}\nafter");
         let out = redact(&text);
         for secret in [&anthropic, aws, slack, "MIIEow"] {
-            assert!(!out.contains(secret), "{secret} leaked: {out}");
+            assert!(!out.contains(secret), "a secret form survived redaction");
         }
         assert!(out.ends_with("after"), "{out}");
     }
