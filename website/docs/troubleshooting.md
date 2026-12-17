@@ -422,6 +422,24 @@ A call that starts after the budget ran out never reaches the server, and it doe
 Run `llmenv doctor` to check the memory server.
 The skip ends by itself after five minutes, and the next recall call tries the server again.
 
+## No route to host from the memory server on macOS (added in v3.16.0)
+
+A memory server on your local network can fail with `No route to host (os error 65)`.
+At the same time, `ping` and `/usr/bin/curl` reach it.
+The cause is macOS Local Network privacy.
+macOS gives `EHOSTUNREACH` to every program that has no Local Network permission, and it exempts its own tools.
+The permission belongs to the app that started the session, such as your terminal or a launcher like `herdr`, not to llmenv.
+
+When a connect to a private, link-local, or `.local` address fails this way, the error ends with a note that names the cause.
+`llmenv doctor` runs the check itself in a `Local Network:` section.
+It connects like llmenv, and on `EHOSTUNREACH` it asks `/usr/bin/curl` to reach the same URL.
+A host that curl reaches and llmenv does not gives a warning.
+
+To fix it, open System Settings > Privacy & Security > Local Network, and turn on the app that started the session.
+Then start the session again.
+
+A transcript start that fails is not tried again for 10 minutes, so one outage gives one notice and not one for each turn.
+
 ## The agent sees an llmenv notice
 
 (added in v3.13.0)

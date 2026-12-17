@@ -1944,7 +1944,7 @@ async fn handle_session_log(
                     transcript_link::note_pending(since, now);
                     None
                 }
-                Ok(state::Link::Missing) => None,
+                Ok(state::Link::Missing | state::Link::Failed { .. }) => None,
                 Err(e) => {
                     // The engine drops a hook's stderr, so the agent hears it here (#2834).
                     tracing::error!("ICM transcript skipped for this event: {e:#}");

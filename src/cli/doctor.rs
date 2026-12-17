@@ -20,6 +20,7 @@ mod hook_programs;
 use hook_command::run_doctor_hook_command;
 mod cleartext;
 mod instruction_size;
+mod local_network;
 mod marketplace_names;
 use marketplace_names::{report_declared_names, unused_marketplaces};
 mod marketplace_pins;
@@ -1413,6 +1414,7 @@ pub(super) fn run_doctor(
     run_doctor_dependent_tools(use_color);
     run_doctor_hook_command(use_color, &cache_dir);
     run_doctor_icm_server(use_color, &config, &config_dir, &active);
+    local_network::run_doctor_local_network(use_color, &config, &config_dir, &active);
     run_doctor_mcp_servers(use_color, &config, &config_dir, &active);
     network::run_doctor_network(use_color, &config);
     cleartext::run_doctor_cleartext(

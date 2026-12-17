@@ -25,6 +25,7 @@ pub(crate) mod export_trace;
 pub mod git;
 pub mod hook_run;
 pub mod icm;
+pub(crate) mod local_network;
 pub mod materialize;
 mod materialize_trace;
 pub mod mcp;
