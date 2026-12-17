@@ -8,7 +8,7 @@ use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 
 /// One doctor line per checkpoint, or a single pass line when there is none. A checkpoint that is
 /// not stale is `info`, because its child may still be running. A stale one is `warn`, and so is
-/// a file that cannot be read. A last line gives the count of jobs that ran again (#4446).
+/// a file that cannot be read. A last line gives the count of jobs that used more than one attempt (#4446).
 fn checkpoint_lines(entries: &[Entry], now: u64, log: &Path) -> Vec<(CheckLevel, String)> {
     if entries.is_empty() {
         return vec![(
@@ -33,7 +33,7 @@ fn checkpoint_lines(entries: &[Entry], now: u64, log: &Path) -> Vec<(CheckLevel,
     if reclaimed > 0 {
         lines.push((
             CheckLevel::Info,
-            format!("{reclaimed} background job(s) ran again after a stop"),
+            format!("{reclaimed} background job(s) used more than one attempt"),
         ));
     }
     lines
@@ -130,9 +130,9 @@ mod tests {
         let lines = checkpoint_lines(&entries, 100_000, Path::new("/s/log"));
         assert_eq!(lines.last().map(|l| l.0), Some(CheckLevel::Info));
         assert!(
-            lines
-                .last()
-                .is_some_and(|l| l.1.starts_with("2 background job(s) ran again")),
+            lines.last().is_some_and(|l| l
+                .1
+                .starts_with("2 background job(s) used more than one attempt")),
             "{lines:?}"
         );
     }

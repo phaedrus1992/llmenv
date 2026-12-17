@@ -163,10 +163,10 @@ A checkpoint that is not yet old enough to be stale shows as info, because its c
 (added in v3.16.0) A queued transcript record that waits for a slow memory server shows as info.
 The record must have attempts left and be less than 1 day old.
 A job that used all 3 attempts shows `(failed: all attempts used)`.
-The last line gives the count of jobs that ran again after a stop.
+The last line gives the count of jobs that used more than one attempt.
 A slow memory server does not use up the attempts of a queued transcript record, so an outage does not lose records.
-A record that a slow server held for more than 1 day counts each failed attempt.
-So it ends after 3 failed attempts, and does not stay in `started` for 7 days.
+A record that a slow server held for more than 1 day counts one failed attempt in each hour.
+So it ends when it has used 3 attempts, and does not stay in `started` for 7 days.
 
 At each new session start, llmenv runs a stale job again, up to 3 attempts, and at most 20 jobs.
 A job runs in the directory of its first run. If that directory is gone, llmenv does not run it.
@@ -535,7 +535,7 @@ A link or a folder in `notice_spool/` is removed unread.
   The code index job names its lock or checkpoint file when it cannot use one.
   It names `codebase-memory-mcp` when the indexer fails.
   The notice for jobs that gave up names the kinds of job.
-- `removed N background jobs that could not finish` — a queued record failed three times, or its payload cannot be read.
+- `removed N background jobs that could not finish` — a queued record used all 3 attempts, or its payload cannot be read.
   (changed in v3.15.0) A timeout, a refused connection, or a skip by the write breaker is not one of the three failures.
   llmenv removed it, and its work is lost.
   (added in v3.15.0) Run `llmenv doctor` to check the memory server and the state folder.
