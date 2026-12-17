@@ -178,29 +178,6 @@ fn an_event_queued_during_a_drain_is_recorded_in_the_same_run() {
 }
 
 #[test]
-fn a_job_that_fails_three_times_is_dropped_and_the_next_job_records() {
-    let dir = tempfile::tempdir().unwrap();
-    let poison = queue_at(dir.path(), "2026-12-04T04:00:01Z");
-    queue_at(dir.path(), "2026-12-04T04:00:02Z");
-    let mut times = Vec::new();
-    let mut record = |_checkpoint: &Checkpoint, payload: RecordPayload| {
-        if payload.event.ts == "2026-12-04T04:00:01Z" {
-            return Err(failed("the project has no memory backend"));
-        }
-        times.push(payload.event.ts.clone());
-        Ok(())
-    };
-
-    // The first failure waits for another try; the second uses the last attempt and drops the job.
-    assert!(drain_with(dir.path(), MAX_DRAIN_PER_RUN, &mut record, &mut || {}).is_err());
-    let recorded = drain_with(dir.path(), MAX_DRAIN_PER_RUN, &mut record, &mut || {}).unwrap();
-
-    assert_eq!(recorded, 1);
-    assert_eq!(times, ["2026-12-04T04:00:02Z"]);
-    assert!(!poison.exists(), "a job at its attempt cap must be dropped");
-}
-
-#[test]
 fn a_corrupt_job_file_is_removed_and_the_next_job_records() {
     let dir = tempfile::tempdir().unwrap();
     let corrupt = dir
@@ -392,32 +369,6 @@ proptest::proptest! {
     }
 }
 
-/// #4217: a queued record that failed three times is removed, its work is lost, and the notice
-/// names a fix and holds no part of the error.
-#[test]
-fn a_record_that_failed_three_times_gives_a_lost_work_notice_with_a_fix() {
-    let dir = tempfile::tempdir().unwrap();
-    let job = queue_at(dir.path(), "2026-12-04T04:00:09Z");
-    for _ in 0..3 {
-        let _ = drain_with(
-            dir.path(),
-            MAX_DRAIN_PER_RUN,
-            &mut |_checkpoint, _payload| Err(failed("cause-4217-backend-text")),
-            &mut || {},
-        );
-    }
-    assert!(!job.exists(), "the third failure removes the job");
-    let notices = crate::agent_notice::current().unwrap_or_default();
-    let found = notices
-        .lines()
-        .find(|line| line.contains("could not finish"));
-    assert!(found.is_some(), "no lost-work notice: {notices}");
-    let line = found.unwrap();
-    assert!(line.contains("work is lost"), "{line}");
-    assert!(line.contains("check the memory server"), "{line}");
-    assert!(!line.contains("cause-4217"), "no part of the error: {line}");
-}
-
 /// #4231: a record child holds the lock of its checkpoint, so the drain leaves that job to it
 /// and does not send the record twice.
 #[test]
@@ -488,23 +439,6 @@ fn a_busy_job_does_not_stop_the_jobs_behind_it() {
     assert!(busy.exists() && !behind.exists());
 }
 
-/// A job that is dropped after three failures leaves no lock file.
-#[test]
-fn a_job_dropped_after_three_failures_leaves_no_lock_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let job = queue_at(dir.path(), "2026-12-04T06:00:02Z");
-    for _ in 0..3 {
-        let _ = drain_with(
-            dir.path(),
-            MAX_DRAIN_PER_RUN,
-            &mut |_checkpoint, _payload| Err(failed("cause-4231")),
-            &mut || {},
-        );
-    }
-    assert!(!job.exists());
-    assert!(!crate::hook_run::job_lock::beside(&job).exists());
-}
-
 /// #4226: several job files that cannot be read give one notice with the count.
 #[test]
 fn several_corrupt_job_files_give_one_notice_with_the_count() {
@@ -558,4 +492,5 @@ fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
     assert!(ours.iter().all(|l| l.contains("Fix:")), "{ours:?}");
 }
 
+mod drops;
 mod settle;

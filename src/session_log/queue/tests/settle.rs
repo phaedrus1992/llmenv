@@ -105,10 +105,14 @@ async fn an_aged_record_counts_one_slow_failure_each_hour_and_ends_at_three_atte
     );
 
     checkpoint::update(&path, |c| c.started_at = now - 2 * 3_600).unwrap();
+    assert!(fail_once().await.is_err());
+    assert_eq!(attempts(dir.path()), 3, "the second aged failure counts");
+
+    checkpoint::update(&path, |c| c.started_at = now - 2 * 3_600).unwrap();
     assert_eq!(
         fail_once().await.unwrap(),
         0,
-        "the third attempt drops the job"
+        "the third failed record drops the job"
     );
     assert!(!path.exists());
 }
@@ -145,12 +149,12 @@ mod settle_properties {
         #![proptest_config(ProptestConfig::with_cases(12))]
 
         // A skip or a slow server never moves the attempt count and never drops the job. A plain
-        // failure always counts, and the third one drops the job.
+        // failure always counts, and the job drops when it fails with the count at its cap.
         #[test]
         fn a_failure_moves_the_attempts_only_when_the_job_is_at_fault(
             kind in 0u8..3,
             layers in 0usize..4,
-            start in 1u32..3,
+            start in 1u32..=checkpoint::MAX_ATTEMPTS,
         ) {
             let dir = tempfile::tempdir().unwrap();
             let path = queue_at(dir.path(), "2026-12-04T04:00:01Z");
@@ -179,7 +183,9 @@ mod settle_properties {
                     prop_assert!(settled.is_err());
                     prop_assert_eq!(attempts_of(dir.path(), &path), Some(start));
                 }
-                _ if start + 1 >= 3 => prop_assert!(matches!(settled, Ok(Settled::Dropped))),
+                _ if start == checkpoint::MAX_ATTEMPTS => {
+                    prop_assert!(matches!(settled, Ok(Settled::Dropped)));
+                }
                 _ => {
                     prop_assert!(settled.is_err());
                     prop_assert_eq!(attempts_of(dir.path(), &path), Some(start + 1));

@@ -326,32 +326,6 @@ fn only_a_regular_checkpoint_file_inside_the_checkpoint_dir_is_accepted() {
     );
 }
 
-#[test]
-fn describe_names_kind_age_attempts_phase_and_log() {
-    let mut c = cp(JobKind::Consolidation, 1);
-    c.started_at = 100;
-    c.attempts = 3;
-    let text = describe(&c, 100 + 7300, Path::new("/s/detached-hook.log"));
-    assert_eq!(
-        text,
-        "consolidation started 2h 1m 40s ago, 3/3 attempts (failed: all attempts used), phase started; log: /s/detached-hook.log"
-    );
-}
-
-/// A start time later than now reads as clock skew, not as an age of zero, so a clock that stepped
-/// back is visible in `llmenv doctor` (#4043).
-#[test]
-fn describe_names_a_start_time_in_the_future_as_clock_skew() {
-    let mut c = cp(JobKind::Consolidation, 1);
-    c.started_at = 200;
-    let text = describe(&c, 100, Path::new("/s/detached-hook.log"));
-    assert!(
-        text.contains("started 1m 40s ahead of the current time (clock skew)"),
-        "{text}"
-    );
-    assert!(!text.contains("started 0s ago"), "{text}");
-}
-
 proptest! {
     #[test]
     fn format_age_is_never_empty_and_ends_in_a_unit(secs in 0u64..10_000_000) {

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Entry, MAX_ATTEMPTS, dir, list, update};
+use super::{Entry, dir, list, update};
 use crate::hook_run::session_state::lock_state_file_why;
 
 /// What a replay did.
@@ -37,7 +37,7 @@ pub(crate) fn replay_gave_up(state_dir: &Path) -> anyhow::Result<ReplayReport> {
                 continue;
             }
         };
-        if !checkpoint.kind.resumable() || checkpoint.attempts < MAX_ATTEMPTS {
+        if !checkpoint.kind.resumable() || !checkpoint.is_exhausted() {
             continue;
         }
         match update(&path, |c| c.attempts = 0) {
@@ -52,7 +52,7 @@ pub(crate) fn replay_gave_up(state_dir: &Path) -> anyhow::Result<ReplayReport> {
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
     use super::*;
-    use crate::hook_run::checkpoint::{Checkpoint, JobKind, load, write};
+    use crate::hook_run::checkpoint::{Checkpoint, JobKind, MAX_ATTEMPTS, load, write};
 
     fn job(state: &Path, attempts: u32, tag: &str) -> PathBuf {
         let mut c = Checkpoint::new(JobKind::IcmStore, serde_json::json!({ "tag": tag }), None);

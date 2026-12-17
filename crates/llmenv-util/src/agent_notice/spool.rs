@@ -253,6 +253,43 @@ mod tests {
     }
 
     proptest! {
+        // Each case writes up to 96 files, so a small case count keeps the run short.
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// With fewer broken entries than the failure cap, a run reads exactly `min(n, MAX_READ)`
+        /// good notices, and they are the oldest by file name (#3636). A `true` in `kinds` is a
+        /// good notice and a `false` is a broken entry (a folder with a `.txt` name).
+        #[test]
+        fn the_read_budget_counts_good_notices_only_and_takes_the_oldest(
+            kinds in proptest::collection::vec(any::<bool>(), 0..96),
+        ) {
+            let broken = kinds.iter().filter(|good| !**good).count();
+            prop_assume!(broken < MAX_READ);
+            let dir = tempfile::tempdir().unwrap();
+            let tag = dir.path().display().to_string();
+            let spool = dir.path().join(DIR);
+            std::fs::create_dir_all(&spool).unwrap();
+            let text = |pos: usize| format!("spool budget {tag} item {pos:04}");
+            for (pos, good) in kinds.iter().enumerate() {
+                if *good {
+                    std::fs::write(spool.join(format!("{pos:04}.txt")), text(pos)).unwrap();
+                } else {
+                    std::fs::create_dir(spool.join(format!("{pos:04}-broken.txt"))).unwrap();
+                }
+            }
+            let good_positions: Vec<usize> = (0..kinds.len()).filter(|&p| kinds[p]).collect();
+
+            collect(dir.path());
+
+            let seen = notices();
+            let read = good_positions.len().min(MAX_READ);
+            for (rank, &pos) in good_positions.iter().enumerate() {
+                prop_assert_eq!(seen.contains(&text(pos)), rank < read, "item {}", pos);
+            }
+            let left = std::fs::read_dir(&spool).unwrap().count();
+            prop_assert_eq!(left, broken + good_positions.len() - read);
+        }
+
         /// Any notice written to the spool is read back once, and its file is removed.
         #[test]
         fn any_spooled_notice_is_read_back_and_removed(body in "[a-zA-Z0-9 .:]{1,60}") {

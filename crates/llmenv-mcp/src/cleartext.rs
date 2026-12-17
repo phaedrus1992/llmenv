@@ -44,8 +44,9 @@ pub(crate) fn is_unique_local_v6(v6: &std::net::Ipv6Addr) -> bool {
 
 /// Whether a bearer token or memory payload may cross the network in clear text to `ip`.
 ///
-/// Loopback, private, unique-local, and CGNAT (100.64.0.0/10, used by Tailscale) addresses
-/// count as the operator's own network. Everything else is public.
+/// Loopback, private, link-local (`169.254.0.0/16`, `fe80::/10`), unique-local, and CGNAT
+/// (100.64.0.0/10, used by Tailscale) addresses count as the operator's own network.
+/// Everything else is public. A link-local address never crosses a router (#4457).
 ///
 /// Only an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is judged by the IPv4 address it wraps.
 /// A 6to4 or NAT64 address leaves the host through a public relay, so a private IPv4 address
@@ -54,11 +55,11 @@ pub fn is_cleartext_safe(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let cgnat = v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 0x40;
-            v4.is_loopback() || v4.is_private() || cgnat
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || cgnat
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(mapped) => is_cleartext_safe(&IpAddr::V4(mapped)),
-            None => v6.is_loopback() || is_unique_local_v6(v6),
+            None => v6.is_loopback() || is_unique_local_v6(v6) || v6.is_unicast_link_local(),
         },
     }
 }
@@ -119,6 +120,22 @@ mod tests {
         ] {
             assert_eq!(public_cleartext_literal(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn link_local_addresses_are_the_operators_own_network() {
+        // fe80::/10 (RFC 4291) and 169.254.0.0/16 (RFC 3927) never leave the link (#4457).
+        for url in [
+            "http://[fe80::1d:7478:117e:5b23]/mcp",
+            "http://[febf::1]/mcp",
+            "http://169.254.10.20/mcp",
+            "http://[::ffff:169.254.10.20]/mcp",
+        ] {
+            assert_eq!(public_cleartext_literal(url), None, "{url}");
+        }
+        // fec0::/10 (deprecated site-local) sits just above fe80::/10 and stays public.
+        assert!(public_cleartext_literal("http://[fec0::1]/mcp").is_some());
+        assert!(public_cleartext_literal("http://169.255.0.1/mcp").is_some());
     }
 
     #[test]
