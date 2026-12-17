@@ -22,7 +22,7 @@ pub(super) enum Settled {
 /// Decide what a failed record costs the job. A skipped call and a slow server are not a failure
 /// of the job, so the job keeps its attempts: a long outage must not drop a queued record (#4338).
 /// Any other failure uses an attempt, and a job that fails three times is dropped, so one job that
-/// can never succeed does not hold every later record. `resume_pending` gives up the same way.
+/// can never succeed does not hold every later record. `Checkpoint::is_exhausted` holds the rule.
 ///
 /// # Errors
 /// The failure that stops the drain, with the queued event named. Also the failure to count an
@@ -59,7 +59,14 @@ pub(super) fn settle_failure(
         // The drop notice spools to whichever project runs the next hook, so it carries a fixed
         // reason and the chain stays in the log (#3507).
         tracing::error!(error = %cause, "the queued record used all its attempts");
-        dropped.drop_failed_job(path, checkpoint, "its record used all 3 attempts");
+        dropped.drop_failed_job(
+            path,
+            checkpoint,
+            &format!(
+                "its record used all {} attempts",
+                crate::hook_run::checkpoint::MAX_ATTEMPTS
+            ),
+        );
         return Ok(Settled::Dropped);
     }
     if is_server_slow(&failure.error) {
