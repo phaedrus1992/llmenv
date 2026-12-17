@@ -68,9 +68,9 @@ pub(super) async fn wait_with_timeout_or_kill_group(
     timeout: Duration,
 ) -> anyhow::Result<std::process::Output> {
     let pid = child.id();
-    // The child stays owned until the group is signaled. An unreaped leader keeps its pid, and a
-    // group with members keeps its id, so the pid cannot name an unrelated process (#4278).
-    // `wait_with_output` would drop the child first and leave the pid free for reuse.
+    // The leader is reaped only after both pipes close, and the child stays owned until the group
+    // is signaled. An unreaped leader keeps its pid, so the pid cannot name an unrelated process
+    // (#4278). `wait_with_output` would drop the child first and leave the pid free for reuse.
     drop(child.stdin.take());
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     match tokio::time::timeout(timeout, collect_output(&mut child, stdout, stderr)).await {
@@ -84,8 +84,9 @@ pub(super) async fn wait_with_timeout_or_kill_group(
     }
 }
 
-/// Read the output pipes to the end and wait for the exit, as `Child::wait_with_output` does,
-/// without taking ownership of `child`.
+/// Read the output pipes to the end, then wait for the exit, without taking ownership of `child`.
+/// A read error ends the call at once, as in `Child::wait_with_output`. The wait comes last, so
+/// a leader that exits while a group member holds a pipe stays unreaped until the pipes close.
 async fn collect_output(
     child: &mut tokio::process::Child,
     stdout: Option<tokio::process::ChildStdout>,
@@ -101,11 +102,12 @@ async fn collect_output(
         }
         Ok(buf)
     }
-    let (status, stdout, stderr) = tokio::join!(child.wait(), read_all(stdout), read_all(stderr));
+    let (stdout, stderr) = tokio::try_join!(read_all(stdout), read_all(stderr))?;
+    let status = child.wait().await?;
     Ok(std::process::Output {
-        status: status?,
-        stdout: stdout?,
-        stderr: stderr?,
+        status,
+        stdout,
+        stderr,
     })
 }
 
@@ -125,8 +127,7 @@ fn is_safe_kill_target(pid: i32) -> bool {
 /// otherwise take out unrelated siblings.
 ///
 /// Goes through `rustix::process::kill_process_group` (a direct syscall)
-/// rather than fork+exec'ing the `kill` binary, so no `kill` process start adds latency. The
-/// caller still owns the child handle, so the pid is not reused before the signal (#4278).
+/// rather than fork+exec'ing the `kill` binary, so no `kill` process start adds latency.
 /// Best-effort: a failure here just means the timeout error below is the
 /// only signal.
 fn kill_process_group(pid: u32) {
@@ -258,6 +259,26 @@ mod tests {
         String::from_utf8_lossy(&out.stdout)
             .split_whitespace()
             .any(|p| p == pgid)
+    }
+
+    /// The wait returns what `Child::wait_with_output` returns: both pipes and the exit status.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_wait_collects_both_pipes_and_the_exit_status() {
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c").arg("cat; echo out; echo err >&2; exit 3");
+        let mut child = spawn_with_kill_on_drop(cmd).expect("spawn sh");
+        {
+            use tokio::io::AsyncWriteExt;
+            let mut stdin = child.stdin.take().expect("piped stdin");
+            stdin.write_all(b"in\n").await.expect("write stdin");
+        }
+        let output = wait_with_timeout_or_kill_group(child, Duration::from_secs(10))
+            .await
+            .expect("the child exits");
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"in\nout\n");
+        assert_eq!(output.stderr, b"err\n");
     }
 
     /// #4278: a leader that exited while a grandchild holds the pipes still has its group killed
