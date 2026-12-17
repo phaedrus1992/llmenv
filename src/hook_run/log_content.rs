@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::event::HookEvent;
 use crate::session_log::event::EventKind;
-use crate::session_log::redact::redact;
+use crate::session_log::redact::{redact, redact_value};
 
 /// Maps a `HookEvent` to its session-log `(kind, role)`. `None` for
 /// the lifecycle/memory events (`SessionStart`/`TurnStart`/`SessionEnd`),
@@ -41,29 +41,19 @@ pub(super) fn event_content(
     payload: &serde_json::Value,
 ) -> (Option<String>, String) {
     match event {
-        HookEvent::UserPromptSubmit => {
-            (None, redact(payload["prompt"].as_str().unwrap_or_default()))
-        }
+        HookEvent::UserPromptSubmit => (None, text_field(payload, "prompt")),
         HookEvent::PreToolUse => (
             payload["tool_name"].as_str().map(str::to_owned),
-            redact(&json_or_empty(&payload["tool_input"])),
+            json_or_empty(&redact_value(&payload["tool_input"])),
         ),
         HookEvent::PostToolUse => (
             payload["tool_name"].as_str().map(str::to_owned),
-            redact(&json_or_empty(&payload["tool_response"])),
+            json_or_empty(&redact_value(&payload["tool_response"])),
         ),
-        HookEvent::Notification => (
-            None,
-            payload["message"].as_str().unwrap_or_default().to_string(),
-        ),
-        HookEvent::Stop | HookEvent::SubagentStop => (
-            None,
-            redact(
-                payload["last_assistant_message"]
-                    .as_str()
-                    .unwrap_or_default(),
-            ),
-        ),
+        HookEvent::Notification => (None, text_field(payload, "message")),
+        HookEvent::Stop | HookEvent::SubagentStop => {
+            (None, text_field(payload, "last_assistant_message"))
+        }
         HookEvent::PreCompact => (
             None,
             payload["trigger"].as_str().unwrap_or_default().to_string(),
@@ -82,6 +72,11 @@ pub(super) fn event_content(
         | HookEvent::SubagentTask
         | HookEvent::PostModelSwitch => (None, String::new()),
     }
+}
+
+/// The redacted text of a string field of the payload; "" when absent.
+fn text_field(payload: &serde_json::Value, name: &str) -> String {
+    redact(payload[name].as_str().unwrap_or_default()).into_owned()
 }
 
 /// Compact JSON for an object-typed field (tool input/response); "" when absent.

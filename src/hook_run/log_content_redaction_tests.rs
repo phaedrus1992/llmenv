@@ -48,6 +48,23 @@ fn a_prompt_logs_no_secret() {
 }
 
 #[test]
+fn a_notification_logs_no_secret() {
+    let payload = json!({"message": format!("pushing with {}", github_token())});
+    let (_, content) = event_content(HookEvent::Notification, &payload);
+    assert!(!content.contains(&github_token()), "{content}");
+}
+
+#[test]
+fn a_token_after_a_newline_in_a_tool_response_is_not_logged() {
+    let payload = json!({
+        "tool_name": "Bash",
+        "tool_response": {"stdout": format!("done\n{}", github_token())},
+    });
+    let (_, content) = event_content(HookEvent::PostToolUse, &payload);
+    assert!(!content.contains(&github_token()), "{content}");
+}
+
+#[test]
 fn an_assistant_message_logs_no_secret_on_stop_and_subagent_stop() {
     let payload = json!({"last_assistant_message": format!("Authorization: Bearer {BEARER}")});
     for event in [HookEvent::Stop, HookEvent::SubagentStop] {

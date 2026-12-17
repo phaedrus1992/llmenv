@@ -1540,13 +1540,15 @@ Two layers, gated by `verbose`:
 (added in v3.16.0)
 
 Before an event is written, llmenv replaces these secret forms with `[REDACTED]`, in the
-`tool_input` of a tool call, the `tool_response` of a tool result, a submitted prompt, and the
-last assistant message of a `Stop` or `SubagentStop` event:
+`tool_input` of a tool call, the `tool_response` of a tool result, a submitted prompt, a notification message,
+the last assistant message of a `Stop` or `SubagentStop` event, and the hook output of a trace-level event:
 
 - A bearer token: `Bearer <token>`.
 - The password of a URL: `https://user:password@host`.
 - A GitHub token: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, or `github_pat_`.
-- A `KEY=value` pair where `KEY` contains `TOKEN`, `SECRET`, or `PASSWORD`.
+- An Anthropic or OpenAI style key (`sk-`), an AWS access key id (`AKIA`), a Slack token (`xox`), and a PEM private key block.
+- A `NAME=value` pair where `NAME` contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, or `CREDENTIAL`.
+- The string value of a tool input or output field with one of those words in its name, such as `"password": "..."`.
 
 Redaction is best-effort.
 A secret in any other form, such as an API key with no known prefix or a value in a quoted string

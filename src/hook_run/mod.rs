@@ -1862,10 +1862,12 @@ async fn run_session_log(
     let trace_fields = if level == LogLevel::Trace {
         let mut tf = serde_json::json!({});
         if let Some(stdout) = stdin_payload.get("stdout").and_then(|v| v.as_str()) {
-            tf["hook_stdout"] = serde_json::Value::String(stdout.to_string());
+            let stdout = crate::session_log::redact::redact(stdout).into_owned();
+            tf["hook_stdout"] = serde_json::Value::String(stdout);
         }
         if let Some(stderr) = stdin_payload.get("stderr").and_then(|v| v.as_str()) {
-            tf["hook_stderr"] = serde_json::Value::String(stderr.to_string());
+            let stderr = crate::session_log::redact::redact(stderr).into_owned();
+            tf["hook_stderr"] = serde_json::Value::String(stderr);
         }
         if let Some(exit) = stdin_payload.get("exit_code") {
             tf["hook_exit_code"] = exit.clone();
