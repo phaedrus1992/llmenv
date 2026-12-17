@@ -117,13 +117,15 @@ mod tests {
                 .split_whitespace()
                 .any(|p| p == pgid.to_string())
         };
+        let mut gone = false;
         for _ in 0..200 {
             if !alive(pgid) {
-                return;
+                gone = true;
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        panic!("group {pgid} still has members 4s after the signal");
+        assert!(gone, "group {pgid} still has members 4s after the signal");
     }
 
     #[test]
