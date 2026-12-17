@@ -21,8 +21,7 @@ impl Checkpoint {
     /// more than [`AGED_ATTEMPT_SPACING_SECS`] ago. A zero `created_at` means a file from a build
     /// that did not write it, so that job is not aged.
     pub(crate) fn owes_aged_attempt(&self, now: u64) -> bool {
-        self.created_at != 0
-            && now.saturating_sub(self.created_at) > OUTAGE_GRACE_SECS
+        self.outlasted_outage_grace(now)
             && now.saturating_sub(self.started_at) > AGED_ATTEMPT_SPACING_SECS
     }
 

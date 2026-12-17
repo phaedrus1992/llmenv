@@ -389,6 +389,19 @@ proptest! {
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod truncation;
 
+// #4446: the grace period is over only when the job is more than one day old.
+#[test]
+fn the_outage_grace_ends_after_one_day_and_not_at_one_day() {
+    let now = 1_000_000_u64;
+    let mut cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    cp.created_at = now - 86_400;
+    assert!(!cp.outlasted_outage_grace(now));
+    cp.created_at = now - 86_401;
+    assert!(cp.outlasted_outage_grace(now));
+    cp.created_at = 0;
+    assert!(!cp.outlasted_outage_grace(now));
+}
+
 // #4446: the grace period and the spacing use a strict "more than" at their edges.
 #[test]
 fn an_aged_attempt_is_owed_only_past_the_grace_period_and_the_spacing() {
