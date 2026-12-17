@@ -82,6 +82,8 @@ bundle:
 
 # MCP servers: selected onto scopes by tag intersection, rendered into the agent's
 # MCP config. Each is either stdio (command) or remote (url).
+# A top-level entry ignores tags that only a project's .llmenv.yaml sets. To select a
+# server with a project tag, declare it in a bundle's `mcp:` list.
 # mcp:
 #   - name: playwright
 #     when: [me]

@@ -20,12 +20,14 @@ mod hook_programs;
 use hook_command::run_doctor_hook_command;
 mod cleartext;
 mod instruction_size;
+mod local_network;
 mod marketplace_names;
 use marketplace_names::{report_declared_names, unused_marketplaces};
 mod marketplace_pins;
 mod mcp_text;
 mod network;
 mod opencode;
+mod orphan_codebase_memory;
 pub(super) mod permission_hits;
 mod task_text;
 mod token_env;
@@ -153,33 +155,6 @@ fn bundles_with_missing_dirs<'a>(bundles: &'a [Bundle], bundles_dir: &Path) -> V
 #[must_use]
 fn network_scope_cannot_match(m: &crate::config::NetworkMatch) -> bool {
     m.gateway_mac.is_none() && m.ssid.is_none() && m.cidr.is_none()
-}
-
-/// Returns the `when` tag sets of `codebase_memory` entries (top-level +
-/// bundle-contributed) that no emitted tag covers — these can never activate.
-/// Unlike `memory`, there's no `host:` table reference to check (codebase-
-/// memory-mcp always resolves to a local stdio process, never a network
-/// client).
-fn orphan_codebase_memory_entries<'a>(
-    config: &'a Config,
-    bundle_caps: &'a Capabilities,
-    emitted: &HashSet<String>,
-) -> Vec<&'a [String]> {
-    let top = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    let bundle = bundle_caps
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
-    top.iter()
-        .chain(bundle.iter())
-        .filter(|cm| !cm.when.iter().any(|t| emitted.contains(t)))
-        .map(|cm| cm.when.as_slice())
-        .collect()
 }
 
 /// Returns the bundles that declare `features.memory` but that the active
@@ -1007,6 +982,7 @@ pub(super) fn run_doctor(
     // config is covered, which is why this sits below build_manifest rather than
     // with the other structural checks above.
     super::warn_dead_config(&config, doctor_manifest.as_ref().map(|(m, _)| m), &warn);
+    crate::mcp::project_tags::warn_project_only_mcp(&config.mcp, &active, &warn);
 
     // #1371: how each active engine actually renders the neutral tools this
     // config uses — the rules an engine widens, and the ones it drops for want
@@ -1296,7 +1272,11 @@ pub(super) fn run_doctor(
         }
 
         // Check codebase_memory entries (top-level + bundle-contributed).
-        for when in orphan_codebase_memory_entries(&config, &doctor_bundle_caps, &emitted) {
+        for when in orphan_codebase_memory::orphan_codebase_memory_entries(
+            &config,
+            &doctor_bundle_caps,
+            &emitted,
+        ) {
             eprintln!("{warn} orphan codebase_memory: no scope emits its tags {when:?}");
             orphan_count += 1;
         }
@@ -1434,6 +1414,7 @@ pub(super) fn run_doctor(
     run_doctor_dependent_tools(use_color);
     run_doctor_hook_command(use_color, &cache_dir);
     run_doctor_icm_server(use_color, &config, &config_dir, &active);
+    local_network::run_doctor_local_network(use_color, &config, &config_dir, &active);
     run_doctor_mcp_servers(use_color, &config, &config_dir, &active);
     network::run_doctor_network(use_color, &config);
     cleartext::run_doctor_cleartext(
@@ -1981,71 +1962,6 @@ mod tests {
         let mut unused = unused_marketplaces(&config);
         unused.sort_unstable();
         assert_eq!(unused, vec!["unused"]);
-    }
-
-    // -- orphan_codebase_memory_entries --
-
-    #[test]
-    fn orphan_codebase_memory_none_when_tag_emitted() {
-        let config = Config {
-            features: Some(crate::config::Features {
-                codebase_memory: vec![crate::config::CodebaseMemory {
-                    allowed_roots: vec![],
-                    mem_budget_mb: None,
-                    when: vec!["proj".to_string()],
-                    index_path: None,
-                    mcp_permissions: None,
-                }],
-                ..Default::default()
-            }),
-            ..Config::default()
-        };
-        let emitted: HashSet<String> = ["proj".to_string()].into_iter().collect();
-        let bundle_caps = Capabilities::default();
-        let orphans = orphan_codebase_memory_entries(&config, &bundle_caps, &emitted);
-        assert!(orphans.is_empty(), "expected empty: {orphans:?}");
-    }
-
-    #[test]
-    fn orphan_codebase_memory_reports_unreachable_tag() {
-        let config = Config {
-            features: Some(crate::config::Features {
-                codebase_memory: vec![crate::config::CodebaseMemory {
-                    allowed_roots: vec![],
-                    mem_budget_mb: None,
-                    when: vec!["never-emitted".to_string()],
-                    index_path: None,
-                    mcp_permissions: None,
-                }],
-                ..Default::default()
-            }),
-            ..Config::default()
-        };
-        let bundle_caps = Capabilities::default();
-        let emitted = HashSet::new();
-        let orphans = orphan_codebase_memory_entries(&config, &bundle_caps, &emitted);
-        assert_eq!(orphans, vec![&["never-emitted".to_string()][..]]);
-    }
-
-    #[test]
-    fn orphan_codebase_memory_checks_bundle_contributed_entries() {
-        let bundle_caps = Capabilities {
-            features: Some(crate::config::Features {
-                codebase_memory: vec![crate::config::CodebaseMemory {
-                    allowed_roots: vec![],
-                    mem_budget_mb: None,
-                    when: vec!["bundle-tag".to_string()],
-                    index_path: None,
-                    mcp_permissions: None,
-                }],
-                ..Default::default()
-            }),
-            ..Capabilities::default()
-        };
-        let config = Config::default();
-        let emitted = HashSet::new();
-        let orphans = orphan_codebase_memory_entries(&config, &bundle_caps, &emitted);
-        assert_eq!(orphans, vec![&["bundle-tag".to_string()][..]]);
     }
 
     // -- claude_only_colon_permission_patterns --

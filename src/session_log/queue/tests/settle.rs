@@ -66,6 +66,53 @@ async fn a_slow_server_never_uses_up_the_attempts_of_a_queued_record() {
     assert_eq!(jobs[0].1.attempts, 1);
 }
 
+// #4446: a job that a slow server held for more than a day counts one failed record in each hour,
+// so it ends when its 3 attempts are used and does not stay in `started` for the whole prune age.
+#[tokio::test]
+async fn an_aged_record_counts_one_slow_failure_each_hour_and_ends_at_three_attempts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    let now = checkpoint::now_secs();
+    let aged = |c: &mut Checkpoint| {
+        c.created_at = now - 2 * 86_400;
+        c.started_at = now - 2 * 86_400;
+    };
+    checkpoint::update(&path, aged).unwrap();
+
+    let fail_once = async || {
+        let mut failure = Some(timed_out().await);
+        drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failure.take().unwrap()),
+            &mut || {},
+        )
+    };
+
+    assert!(fail_once().await.is_err());
+    let attempts = |dir: &Path| pending_records(dir).unwrap()[0].1.attempts;
+    assert_eq!(
+        attempts(dir.path()),
+        2,
+        "the first aged slow failure counts"
+    );
+
+    assert!(fail_once().await.is_err());
+    assert_eq!(
+        attempts(dir.path()),
+        2,
+        "a second failure in the same hour does not count"
+    );
+
+    checkpoint::update(&path, |c| c.started_at = now - 2 * 3_600).unwrap();
+    assert_eq!(
+        fail_once().await.unwrap(),
+        0,
+        "the third attempt drops the job"
+    );
+    assert!(!path.exists());
+}
+
 // #4338: a slow server never uses up attempts, so a job that is older than the prune age is dropped
 // by age, and it cannot hold the queue for longer than that.
 #[test]

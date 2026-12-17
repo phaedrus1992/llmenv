@@ -1217,6 +1217,7 @@ fn run_regenerate() -> anyhow::Result<()> {
         shared_manifest.as_ref().map(|(m, _)| m),
         "warning:",
     );
+    crate::mcp::project_tags::warn_project_only_mcp(&config.mcp, &active, "warning:");
 
     let (materialized_any, failed_adapters) =
         regenerate_adapters(&config, &active, &shared_manifest)?;
