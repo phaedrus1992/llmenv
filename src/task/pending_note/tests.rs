@@ -35,8 +35,9 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// How many times `recover_settled` calls `recover` before it gives up.
-const SETTLE_TRIES: usize = 2_000;
+/// How long `recover_settled` keeps calling `recover`. A forked child holds a copied lock for the
+/// time between its fork and its `exec`, which is far shorter than this, even on a loaded runner.
+const SETTLE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Run `recover` until no entry is left under its `.json` name, and gather what it reports.
 ///
@@ -45,15 +46,20 @@ const SETTLE_TRIES: usize = 2_000;
 /// command that is gone still looks alive and `recover` skips the entry. The next command replays
 /// the entry, so the test calls `recover` again, as that command does (#3940).
 fn recover_settled(dir: &Path) -> Vec<String> {
+    let start = std::time::Instant::now();
     let mut lost = Vec::new();
-    for _ in 0..SETTLE_TRIES {
+    loop {
         lost.extend(recover(dir));
-        if files_in(dir).iter().all(|f| !f.ends_with(".json")) {
-            break;
+        let left = files_in(dir);
+        if left.iter().all(|f| !f.ends_with(".json")) {
+            return lost;
         }
-        std::thread::yield_now();
+        assert!(
+            start.elapsed() < SETTLE_DEADLINE,
+            "recover left an entry after {SETTLE_DEADLINE:?}: {left:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    lost
 }
 
 #[test]
