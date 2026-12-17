@@ -460,8 +460,9 @@ pub(crate) fn dir_path(state_dir: &Path) -> PathBuf {
 }
 
 /// Bump the attempt count of a job that failed, and say whether it has used its attempts.
-/// `resume_pending` gives up on a job at [`MAX_ATTEMPTS`], and so does the transcript queue, so
-/// one job that can never succeed does not block the jobs behind it forever.
+/// A queued job starts at attempt 1, so the job is exhausted when it fails with the count
+/// already at [`MAX_ATTEMPTS`]: it gets [`MAX_ATTEMPTS`] failed records, and one job that can
+/// never succeed does not block the jobs behind it forever (#4467).
 ///
 /// # Errors
 /// The checkpoint cannot be read or written.
@@ -469,7 +470,7 @@ pub(crate) fn note_failure(path: &Path) -> anyhow::Result<bool> {
     let mut exhausted = false;
     update(path, |checkpoint| {
         checkpoint.attempts = checkpoint.attempts.saturating_add(1);
-        exhausted = checkpoint.attempts >= MAX_ATTEMPTS;
+        exhausted = checkpoint.attempts > MAX_ATTEMPTS;
     })?;
     Ok(exhausted)
 }
