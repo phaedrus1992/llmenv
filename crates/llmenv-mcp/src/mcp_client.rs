@@ -407,6 +407,7 @@ impl McpHttpClient {
             .await
             .map_err(reqwest::Error::without_url)
             .with_context(|| format!("POST {} for {label}", self.display_url()))
+            .map_err(|e| crate::local_network::with_local_network_note(e, &self.url))
             .map_err(crate::proxy_note::with_proxy_note)
             .map_err(CallToolError::Fatal)?;
 

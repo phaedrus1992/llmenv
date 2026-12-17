@@ -149,8 +149,11 @@ pub struct Config {
     pub native: std::collections::BTreeMap<String, serde_yaml::Value>,
     #[serde(default)]
     pub bundle: Vec<Bundle>,
-    /// MCP servers, selected onto scopes by tag intersection (same model as
-    /// bundles). These are plain user-declared servers (stdio or remote);
+    /// MCP servers, selected onto scopes by tag intersection with the non-project
+    /// tags only (#696). A tag that only a project's `.llmenv.yaml` sets never
+    /// selects a top-level entry; declare the server in a bundle's `mcp:` list
+    /// instead, and a project tag selects that bundle (#4458).
+    /// These are plain user-declared servers (stdio or remote);
     /// llmenv's own memory backend is configured separately under `memory`.
     #[serde(default)]
     pub mcp: Vec<McpServer>,
@@ -1409,8 +1412,9 @@ impl CodebaseMemory {
     }
 }
 
-/// An MCP server definition. Selected onto a scope when any of its `tags`
-/// intersect the active scope tag set (identical to bundle selection).
+/// An MCP server definition. A top-level entry is selected when any of its `when`
+/// tags intersect the non-project scope tags. A project tag does not select it (#696).
+/// An entry in a bundle's `mcp:` list follows the bundle, so a project tag selects it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Default)]
 pub struct McpServer {
     /// Registration name in the agent's MCP config (e.g. `"playwright"`).

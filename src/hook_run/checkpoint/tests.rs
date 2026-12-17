@@ -334,7 +334,7 @@ fn describe_names_kind_age_attempts_phase_and_log() {
     let text = describe(&c, 100 + 7300, Path::new("/s/detached-hook.log"));
     assert_eq!(
         text,
-        "consolidation started 2h 1m 40s ago, 3/3 attempts, phase started; log: /s/detached-hook.log"
+        "consolidation started 2h 1m 40s ago, 3/3 attempts (failed: all attempts used), phase started; log: /s/detached-hook.log"
     );
 }
 
@@ -388,3 +388,57 @@ proptest! {
 
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod truncation;
+
+// #4446: the grace period is over only when the job is more than one day old.
+#[test]
+fn the_outage_grace_ends_after_one_day_and_not_at_one_day() {
+    let now = 1_000_000_u64;
+    let mut cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    cp.created_at = now - 86_400;
+    assert!(!cp.outlasted_outage_grace(now));
+    cp.created_at = now - 86_401;
+    assert!(cp.outlasted_outage_grace(now));
+    cp.created_at = 0;
+    assert!(!cp.outlasted_outage_grace(now));
+}
+
+// #4446: the grace period and the spacing use a strict "more than" at their edges.
+#[test]
+fn an_aged_attempt_is_owed_only_past_the_grace_period_and_the_spacing() {
+    let now = 1_000_000_u64;
+    let mut cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    cp.started_at = now - 10_000;
+    cp.created_at = now - 86_400;
+    assert!(!cp.owes_aged_attempt(now), "exactly one day is not aged");
+    cp.created_at = now - 86_401;
+    assert!(cp.owes_aged_attempt(now));
+    cp.started_at = now - 3_600;
+    assert!(
+        !cp.owes_aged_attempt(now),
+        "exactly one hour since the last count"
+    );
+    cp.started_at = now - 3_601;
+    assert!(cp.owes_aged_attempt(now));
+    cp.created_at = 0;
+    assert!(
+        !cp.owes_aged_attempt(now),
+        "a file with no creation time is not aged"
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn the_aged_rule_matches_its_statement(
+        now in 1_000_000_u64..2_000_000,
+        created in 0_u64..2_000_000,
+        started in 0_u64..2_000_000,
+    ) {
+        let mut cp = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+        cp.created_at = created;
+        cp.started_at = started;
+        let want = created != 0
+            && now.saturating_sub(created) > 86_400
+            && now.saturating_sub(started) > 3_600;
+        proptest::prop_assert_eq!(cp.owes_aged_attempt(now), want);
+    }
+}

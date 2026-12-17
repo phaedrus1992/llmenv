@@ -265,3 +265,59 @@ async fn handle_session_log_session_end_reuses_correlated_session_id() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0]["kind"], "lifecycle_end");
 }
+
+// #4456: a failed transcript start must not repeat on every event, because each repeat gives the
+// agent a new notice and re-invokes the model at the Stop hook.
+#[tokio::test]
+async fn a_failed_transcript_start_is_not_tried_again_until_its_marker_expires() {
+    let state_dir = tempfile::tempdir().unwrap();
+    let state_path = state_dir.path().join("transcript-sessions.json");
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
+    let cfg = SessionLog {
+        transcript: Some(llmenv_config::TranscriptSinkConfig {
+            enabled: true,
+            level: LogLevel::Info,
+            retention_days: None,
+            queue: false,
+        }),
+        ..file_only_cfg(&state_dir.path().join("unused.jsonl"))
+    };
+
+    let first = ensure_transcript_session(
+        &cfg,
+        Some(&client),
+        "claude-7",
+        &ctx(),
+        Some(&state_path),
+        false,
+    )
+    .await;
+    let requests_after_first = server.received_requests().await.unwrap_or_default().len();
+    let second = ensure_transcript_session(
+        &cfg,
+        Some(&client),
+        "claude-7",
+        &ctx(),
+        Some(&state_path),
+        false,
+    )
+    .await;
+
+    assert!(first.is_none() && second.is_none());
+    assert!(requests_after_first > 0, "the first event tried the start");
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        requests_after_first,
+        "the second event must not call the server"
+    );
+    let now = crate::hook_run::session_state::unix_now();
+    assert!(matches!(
+        state::link_at(&state_path, "claude-7", now),
+        Ok(state::Link::Failed { .. })
+    ));
+}

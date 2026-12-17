@@ -23,6 +23,7 @@ pub mod file_sink;
 pub(crate) mod prune;
 pub(crate) mod queue;
 pub(crate) mod reaper;
+pub(crate) mod redact;
 pub(crate) mod rotation;
 pub mod scope_header;
 pub(crate) mod state;
