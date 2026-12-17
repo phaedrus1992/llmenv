@@ -15,7 +15,7 @@ use super::session_ledger::hash_prefix;
 use super::session_state::{lock_state_file, prune_stale_json_files, unix_now};
 
 /// Runs of one job before it stays for doctor. The first run counts as attempt 1.
-const MAX_ATTEMPTS: u32 = 3;
+pub(crate) const MAX_ATTEMPTS: u32 = 3;
 /// Checkpoints older than this are deleted, finished or not.
 const PRUNE_DAYS: u64 = 7;
 /// Above this, a payload is not checkpointed. The job still runs, as before.

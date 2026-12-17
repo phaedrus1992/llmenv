@@ -15,19 +15,27 @@ use super::{insert_capped, load_at, load_for_write, lock_map};
 /// The map value prefix for a transcript start in progress. A real ICM id never has it.
 const PENDING_PREFIX: &str = "pending:";
 
-/// How long a pending marker blocks a new start. A start takes seconds, so ten minutes passes
-/// only when a start failed after its marker was written. The value is fixed, because only the
-/// retry delay after such a failure depends on it.
+/// The suffix of a pending marker that records a failed start. An older llmenv cannot parse the
+/// time in front of it, so it reads the value as an expired marker. It never reads it as an ICM
+/// transcript id.
+const FAILED_SUFFIX: &str = ":failed";
+
+/// How long a pending or failed marker blocks a new start. A start takes seconds, so a pending
+/// marker reaches this age only when its start failed. For a failed marker, this is the delay
+/// before the next try. The value is fixed, because only that delay depends on it.
 const DEFAULT_PENDING_TTL_SECS: i64 = 600;
 
 /// The link of one session in the map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Link {
-    /// No entry, or a pending marker that expired.
+    /// No entry, or a pending or failed marker that expired.
     Missing,
     /// A transcript start is in progress, or its link could not be recorded. `since` is the Unix
     /// second the marker was written.
     Pending { since: i64 },
+    /// The last transcript start failed at `since`. No event starts another one until the marker
+    /// expires, so one outage gives one notice and not one for each event (#4456).
+    Failed { since: i64 },
     /// The session is linked to this ICM transcript id.
     Linked(String),
 }
@@ -41,12 +49,20 @@ fn classify(value: Option<&str>, now: i64) -> Link {
     let Some(value) = value else {
         return Link::Missing;
     };
-    let Some(since) = value.strip_prefix(PENDING_PREFIX) else {
+    let Some(rest) = value.strip_prefix(PENDING_PREFIX) else {
         return Link::Linked(value.to_owned());
+    };
+    let (since, failed) = match rest.strip_suffix(FAILED_SUFFIX) {
+        Some(since) => (since, true),
+        None => (rest, false),
     };
     match since.parse::<i64>() {
         Ok(since) if crate::util::ttl::is_within(since, now, DEFAULT_PENDING_TTL_SECS) => {
-            Link::Pending { since }
+            if failed {
+                Link::Failed { since }
+            } else {
+                Link::Pending { since }
+            }
         }
         Ok(_) => Link::Missing,
         Err(e) => {
@@ -105,22 +121,33 @@ pub(crate) fn claim_pending_at(
     Ok(true)
 }
 
-/// Remove the pending marker of `claude_session_id`, after a start that failed. A real link is
-/// kept.
+/// Write a failed marker for `claude_session_id`, after a start that failed. Later events skip
+/// the start until the marker expires (#4456). Returns `false`, and writes nothing, when the
+/// session has a real link, because another hook linked it first.
 ///
 /// # Errors
 /// The lock cannot be taken, or the map cannot be read or written.
-pub(crate) fn clear_pending_at(path: &Path, claude_session_id: &str) -> anyhow::Result<()> {
+pub(crate) fn mark_failed_at(
+    path: &Path,
+    claude_session_id: &str,
+    now: i64,
+) -> anyhow::Result<bool> {
     let _lock = lock_map(path)?;
     let mut map = load_for_write(path)?;
-    let is_pending = map
+    if let Some(Link::Linked(_)) = map
         .get(claude_session_id)
-        .is_some_and(|value| value.starts_with(PENDING_PREFIX));
-    if is_pending {
-        map.remove(claude_session_id);
-        write_owner_only_atomic(path, serde_json::to_string(&map)?.as_bytes())?;
+        .map(|value| classify(Some(value), now))
+    {
+        return Ok(false);
     }
-    Ok(())
+    insert_capped(
+        &mut map,
+        claude_session_id,
+        &format!("{PENDING_PREFIX}{now}{FAILED_SUFFIX}"),
+        now,
+    );
+    write_owner_only_atomic(path, serde_json::to_string(&map)?.as_bytes())?;
+    Ok(true)
 }
 
 /// Remove every link whose value is the ICM transcript `icm_session_id`. ICM answered that this id
@@ -152,6 +179,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("transcript-sessions.json");
         (dir, path)
+    }
+
+    #[test]
+    fn a_failed_marker_blocks_a_start_until_it_expires() {
+        let (_dir, path) = map_path();
+        let seen = Link::Missing;
+        assert!(claim_pending_at(&path, "c1", &seen, 1000).unwrap());
+        assert!(mark_failed_at(&path, "c1", 1000).unwrap());
+        assert_eq!(
+            link_at(&path, "c1", 1100).unwrap(),
+            Link::Failed { since: 1000 }
+        );
+        assert_eq!(link_at(&path, "c1", 1601).unwrap(), Link::Missing);
+        assert!(is_expired_marker("pending:1000:failed", 1601));
+        assert!(!is_expired_marker("pending:1000:failed", 1100));
+    }
+
+    #[test]
+    fn a_failed_mark_keeps_a_real_link() {
+        let (_dir, path) = map_path();
+        record_session_at(&path, "c1", "icm-1").unwrap();
+        assert!(!mark_failed_at(&path, "c1", 1000).unwrap());
+        assert_eq!(
+            link_at(&path, "c1", 1000).unwrap(),
+            Link::Linked("icm-1".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_failed_mark_is_written_when_the_pending_marker_is_gone() {
+        let (_dir, path) = map_path();
+        assert!(mark_failed_at(&path, "c1", 1000).unwrap());
+        assert_eq!(
+            link_at(&path, "c1", 1000).unwrap(),
+            Link::Failed { since: 1000 }
+        );
+    }
+
+    #[test]
+    fn an_older_build_reads_a_failed_marker_as_an_unparsable_pending_marker() {
+        // The older build strips `pending:` and parses the rest as a number. The suffix stops it.
+        assert!("1000:failed".parse::<i64>().is_err());
     }
 
     #[test]
@@ -239,20 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn clear_removes_only_a_pending_marker() {
-        let (_dir, path) = map_path();
-        record_session_at(&path, "linked", "icm-a").unwrap();
-        assert!(claim_pending_at(&path, "pending", &Link::Missing, 1000).unwrap());
-        clear_pending_at(&path, "pending").unwrap();
-        clear_pending_at(&path, "linked").unwrap();
-        assert_eq!(link_at(&path, "pending", 1000).unwrap(), Link::Missing);
-        assert_eq!(
-            lookup_session_at(&path, "linked").unwrap().as_deref(),
-            Some("icm-a")
-        );
-    }
-
-    #[test]
     fn a_claim_fails_when_the_lock_file_cannot_be_opened() {
         // A directory where the lock file belongs stops the lock step. The map is not written.
         let (dir, path) = map_path();
@@ -269,13 +324,36 @@ mod tests {
             match value.strip_prefix(PENDING_PREFIX) {
                 None => prop_assert_eq!(got, Link::Linked(value.clone())),
                 Some(rest) => {
-                    let fresh = rest
+                    let (time, failed) = match rest.strip_suffix(FAILED_SUFFIX) {
+                        Some(time) => (time, true),
+                        None => (rest, false),
+                    };
+                    let fresh = time
                         .parse::<i64>()
                         .is_ok_and(|since| (0..DEFAULT_PENDING_TTL_SECS).contains(&now.saturating_sub(since)));
-                    prop_assert_eq!(matches!(got, Link::Pending { .. }), fresh);
+                    prop_assert_eq!(matches!(got, Link::Pending { .. }), fresh && !failed);
+                    prop_assert_eq!(matches!(got, Link::Failed { .. }), fresh && failed);
                     prop_assert_eq!(got == Link::Missing, !fresh);
                 }
             }
+        }
+
+        // Both marker kinds follow the same window, whatever the time and the age.
+        #[test]
+        fn a_marker_of_either_kind_lasts_only_inside_its_window(
+            since in -10_000i64..10_000,
+            age in -2_000i64..2_000,
+            failed in any::<bool>(),
+        ) {
+            let suffix = if failed { FAILED_SUFFIX } else { "" };
+            let got = classify(Some(&format!("{PENDING_PREFIX}{since}{suffix}")), since + age);
+            let inside = (0..DEFAULT_PENDING_TTL_SECS).contains(&age);
+            let expected = match (inside, failed) {
+                (false, _) => Link::Missing,
+                (true, true) => Link::Failed { since },
+                (true, false) => Link::Pending { since },
+            };
+            prop_assert_eq!(got, expected);
         }
 
         #[test]

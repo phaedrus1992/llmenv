@@ -1721,6 +1721,14 @@ fn run_regenerate() -> anyhow::Result<()> {
         shared_manifest.as_ref().map(|(m, _)| m),
         "warning:",
     );
+    for line in llmenv_mcp::project_tags::project_only_warnings(
+        &config.mcp,
+        &active.non_project_tags(),
+        &active.tags,
+        "warning:",
+    ) {
+        eprintln!("{line}");
+    }
 
     let (materialized_any, failed_adapters) =
         regenerate_adapters(&config, &active, &shared_manifest)?;
