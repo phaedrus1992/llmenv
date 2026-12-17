@@ -113,6 +113,17 @@ impl Checkpoint {
         }
     }
 
+    /// Whether the job has no try left. A resumed job counts its runs from 1, so it ends at
+    /// [`MAX_ATTEMPTS`]. A queued record counts its failed records from 1, so it still has its
+    /// last try at [`MAX_ATTEMPTS`] and ends when it fails there (#4467).
+    pub(crate) fn is_exhausted(&self) -> bool {
+        if self.kind == JobKind::SessionLogRecord {
+            self.attempts > MAX_ATTEMPTS
+        } else {
+            self.attempts >= MAX_ATTEMPTS
+        }
+    }
+
     /// Whether the job is older than the prune age. A job that gives its attempt back on a slow
     /// server never reaches the attempt cap, so its age ends it (#4338).
     fn is_expired(&self, now: u64) -> bool {
@@ -305,7 +316,7 @@ pub(crate) fn resume_pending(
             }
             continue;
         }
-        if checkpoint.attempts >= MAX_ATTEMPTS {
+        if checkpoint.is_exhausted() {
             gave_up.push(checkpoint.kind);
             continue;
         }
@@ -427,51 +438,24 @@ pub(crate) fn begin(
         .flatten()
 }
 
-/// The notice for job inputs that do not serialize (#4233). The cause is in the log only.
-const UNSERIALIZABLE_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs \
-     without resume. Fix: report this to the llmenv maintainers. The cause is in the llmenv log.";
-
-/// The notice for an earlier index checkpoint that cannot be read (#4233).
-const EARLIER_UNREADABLE_NOTICE: &str = "llmenv: the earlier code index checkpoint cannot be read, \
-     so its attempt count restarts at 1. Fix: run `llmenv doctor` to check the state folder.";
-
-/// The notice for a checkpoint that cannot be written (#4233).
-const NOT_WRITTEN_NOTICE: &str = "llmenv: a job checkpoint is not written, so the job runs without \
-     resume. Fix: check the permissions of the checkpoint folder. The cause is in the llmenv log.";
-
-/// The notice for a finished job whose checkpoint cannot be removed (#4233).
-const STAYS_NOTICE: &str = "llmenv: a background job finished, but its checkpoint stays, so a later \
-     session can run it again. Fix: run `llmenv doctor` to check the state folder.";
-
 mod describe;
 pub(crate) use describe::describe;
 use describe::record_unrun_notices;
+mod failure;
 mod inputs;
+mod notices;
 pub(crate) mod replay;
 mod restart;
 mod unrunnable;
+pub(crate) use failure::note_failure;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
+use notices::{EARLIER_UNREADABLE_NOTICE, NOT_WRITTEN_NOTICE, STAYS_NOTICE, UNSERIALIZABLE_NOTICE};
 use restart::{RestartFailures, restart};
 pub(crate) use unrunnable::{DroppedJobs, unrunnable_reason};
 
 /// The checkpoint folder under `state_dir`.
 pub(crate) fn dir_path(state_dir: &Path) -> PathBuf {
     dir(state_dir)
-}
-
-/// Bump the attempt count of a job that failed, and say whether it has used its attempts.
-/// `resume_pending` gives up on a job at [`MAX_ATTEMPTS`], and so does the transcript queue, so
-/// one job that can never succeed does not block the jobs behind it forever.
-///
-/// # Errors
-/// The checkpoint cannot be read or written.
-pub(crate) fn note_failure(path: &Path) -> anyhow::Result<bool> {
-    let mut exhausted = false;
-    update(path, |checkpoint| {
-        checkpoint.attempts = checkpoint.attempts.saturating_add(1);
-        exhausted = checkpoint.attempts >= MAX_ATTEMPTS;
-    })?;
-    Ok(exhausted)
 }
 
 /// Delete the checkpoint of a job that finished, or that cannot succeed on a retry. A job that
@@ -507,3 +491,6 @@ mod resume_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod notice_tests;
+
+#[cfg(test)]
+mod describe_tests;

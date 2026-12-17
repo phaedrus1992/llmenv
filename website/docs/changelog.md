@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - End a queued transcript record that a slow memory server held for more than 1 day: it counts one failed attempt in each hour and ends after 3. `llmenv doctor` shows a waiting record as info and marks a job with no attempts left as failed. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:hook] [#4446]
 - Redact known secret forms before the session log write, in tool input and output, prompts, notifications, assistant messages, and trace-level hook output. Redaction is best-effort. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#secret-redaction). [fix:hook] [#4296]
 - Warn in `llmenv regenerate` and `llmenv doctor` when a top-level `mcp:` entry has `when:` tags that only a project sets, because such an entry is never active. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#mcp). [fix:mcp] [#4458]
+- Treat link-local addresses (`fe80::/10`, `169.254.0.0/16`) as the local network, so `llmenv doctor` no longer calls an `fe80::` memory host public, and cleartext `http://` to one is allowed. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp#security-considerations). [fix:doctor] [#4457]
+- Drop a queued transcript record after its third failed attempt, not its second. The drop reason and the docs already said three. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:session-log] [#4467]
+- Refuse to signal a process group that belongs to another process when the MCP text probe stops a server, and read the `claude -p` pipes before the consolidation timeout reaps its child, so a reused pid cannot hit an unrelated group. [fix:mcp] [#4278]
 
 ## [3.15.0] - 2026-12-11
 

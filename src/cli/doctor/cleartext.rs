@@ -183,6 +183,16 @@ mod tests {
     }
 
     #[test]
+    fn a_link_local_host_is_not_reported_as_public() {
+        let servers = [remote("icm", "http://still.local:9092/mcp")];
+        let got = check_hostnames(&servers, |_, _| {
+            Some(ips(&["fe80::1d:7478:117e:5b23", "169.254.1.2"]))
+        });
+        assert!(got.warnings.is_empty(), "{:?}", got.warnings);
+        assert_eq!(got.safe, 1);
+    }
+
+    #[test]
     fn warns_when_any_one_address_is_public() {
         let servers = [remote("a", "http://mixed.example/mcp")];
         let got = check_hostnames(&servers, |_, _| Some(ips(&["10.0.0.4", "8.8.8.8"])));
