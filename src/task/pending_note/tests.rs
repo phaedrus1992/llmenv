@@ -35,13 +35,34 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
+/// How many times `recover_settled` calls `recover` before it gives up.
+const SETTLE_TRIES: usize = 2_000;
+
+/// Run `recover` until no entry is left under its `.json` name, and gather what it reports.
+///
+/// A sibling test that starts a process forks while this test holds the lock of an entry. The
+/// child keeps a copy of the lock file descriptor until its `exec`, so for that short time a
+/// command that is gone still looks alive and `recover` skips the entry. The next command replays
+/// the entry, so the test calls `recover` again, as that command does (#3940).
+fn recover_settled(dir: &Path) -> Vec<String> {
+    let mut lost = Vec::new();
+    for _ in 0..SETTLE_TRIES {
+        lost.extend(recover(dir));
+        if files_in(dir).iter().all(|f| !f.ends_with(".json")) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    lost
+}
+
 #[test]
 fn a_crashed_command_leaves_its_note_for_the_next_command() {
     let (dir, slug) = state_with_task();
     Pending::for_task(dir.path(), &slug, "acted on")
         .unwrap()
         .crash();
-    assert!(recover(dir.path()).is_empty());
+    assert!(recover_settled(dir.path()).is_empty());
     let notes = notes_of(dir.path(), &slug);
     assert_eq!(notes, [format!("{RECOVERED}acted on")]);
     assert!(recover(dir.path()).is_empty());
@@ -84,7 +105,7 @@ fn a_panic_leaves_the_entry_for_recovery() {
     });
     assert!(result.is_err());
     assert_eq!(files_in(dir.path()).len(), 1, "{:?}", files_in(dir.path()));
-    assert!(recover(dir.path()).is_empty());
+    assert!(recover_settled(dir.path()).is_empty());
     assert_eq!(notes_of(dir.path(), &slug).len(), 1);
 }
 
@@ -94,7 +115,7 @@ fn a_note_that_cannot_be_written_is_kept_and_reported_with_its_text() {
     Pending::for_task(dir.path(), "gone", "text-1")
         .unwrap()
         .crash();
-    let lost = recover(dir.path());
+    let lost = recover_settled(dir.path());
     assert_eq!(lost.len(), 1, "{lost:?}");
     assert!(
         lost[0].contains("text-1") && lost[0].contains(".failed"),
@@ -115,7 +136,7 @@ fn a_slug_in_an_entry_is_not_matched_by_prefix() {
     Pending::for_task(dir.path(), prefix, "text-2")
         .unwrap()
         .crash();
-    let lost = recover(dir.path());
+    let lost = recover_settled(dir.path());
     assert_eq!(lost.len(), 1, "{lost:?}");
     assert!(notes_of(dir.path(), &slug).is_empty());
 }
