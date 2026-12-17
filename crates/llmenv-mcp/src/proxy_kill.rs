@@ -6,6 +6,21 @@ use std::time::Duration;
 
 use crate::proxy_ops::{StopOutcome, proxy_target, wait_for_exit};
 
+/// Whether `pid` leads its own process group, so a signal to the group reaches only what that
+/// process started. A pid that is gone, or that belongs to the group of another process, does
+/// not lead its own group (#4278).
+fn leads_own_group(pid: rustix::process::Pid) -> bool {
+    rustix::process::getpgid(Some(pid)).is_ok_and(|group| group == pid)
+}
+
+/// The process group of `pid`, as `getpgid` reports it. macOS answers ESRCH for a zombie, so a
+/// caller that owns an unreaped child reads ESRCH as an exited leader, not as a missing group.
+pub(crate) fn process_group_of(
+    pid: rustix::process::Pid,
+) -> rustix::io::Result<rustix::process::Pid> {
+    rustix::process::getpgid(Some(pid))
+}
+
 /// Send SIGKILL to the proxy that the pidfile names, and wait up to `wait` for it to exit. The
 /// pidfile and the command line are checked again, so a pid that was reused after the SIGTERM wait
 /// is not signaled. The proxy starts as the leader of its own process group, and `icm serve` runs
@@ -22,8 +37,7 @@ pub fn kill_proxy(pid_path: &Path, wait: Duration) -> anyhow::Result<StopOutcome
         ControlFlow::Continue(target) => target,
     };
     let signal = rustix::process::Signal::KILL;
-    let leads_group = rustix::process::getpgid(Some(target)).is_ok_and(|group| group == target);
-    let sent = if leads_group {
+    let sent = if leads_own_group(target) {
         rustix::process::kill_process_group(target, signal)
     } else {
         rustix::process::kill_process(target, signal)

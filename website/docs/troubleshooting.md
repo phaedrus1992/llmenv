@@ -162,6 +162,8 @@ The record must have attempts left and be less than 1 day old.
 A job that used all 3 attempts shows `(failed: all attempts used)`.
 The last line gives the count of jobs that used more than one attempt.
 A slow memory server does not use up the attempts of a queued transcript record, so an outage does not lose records.
+(changed in v3.16.0) A queued transcript record is dropped after its third failed attempt.
+Before v3.16.0 it was dropped after the second.
 A record that a slow server held for more than 1 day counts one failed attempt in each hour.
 So it ends when it has used 3 attempts, and does not stay in `started` for 7 days.
 
