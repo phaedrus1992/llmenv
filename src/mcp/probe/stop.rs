@@ -6,7 +6,7 @@
 /// A pid that does not lead its own group is refused, because the signal would reach the group of
 /// another process (#4278). The check and the signal are two system calls, so the caller MUST
 /// still own the child handle: an unreaped child keeps its pid from reuse.
-pub(super) fn signal_group(pid: u32) -> std::io::Result<()> {
+fn signal_group(pid: u32) -> std::io::Result<()> {
     let pid = i32::try_from(pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
