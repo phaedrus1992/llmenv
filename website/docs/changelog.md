@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+### Fixed
+
+- Warn in `llmenv regenerate` and `llmenv doctor` when a top-level `mcp:` entry has `when:` tags that only a project's `.llmenv.yaml` sets, because such an entry is never active. The schema comments, the config template, and the docs now say that a top-level `mcp:` entry ignores project tags and point to the bundle form. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#mcp). [fix:mcp] [#4458]
+
 ## [3.15.0] - 2026-12-11
 
 3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.

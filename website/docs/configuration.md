@@ -708,6 +708,11 @@ llmenv writes no fast-mode key, so no llmenv setting changes.
 MCP servers selected by tag, rendered into the agent's MCP config. Each is
 **stdio** (a launch command) or **remote** (an HTTP/SSE URL).
 
+A top-level `mcp:` entry is selected by the non-project tags only.
+A tag that only a project's `.llmenv.yaml` sets does not select it.
+To select a server with a project tag, declare it in a bundle's `mcp:` list and select that bundle with `when:`.
+`llmenv regenerate` and `llmenv doctor` warn about a top-level entry that only a project tag could select (added in v3.16.0).
+
 ```yaml
 mcp:
   - name: playwright
