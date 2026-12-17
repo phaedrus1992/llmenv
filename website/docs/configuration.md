@@ -1526,13 +1526,32 @@ Two layers, gated by `verbose`:
   after), notification, stop, subagent stop, and pre-compact event, each
   tagged with its role and (for tool events) the tool name.
 
-> **Privacy note:** `verbose: true` captures the *raw* text of every prompt
-> you submit and every tool call's input/output — including any secrets,
-> credentials, or personal data that text happens to contain. That content is
-> written to disk (`file: true`) and/or sent to ICM (`transcript: true`)
-> unredacted, capped only by `max_content_bytes` (default 16 KiB, not a
-> sensitivity filter). Treat a `session-log.jsonl` with `verbose: true` enabled
-> the same way you'd treat shell history that might contain pasted secrets.
+> **Privacy note:** `verbose: true` captures the text of every prompt you
+> submit, every tool call's input and output, and every assistant message,
+> including any personal data that text contains. llmenv redacts known secret
+> forms first (see below), but redaction is best-effort. That content is
+> written to disk (`file: true`) and/or sent to ICM (`transcript: true`),
+> capped only by `max_content_bytes` (default 16 KiB, not a sensitivity
+> filter). Treat a `session-log.jsonl` with `verbose: true` enabled the same
+> way you'd treat shell history that might contain pasted secrets.
+
+#### Secret redaction
+
+(added in v3.16.0)
+
+Before an event is written, llmenv replaces these secret forms with `[REDACTED]`, in the
+`tool_input` of a tool call, the `tool_response` of a tool result, a submitted prompt, and the
+last assistant message of a `Stop` or `SubagentStop` event:
+
+- A bearer token: `Bearer <token>`.
+- The password of a URL: `https://user:password@host`.
+- A GitHub token: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, or `github_pat_`.
+- A `KEY=value` pair where `KEY` contains `TOKEN`, `SECRET`, or `PASSWORD`.
+
+Redaction is best-effort.
+A secret in any other form, such as an API key with no known prefix or a value in a quoted string
+with spaces, stays in the log.
+A file sink and an ICM transcript both receive the redacted text.
 
 ### Finding a session later
 

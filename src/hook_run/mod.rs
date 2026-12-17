@@ -28,6 +28,8 @@ pub(crate) mod detached_store;
 pub(crate) mod engine_rules;
 mod event;
 pub(crate) mod log_content;
+#[cfg(test)]
+mod log_content_redaction_tests;
 mod memory_call;
 mod memory_endpoint;
 mod memory_resolve;

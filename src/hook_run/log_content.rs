@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::event::HookEvent;
 use crate::session_log::event::EventKind;
+use crate::session_log::redact::redact;
 
 /// Maps a `HookEvent` to its session-log `(kind, role)`. `None` for
 /// the lifecycle/memory events (`SessionStart`/`TurnStart`/`SessionEnd`),
@@ -40,17 +41,16 @@ pub(super) fn event_content(
     payload: &serde_json::Value,
 ) -> (Option<String>, String) {
     match event {
-        HookEvent::UserPromptSubmit => (
-            None,
-            payload["prompt"].as_str().unwrap_or_default().to_string(),
-        ),
+        HookEvent::UserPromptSubmit => {
+            (None, redact(payload["prompt"].as_str().unwrap_or_default()))
+        }
         HookEvent::PreToolUse => (
             payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_input"]),
+            redact(&json_or_empty(&payload["tool_input"])),
         ),
         HookEvent::PostToolUse => (
             payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&payload["tool_response"]),
+            redact(&json_or_empty(&payload["tool_response"])),
         ),
         HookEvent::Notification => (
             None,
@@ -58,10 +58,11 @@ pub(super) fn event_content(
         ),
         HookEvent::Stop | HookEvent::SubagentStop => (
             None,
-            payload["last_assistant_message"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
+            redact(
+                payload["last_assistant_message"]
+                    .as_str()
+                    .unwrap_or_default(),
+            ),
         ),
         HookEvent::PreCompact => (
             None,

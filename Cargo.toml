@@ -68,6 +68,7 @@ exclude = ["/website", "/docs", "/.github", "/scripts", "/proptest-regressions",
 workspace = true
 
 [dependencies]
+regex = "=1.13.1"
 llmenv-paths = { path = "crates/llmenv-paths", version = "3.15.0" }
 llmenv-git = { path = "crates/llmenv-git", version = "3.15.0" }
 llmenv-config = { path = "crates/llmenv-config", version = "3.15.0" }
@@ -121,7 +122,6 @@ proptest = "=1.12.0"
 criterion = { version = "=0.8.2", features = ["html_reports"] }
 wiremock = "=0.6.5"
 filetime = "=0.2.29"
-regex = "=1.13.1"
 # Enables llmenv-util's shared proptest generators (#1281) for this crate's
 # own tests, without pulling proptest into llmenv-util's default (non-test)
 # dependency graph.
