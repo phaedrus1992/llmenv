@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Warn in `llmenv regenerate` and `llmenv doctor` when a top-level `mcp:` entry has `when:` tags that only a project sets, because such an entry is never active. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#mcp). [fix:mcp] [#4458]
 - Treat link-local addresses (`fe80::/10`, `169.254.0.0/16`) as the local network, so `llmenv doctor` no longer calls an `fe80::` memory host public, and cleartext `http://` to one is allowed. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp#security-considerations). [fix:doctor] [#4457]
 - Drop a queued transcript record after its third failed attempt, not its second. The drop reason and the docs already said three. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:session-log] [#4467]
-- Check that a process leads its own group before the MCP text probe signals the group, and keep the `claude -p` child owned while a consolidation timeout kills its group, so a reused pid cannot hit an unrelated group. [fix:mcp] [#4278]
+- Refuse to signal a process group that belongs to another process when the MCP text probe stops a server, and read the `claude -p` pipes before the consolidation timeout reaps its child, so a reused pid cannot hit an unrelated group. [fix:mcp] [#4278]
 
 ## [3.15.0] - 2026-12-11
 
