@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use llmenv_paths::{state_dir, write_owner_only_atomic};
 
 mod link;
-pub(crate) use link::{Link, claim_pending_at, clear_pending_at, forget_icm_session_at, link_at};
+pub(crate) use link::{Link, claim_pending_at, forget_icm_session_at, link_at, mark_failed_at};
 
 /// Cap on the correlation map's entry count (#509 item 2). Nothing ever
 /// removes an entry, so a long-lived install accumulates them forever
@@ -244,7 +244,7 @@ pub(crate) fn lookup_session_at(
     let now = crate::hook_run::session_state::unix_now();
     Ok(match link_at(path, claude_session_id, now)? {
         Link::Linked(id) => Some(id),
-        Link::Missing | Link::Pending { .. } => None,
+        Link::Missing | Link::Pending { .. } | Link::Failed { .. } => None,
     })
 }
 

@@ -708,6 +708,11 @@ llmenv writes no fast-mode key, so no llmenv setting changes.
 MCP servers selected by tag, rendered into the agent's MCP config. Each is
 **stdio** (a launch command) or **remote** (an HTTP/SSE URL).
 
+A top-level `mcp:` entry is selected by the non-project tags only.
+A tag that only a project's `.llmenv.yaml` sets does not select it.
+To select a server with a project tag, declare it in a bundle's `mcp:` list and select that bundle with `when:`.
+`llmenv regenerate` and `llmenv doctor` warn about a top-level entry that only a project tag could select (added in v3.16.0).
+
 ```yaml
 mcp:
   - name: playwright
@@ -1556,13 +1561,34 @@ Because `level` is per sink, a common setup is `debug` on the local file and
 ICM still receives everything at `info`, prompts included. To keep prompt text
 off ICM entirely, disable the transcript sink rather than relying on `level`.
 
-> **Privacy note:** `level: debug` captures the *raw* text of every prompt
-> you submit and every tool call's input/output — including any secrets,
-> credentials, or personal data that text happens to contain. That content is
-> written to disk (the `file` sink) and/or sent to ICM (the `transcript` sink)
-> unredacted, capped only by `max_content_bytes` (default 16 KiB, not a
-> sensitivity filter). Treat a `session-log.jsonl` recorded at `debug` the same
-> way you'd treat shell history that might contain pasted secrets.
+> **Privacy note:** `level: debug` captures the text of every prompt you
+> submit, every tool call's input and output, and every assistant message,
+> including any personal data that text contains. llmenv redacts known secret
+> forms first (see below), but redaction is best-effort. That content is
+> written to disk (the `file` sink) and/or sent to ICM (the `transcript` sink),
+> capped only by `max_content_bytes` (default 16 KiB, not a sensitivity
+> filter). Treat a `session-log.jsonl` recorded at `debug` the same way you'd
+> treat shell history that might contain pasted secrets.
+
+#### Secret redaction
+
+(added in v3.16.0)
+
+Before an event is written, llmenv replaces these secret forms with `[REDACTED]`, in the
+`tool_input` of a tool call, the `tool_response` of a tool result, a submitted prompt, a notification message,
+the last assistant message of a `Stop` or `SubagentStop` event, and the hook output of a trace-level event:
+
+- A bearer token: `Bearer <token>`.
+- The password of a URL: `https://user:password@host`.
+- A GitHub token: `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, or `github_pat_`.
+- An Anthropic or OpenAI style key (`sk-`), an AWS access key id (`AKIA`), a Slack token (`xox`), and a PEM private key block.
+- A `NAME=value` pair where `NAME` contains `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, or `CREDENTIAL`.
+- The string value of a tool input or output field with one of those words in its name, such as `"password": "..."`.
+
+Redaction is best-effort.
+A secret in any other form, such as an API key with no known prefix or a value in a quoted string
+with spaces, stays in the log.
+A file sink and an ICM transcript both receive the redacted text.
 
 ### Finding a session later
 

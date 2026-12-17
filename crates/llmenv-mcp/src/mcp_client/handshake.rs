@@ -42,6 +42,7 @@ impl McpHttpClient {
             .await
             .map_err(reqwest::Error::without_url)
             .with_context(|| format!("POST {} for MCP initialize", self.display_url()))
+            .map_err(|e| crate::local_network::with_local_network_note(e, &self.url))
             .map_err(crate::proxy_note::with_proxy_note)?;
         let init_req_bytes = init_req.to_string().len() as u64;
         if !resp.status().is_success() {

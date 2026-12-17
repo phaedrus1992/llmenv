@@ -1,7 +1,9 @@
 pub mod cbm_roots;
 pub mod cleartext;
+pub mod local_network;
 pub mod mcp_client;
 pub mod probe;
+pub mod project_tags;
 pub mod proxy_note;
 pub use llmenv_util::mcp_trace;
 pub use llmenv_util::process;
