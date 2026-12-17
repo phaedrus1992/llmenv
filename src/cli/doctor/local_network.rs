@@ -12,7 +12,9 @@ use std::time::Duration;
 use super::{CheckLevel, print_check};
 use crate::config::Config;
 use crate::hook_run::MemoryEndpoint;
-use crate::local_network::{is_host_unreachable, may_be_local, note_text};
+use crate::local_network::{
+    MACOS_EHOSTUNREACH, bare_host, is_host_unreachable, may_be_local, note_text,
+};
 
 /// The longest wait for a connect, and for curl. A host that does not answer is not a privacy block.
 const PROBE_SECS: u64 = 3;
@@ -26,6 +28,7 @@ pub(super) fn run_doctor_local_network(
     config_dir: &Path,
     active: &crate::scope::ActiveScopes,
 ) {
+    // A memory config that does not resolve is reported by the "ICM server" section.
     let Ok(MemoryEndpoint::Active { url, .. }) =
         crate::hook_run::memory_url(config, config_dir, active)
     else {
@@ -82,26 +85,52 @@ fn local_network_verdict(
     ))
 }
 
-/// One TCP connect to the first address of `host`, as llmenv makes it.
+/// A TCP connect to each address of `host` in turn, as llmenv makes it. The result is `Ok` when
+/// one address connects. A name lookup is not bounded by [`PROBE_SECS`], so a `.local` name can
+/// make doctor wait for the resolver. The error is `EHOSTUNREACH` only when every address gave it,
+/// so one reachable family of a dual-stack host is not a privacy block.
 fn own_connect(host: &str, port: u16) -> std::io::Result<()> {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    let addr = (bare, port).to_socket_addrs()?.next().ok_or_else(|| {
+    let mut unreachable = None;
+    let mut other = None;
+    for addr in (bare_host(host), port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(PROBE_SECS)) {
+            Ok(_stream) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(MACOS_EHOSTUNREACH) => unreachable = Some(e),
+            Err(e) => other = other.or(Some(e)),
+        }
+    }
+    Err(other.or(unreachable).unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "the name has no address")
-    })?;
-    TcpStream::connect_timeout(&addr, Duration::from_secs(PROBE_SECS)).map(|_stream| ())
+    }))
+}
+
+/// The URL for the curl probe, with the user, the password, the query, and the fragment removed.
+/// A process list shows the arguments of curl to every local user, and the memory URL can hold a
+/// credential. `None` when the URL does not parse.
+fn probe_url(url: &str) -> Option<String> {
+    let mut parsed = reqwest::Url::parse(url).ok()?;
+    parsed.set_username("").ok()?;
+    parsed.set_password(None).ok()?;
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    Some(parsed.to_string())
 }
 
 /// Whether `/usr/bin/curl` gets any reply from `url`. An HTTP error status counts, because it
-/// proves the connect worked.
+/// proves the connect worked. `-q` comes first so a `.curlrc` cannot change the probe.
 fn curl_reaches(url: &str) -> bool {
+    let Some(url) = probe_url(url) else {
+        return false;
+    };
     std::process::Command::new("/usr/bin/curl")
         .args([
+            "-q",
             "--silent",
             "--max-time",
             &PROBE_SECS.to_string(),
             "--output",
             "/dev/null",
-            url,
+            &url,
         ])
         .status()
         .is_ok_and(|status| status.success())
@@ -116,6 +145,13 @@ mod tests {
     }
 
     const URL: &str = "http://192.168.1.20:9092/mcp";
+
+    #[test]
+    fn the_curl_probe_url_holds_no_credential_query_or_fragment() {
+        let url = probe_url("http://bob:s3cret@192.168.1.20:9092/mcp?token=abc#frag");
+        assert_eq!(url.as_deref(), Some("http://192.168.1.20:9092/mcp"));
+        assert_eq!(probe_url("not a url"), None);
+    }
 
     #[test]
     fn a_block_that_curl_does_not_share_is_a_warning_that_names_the_fix() {

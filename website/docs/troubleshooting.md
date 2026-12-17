@@ -430,8 +430,11 @@ The cause is macOS Local Network privacy.
 macOS gives `EHOSTUNREACH` to every program that has no Local Network permission, and it exempts its own tools.
 The permission belongs to the app that started the session, such as your terminal or a launcher like `herdr`, not to llmenv.
 
-When a connect to a private, link-local, or `.local` address fails this way, the error ends with a note that names the cause.
+A connect to a private address, a `.local` name, or another host name can fail this way.
+The error then ends with a note that names the cause.
+llmenv does not resolve a host name, so the note says "probably".
 `llmenv doctor` runs the check itself in a `Local Network:` section.
+The probe sends curl the URL without its user, password, query, and fragment.
 It connects like llmenv, and on `EHOSTUNREACH` it asks `/usr/bin/curl` to reach the same URL.
 A host that curl reaches and llmenv does not gives a warning.
 

@@ -115,8 +115,11 @@ async fn start_linked(
         Ok(id) => id,
         Err(e) => {
             error!(error = %e, "failed to start ICM transcript session");
-            let blocked = match state::mark_failed_at(path, csid, now) {
-                Ok(()) => ". The next start is tried in 10 minutes",
+            // The backoff starts when the start failed, not when it began.
+            let failed_at = super::session_state::unix_now();
+            let blocked = match state::mark_failed_at(path, csid, failed_at) {
+                Ok(true) => ". The next start is tried in 10 minutes",
+                Ok(false) => "",
                 Err(mark) => {
                     error!(error = %mark, "cannot mark the failed transcript start; it expires");
                     ". A new start is blocked for up to 10 minutes, because its marker could not be \

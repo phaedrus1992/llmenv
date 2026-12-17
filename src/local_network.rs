@@ -6,10 +6,10 @@
 //! responsible app, which is the app that launched the session, not llmenv. Apple's own tools,
 //! such as `/usr/bin/curl`, are exempt, so the network looks fine from a shell.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 /// `EHOSTUNREACH` on macOS.
-const MACOS_EHOSTUNREACH: i32 = 65;
+pub(crate) const MACOS_EHOSTUNREACH: i32 = 65;
 
 /// Add the Local Network note to a failed send to `url`, when the failure matches. The note goes
 /// last on one line, as the proxy note does, and the original error stays in the chain, so a
@@ -61,30 +61,45 @@ pub(crate) fn note_text(host: &str, term_program: Option<&str>) -> String {
     )
 }
 
-/// Whether the chain holds a macOS `EHOSTUNREACH` io error.
+/// Whether the chain holds a macOS `EHOSTUNREACH` io error. A `ProxyNoted` wrapper keeps its
+/// cause out of `source()`, so the walk reads the cause through it.
 pub(crate) fn is_host_unreachable(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return io.raw_os_error() == Some(MACOS_EHOSTUNREACH);
+        }
         cause
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::raw_os_error)
-            == Some(MACOS_EHOSTUNREACH)
-    }) || error
-        .chain()
-        .any(|cause| matches!(cause.downcast_ref::<crate::proxy_note::ProxyNoted>(), Some(n) if is_host_unreachable(n.inner())))
+            .downcast_ref::<crate::proxy_note::ProxyNoted>()
+            .is_some_and(|noted| is_host_unreachable(noted.inner()))
+    })
+}
+
+/// The host without the brackets of an IPv6 literal.
+pub(crate) fn bare_host(host: &str) -> &str {
+    host.trim_start_matches('[').trim_end_matches(']')
+}
+
+/// Whether an IPv4 address is private or link-local.
+fn v4_is_local(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_link_local()
 }
 
 /// Whether a connect to `host` is subject to Local Network privacy: a private or link-local
 /// address, a `.local` name, or a name that resolves to one. A public address is not subject to
-/// it. A name other than `.local` is not resolved here, so it counts, and the note says "probably".
+/// it. A name other than `localhost` is not resolved here, so it counts, and the note says
+/// "probably". The doctor check settles the doubt, because it asks `/usr/bin/curl` too.
 pub(crate) fn may_be_local(host: &str) -> bool {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let bare = bare_host(host);
     match bare.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_link_local(),
-        Ok(IpAddr::V6(ip)) => {
-            let first = ip.segments()[0];
-            // fc00::/7 is unique-local, and fe80::/10 is link-local.
-            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
-        }
+        Ok(IpAddr::V4(ip)) => v4_is_local(ip),
+        Ok(IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(mapped) => v4_is_local(mapped),
+            None => {
+                let first = ip.segments()[0];
+                // fc00::/7 is unique-local, and fe80::/10 is link-local.
+                (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            }
+        },
         Err(_) => {
             let name = bare.trim_end_matches('.').to_ascii_lowercase();
             name != "localhost" && !name.ends_with(".localhost")
@@ -179,6 +194,24 @@ mod tests {
             .find_map(|cause| cause.downcast_ref::<std::io::Error>())
             .and_then(std::io::Error::raw_os_error);
         assert!(errno.is_some(), "{error:#}");
+    }
+
+    #[test]
+    fn an_ipv4_mapped_ipv6_address_follows_its_ipv4_range() {
+        assert!(may_be_local("::ffff:192.168.1.20"));
+        assert!(!may_be_local("::ffff:8.8.8.8"));
+    }
+
+    proptest::proptest! {
+        // The ranges come from RFC 4193 (fc00::/7) and RFC 4291 (fe80::/10), not from the code.
+        #[test]
+        fn an_ipv6_literal_is_local_in_the_two_rfc_ranges_only(segments in proptest::array::uniform8(0u16..)) {
+            let ip = std::net::Ipv6Addr::from(segments);
+            proptest::prop_assume!(ip.to_ipv4_mapped().is_none());
+            let first = segments[0];
+            let expected = (0xfc00..=0xfdff).contains(&first) || (0xfe80..=0xfebf).contains(&first);
+            proptest::prop_assert_eq!(may_be_local(&ip.to_string()), expected);
+        }
     }
 
     #[test]
