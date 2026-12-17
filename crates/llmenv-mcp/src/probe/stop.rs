@@ -19,7 +19,7 @@ fn signal_group(pid: u32) -> std::io::Result<()> {
             "refusing to signal the process group of pid 1",
         ));
     }
-    match crate::mcp::proxy_kill::process_group_of(pid) {
+    match crate::proxy_kill::process_group_of(pid) {
         Ok(group) if group != pid => {
             return Err(std::io::Error::other(format!(
                 "pid {} does not lead its own process group, so its group is not signaled",
