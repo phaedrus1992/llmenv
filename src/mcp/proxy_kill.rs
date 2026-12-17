@@ -9,7 +9,7 @@ use crate::mcp::proxy_ops::{StopOutcome, proxy_target, wait_for_exit};
 /// Whether `pid` leads its own process group, so a signal to the group reaches only what that
 /// process started. A pid that is gone, or that belongs to the group of another process, does
 /// not lead its own group (#4278).
-pub(crate) fn leads_own_group(pid: rustix::process::Pid) -> bool {
+fn leads_own_group(pid: rustix::process::Pid) -> bool {
     rustix::process::getpgid(Some(pid)).is_ok_and(|group| group == pid)
 }
 
