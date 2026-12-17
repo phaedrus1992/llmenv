@@ -56,6 +56,12 @@ pub(super) async fn ensure_transcript_session(
             note_pending(*since, now);
             return None;
         }
+        // The last start failed and its notice was given. A start on each event would repeat the
+        // notice for every turn, so the next start waits for the marker to expire (#4456).
+        state::Link::Failed { .. } => {
+            tracing::debug!("ICM transcript start skipped: the last start failed");
+            return None;
+        }
         state::Link::Missing => {}
     }
     if !cfg.transcript_wants(LogLevel::Info) {
@@ -109,12 +115,15 @@ async fn start_linked(
         Ok(id) => id,
         Err(e) => {
             error!(error = %e, "failed to start ICM transcript session");
-            let blocked = match state::clear_pending_at(path, csid) {
-                Ok(()) => "",
-                Err(clear) => {
-                    error!(error = %clear, "cannot clear the pending transcript marker; it expires");
+            // The backoff starts when the start failed, not when it began.
+            let failed_at = super::session_state::unix_now();
+            let blocked = match state::mark_failed_at(path, csid, failed_at) {
+                Ok(true) => ". The next start is tried in 10 minutes",
+                Ok(false) => "",
+                Err(mark) => {
+                    error!(error = %mark, "cannot mark the failed transcript start; it expires");
                     ". A new start is blocked for up to 10 minutes, because its marker could not be \
-                     cleared"
+                     replaced"
                 }
             };
             crate::agent_notice::record(notice::problem_notice(

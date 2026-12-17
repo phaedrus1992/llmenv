@@ -42,15 +42,24 @@ pub(super) fn settle_failure(
         return Ok(Settled::Quiet);
     }
     let cause = format!("{:#}", failure.error);
-    if !is_transient(&failure.error)
+    // A slow server holds the attempts of a fresh job. A job that waited past the grace period
+    // counts one failed record in each hour, so it ends and does not stay in `started` (#4446).
+    let now = checkpoint::now_secs();
+    let aged = is_server_slow(&failure.error) && checkpoint.owes_aged_attempt(now);
+    if aged {
+        checkpoint::update(path, |c| c.started_at = now)
+            .with_context(|| format!("after the queued record failed: {cause}"))
+            .map_err(state_failure)?;
+    }
+    if (!is_transient(&failure.error) || aged)
         && checkpoint::note_failure(path)
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?
     {
         // The drop notice spools to whichever project runs the next hook, so it carries a fixed
         // reason and the chain stays in the log (#3507).
-        tracing::error!(error = %cause, "the queued record failed three times");
-        dropped.drop_failed_job(path, checkpoint, "its record failed three times");
+        tracing::error!(error = %cause, "the queued record used all its attempts");
+        dropped.drop_failed_job(path, checkpoint, "its record used all 3 attempts");
         return Ok(Settled::Dropped);
     }
     if is_server_slow(&failure.error) {

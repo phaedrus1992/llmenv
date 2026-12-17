@@ -154,6 +154,13 @@ Everything shipping on the 3.x line is inherited; those entries live in `CHANGEL
 
 ## [Unreleased] - ReleaseDate
 
+### Fixed
+
+- Name macOS Local Network privacy when a memory server connect fails with `No route to host`, and add a `Local Network:` check to `llmenv doctor`. A failed transcript start waits 10 minutes before the next try, so the Stop hook no longer reports it every turn. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#no-route-to-host-from-the-memory-server-on-macos). [fix:hook] [#4456]
+- End a queued transcript record that a slow memory server held for more than 1 day: it counts one failed attempt in each hour and ends after 3. `llmenv doctor` shows a waiting record as info and marks a job with no attempts left as failed. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:hook] [#4446]
+- Redact known secret forms before the session log write, in tool input and output, prompts, notifications, assistant messages, and trace-level hook output. Redaction is best-effort. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#secret-redaction). [fix:hook] [#4296]
+- Warn in `llmenv regenerate` and `llmenv doctor` when a top-level `mcp:` entry has `when:` tags that only a project sets, because such an entry is never active. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#mcp). [fix:mcp] [#4458]
+
 ## [3.15.0] - 2026-12-11
 
 3.15.0 adds a guard against scratch files under `/tmp`, a report of permission prompts, and many fixes for background jobs and a slow memory server.
