@@ -9,7 +9,7 @@ use crate::config::McpServer;
 use crate::scope::ActiveScopes;
 
 /// Entries whose `when` tags match a project tag and match no non-project tag.
-pub(crate) fn project_only_entries<'a>(
+fn project_only_entries<'a>(
     servers: &'a [McpServer],
     host_tags: &BTreeSet<String>,
     all_tags: &BTreeSet<String>,
@@ -22,7 +22,7 @@ pub(crate) fn project_only_entries<'a>(
 }
 
 /// The warning text for one entry.
-pub(crate) fn message(server: &McpServer) -> String {
+fn message(server: &McpServer) -> String {
     format!(
         "top-level mcp entry \"{name}\" is never active: its `when` tags ({tags}) come only from a \
          project `.llmenv.yaml`, and a top-level `mcp:` entry ignores project tags (#696). Declare \
