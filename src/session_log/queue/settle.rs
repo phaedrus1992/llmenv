@@ -42,7 +42,11 @@ pub(super) fn settle_failure(
         return Ok(Settled::Quiet);
     }
     let cause = format!("{:#}", failure.error);
-    if !is_transient(&failure.error)
+    // A slow server holds the attempts of a fresh job. A job that waited past the grace period
+    // counts each failed record, so it ends and does not stay in `started` (#4446).
+    let outlasted =
+        is_server_slow(&failure.error) && checkpoint.outlasted_outage_grace(checkpoint::now_secs());
+    if (!is_transient(&failure.error) || outlasted)
         && checkpoint::note_failure(path)
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?

@@ -160,6 +160,13 @@ A file that stays means the job did not finish, for example because the memory p
 `llmenv doctor` prints a `Background work:` section with one line for each checkpoint:
 the job, its age, the attempts so far out of 3, its phase, and the log to read (`<state dir>/detached-hook.log`).
 A checkpoint that is not yet old enough to be stale shows as info, because its child may still be running.
+(added in v3.16.0) A queued transcript record that waits for a slow memory server shows as info.
+The record must have attempts left and be less than 1 day old.
+A job that used all 3 attempts shows `(failed: all attempts used)`.
+The last line gives the count of jobs that ran again after a stop.
+A slow memory server does not use up the attempts of a queued transcript record, so an outage does not lose records.
+A record that a slow server held for more than 1 day counts each failed attempt.
+So it ends after 3 failed attempts, and does not stay in `started` for 7 days.
 
 At each new session start, llmenv runs a stale job again, up to 3 attempts, and at most 20 jobs.
 A job runs in the directory of its first run. If that directory is gone, llmenv does not run it.

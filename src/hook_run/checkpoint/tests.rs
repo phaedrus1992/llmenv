@@ -334,7 +334,7 @@ fn describe_names_kind_age_attempts_phase_and_log() {
     let text = describe(&c, 100 + 7300, Path::new("/s/detached-hook.log"));
     assert_eq!(
         text,
-        "consolidation started 2h 1m 40s ago, 3/3 attempts, phase started; log: /s/detached-hook.log"
+        "consolidation started 2h 1m 40s ago, 3/3 attempts (failed: all attempts used), phase started; log: /s/detached-hook.log"
     );
 }
 

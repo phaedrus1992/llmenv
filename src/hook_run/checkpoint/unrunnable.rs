@@ -1,9 +1,22 @@
 //! Checkpoints that can never run again, because the working directory of the first run is gone
-//! (#2912).
+//! (#2912), and the age after which a slow server no longer holds a job's attempts (#4446).
 
 use std::path::Path;
 
 use super::{Checkpoint, complete};
+
+/// Seconds that a slow memory server may hold a queued job without cost. After this age, each
+/// failed record counts an attempt, so a job ends in three failed drains and does not sit in
+/// `started` until the prune age (#4446).
+const OUTAGE_GRACE_SECS: u64 = 86_400;
+
+impl Checkpoint {
+    /// Whether the job is older than [`OUTAGE_GRACE_SECS`]. A zero `created_at` means a file from
+    /// a build that did not write it, so that job is not aged.
+    pub(crate) fn outlasted_outage_grace(&self, now: u64) -> bool {
+        self.created_at != 0 && now.saturating_sub(self.created_at) > OUTAGE_GRACE_SECS
+    }
+}
 
 /// Why `checkpoint` can never run again, or `None` when it can. A job runs in the working directory
 /// of its first run, so a job whose directory is gone fails on every start and is never pruned,

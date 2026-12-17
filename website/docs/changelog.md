@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- End a queued transcript record that a slow memory server held for more than 1 day. Each failed attempt counts after that age, so the record is dropped after 3 attempts and does not stay in phase `started` for 7 days. `llmenv doctor` shows a waiting record as info, marks a job that used all attempts as failed, and states the count of jobs that ran again. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:hook] [#4446]
 - Redact known secret forms before the session log write: a bearer token, the password of a URL, a GitHub token, and a `KEY=value` pair where the key holds `TOKEN`, `SECRET`, or `PASSWORD`. It covers tool input, tool output, prompts, and the last assistant message. Redaction is best-effort. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#secret-redaction). [fix:hook] [#4296]
 - Warn in `llmenv regenerate` and `llmenv doctor` when a top-level `mcp:` entry has `when:` tags that only a project's `.llmenv.yaml` sets, because such an entry is never active. The schema comments, the config template, and the docs now say that a top-level `mcp:` entry ignores project tags and point to the bundle form. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#mcp). [fix:mcp] [#4458]
 

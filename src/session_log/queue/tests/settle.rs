@@ -66,6 +66,35 @@ async fn a_slow_server_never_uses_up_the_attempts_of_a_queued_record() {
     assert_eq!(jobs[0].1.attempts, 1);
 }
 
+// #4446: a job that a slow server held for more than a day counts each failed record, so it ends
+// after three failed drains and does not stay in `started` for the whole prune age.
+#[tokio::test]
+async fn a_queued_record_that_a_slow_server_held_past_the_grace_period_is_dropped_after_three_failures()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let path = queue_at(dir.path(), "2026-12-04T04:00:01Z");
+    let two_days_ago = checkpoint::now_secs() - 2 * 86_400;
+    checkpoint::update(&path, |c| c.created_at = two_days_ago).unwrap();
+
+    for expected in [2, 3] {
+        let mut failure = Some(timed_out().await);
+        let result = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| Err(failure.take().unwrap()),
+            &mut || {},
+        );
+        assert!(result.is_err() || expected == 3);
+        if expected == 2 {
+            let jobs = pending_records(dir.path()).unwrap();
+            assert_eq!(jobs[0].1.attempts, 2, "an aged slow failure counts");
+        }
+    }
+
+    assert!(!path.exists(), "the third counted failure drops the job");
+    assert!(pending_records(dir.path()).unwrap().is_empty());
+}
+
 // #4338: a slow server never uses up attempts, so a job that is older than the prune age is dropped
 // by age, and it cannot hold the queue for longer than that.
 #[test]
