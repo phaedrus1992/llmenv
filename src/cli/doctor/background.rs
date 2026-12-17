@@ -44,7 +44,7 @@ fn checkpoint_lines(entries: &[Entry], now: u64, log: &Path) -> Vec<(CheckLevel,
 /// attempts once the job outlasts the outage grace period, and the job then ends (#4446).
 fn level_of(cp: &Checkpoint, now: u64) -> CheckLevel {
     let waiting = cp.kind == JobKind::SessionLogRecord
-        && cp.attempts < checkpoint::MAX_ATTEMPTS
+        && !cp.is_exhausted()
         && !cp.outlasted_outage_grace(now);
     if cp.is_stale(now) && !waiting {
         CheckLevel::Warn
@@ -74,7 +74,7 @@ pub(super) fn run_doctor_checkpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hook_run::checkpoint::{Checkpoint, JobKind};
+    use crate::hook_run::checkpoint::{Checkpoint, JobKind, MAX_ATTEMPTS};
     use std::path::PathBuf;
 
     fn ready(kind: JobKind, started_at: u64, attempts: u32) -> Entry {
@@ -99,7 +99,8 @@ mod tests {
         let now = 10 * 86_400;
         let mut waiting = ready(JobKind::SessionLogRecord, 1000, 1);
         let mut aged = ready(JobKind::SessionLogRecord, 1000, 2);
-        let mut failed = ready(JobKind::SessionLogRecord, 1000, 3);
+        // A queued record that fails with its count at the cap ends with one more than the cap.
+        let mut failed = ready(JobKind::SessionLogRecord, 1000, MAX_ATTEMPTS + 1);
         for (entry, created) in [
             (&mut waiting, now - 3600),
             (&mut aged, 5),

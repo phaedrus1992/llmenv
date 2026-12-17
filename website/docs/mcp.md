@@ -439,7 +439,8 @@ Before v3.12.0 a client with no configured headers followed up to 10 redirects, 
 A tool call that the server answers with `isError: true` fails in llmenv, so a failed store is not recorded as stored (changed in v3.12.0).
 
 The client refuses a plain `http://` URL when any address that it resolves to is public (added in v3.12.0).
-Plain `http://` stays allowed for loopback, private (RFC 1918), unique-local (ULA), and CGNAT (100.64.0.0/10, used by Tailscale) addresses.
+Plain `http://` stays allowed for loopback, private (RFC 1918), link-local (`169.254.0.0/16` and `fe80::/10`), unique-local (ULA), and CGNAT (100.64.0.0/10, used by Tailscale) addresses.
+(changed in v3.16.0) Link-local addresses were public before, so `llmenv doctor` warned about a `.local` host that resolved to `fe80::`.
 For a remote `icm serve` on a public address, put it behind `https://`.
 
 llmenv applies the same rule when it renders the MCP config for the agent (added in v3.12.0).

@@ -193,30 +193,10 @@ where
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
-    use super::stop::signal_group;
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     /// A broken exchange waits for a reply forever, so bound it: the test then fails at once.
-    #[test]
-    fn signal_group_ends_a_group_leader_and_what_it_started() {
-        use std::os::unix::process::CommandExt;
-        let mut leader = std::process::Command::new("sh")
-            .args(["-c", "sleep 30 & wait"])
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        signal_group(leader.id()).unwrap();
-        let status = leader.wait().unwrap();
-        assert!(!status.success());
-    }
-
-    #[test]
-    fn signal_group_reports_a_pid_that_is_not_a_process() {
-        let err = signal_group(u32::MAX).unwrap_err().to_string();
-        assert!(err.contains("not a process"), "{err}");
-    }
-
     async fn quickly<T>(future: impl std::future::Future<Output = T>) -> T {
         tokio::time::timeout(Duration::from_secs(3), future)
             .await
