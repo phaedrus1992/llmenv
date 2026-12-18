@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
-use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
+use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
 use crate::hook_run::job_lock;
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::session_state::try_lock_state_file;
@@ -21,7 +21,11 @@ use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
 use crate::session_log::event::SessionLogEvent;
 
+mod manual;
+mod pending;
 mod settle;
+pub(crate) use manual::run_on_demand;
+use pending::pending_records;
 use settle::{Settled, settle_failure};
 
 /// The lock file name that gives one drainer at a time, under the state folder.
@@ -161,6 +165,18 @@ fn drain_with(
     record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
     pause: &mut dyn FnMut(),
 ) -> Result<usize, Failure> {
+    drain_reporting(state_dir, max, record, pause, &mut |_recorded| Ok(()))
+}
+
+/// [`drain_with`] that calls `progress` with the running count after each record. A failed
+/// `progress` call stops the drain.
+fn drain_reporting(
+    state_dir: &Path,
+    max: usize,
+    record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
+    pause: &mut dyn FnMut(),
+    progress: &mut dyn FnMut(usize) -> anyhow::Result<()>,
+) -> Result<usize, Failure> {
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     // The jobs that this run removes give one notice when it ends, not one for each job (#4197).
     let mut dropped = checkpoint::DroppedJobs::new();
@@ -222,6 +238,7 @@ fn drain_with(
         drop(held);
         job_lock::remove_if_finished(&path);
         recorded += 1;
+        progress(recorded).map_err(state_failure)?;
         if recorded < max {
             pause();
         }
@@ -244,111 +261,6 @@ const DRAIN_SPAWN_NOTICE: &str = "llmenv: the transcript queue drain did not sta
 const JOB_FILE_STUCK_NOTICE: &str = "llmenv: a queued session log record was written, but its job \
      file cannot be removed. The duplicate check stops a second record. Fix: run `llmenv doctor` \
      to check the state folder. The cause is in the llmenv log.";
-
-/// The pending transcript records, in the order they happened. A corrupt job file is removed with
-/// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.
-/// A queue folder that cannot be read is an error, because "no jobs" there would read as success.
-fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
-    let dir = checkpoint::dir_path(state_dir);
-    let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
-    // One notice for each outcome of the pass, not one for each corrupt file (#4226).
-    let mut corrupt = CorruptJobs::new();
-    for entry in checkpoint::list(state_dir) {
-        match entry {
-            Entry::Ready(path, checkpoint) => {
-                if checkpoint.kind == JobKind::SessionLogRecord {
-                    jobs.push((event_millis(&checkpoint), path, checkpoint));
-                }
-            }
-            Entry::Unreadable(path, reason) if path == dir => {
-                return Err(anyhow::anyhow!(
-                    "cannot read the transcript queue {}: {reason}",
-                    dir.display()
-                ));
-            }
-            Entry::Unreadable(path, reason) => corrupt.drop_file(&path, &reason),
-        }
-    }
-    // A record whose time cannot be read sorts last. It is still recorded, and the file order
-    // keeps it stable between two runs.
-    jobs.sort_by(|a, b| {
-        a.0.unwrap_or(i128::MAX)
-            .cmp(&b.0.unwrap_or(i128::MAX))
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    Ok(jobs
-        .into_iter()
-        .map(|(_, path, checkpoint)| (path, checkpoint))
-        .collect())
-}
-
-/// The one notice for the queued job files that were removed because they cannot be read (#4226).
-/// The example is a path, because the notice spools to another project (#3507).
-fn corrupt_removed_notice(count: usize, example: &str) -> String {
-    let (records, are) = if count == 1 {
-        ("record", "is")
-    } else {
-        ("records", "are")
-    };
-    format!(
-        "llmenv: removed {count} queued session log {records} that cannot be read, so the \
-         {records} {are} lost. The first is {example}, and the llmenv log lists each one. Fix: run \
-         `llmenv doctor` to check the state folder."
-    )
-}
-
-/// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
-fn corrupt_stuck_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
-    format!(
-        "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
-         The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
-         check the state folder."
-    )
-}
-
-/// The job files of one pass that cannot be read. Each outcome gives one notice when the value is
-/// dropped, with the count and the first path. The log keeps each file with its cause.
-struct CorruptJobs {
-    removed: crate::agent_notice::Batch,
-    stuck: crate::agent_notice::Batch,
-}
-
-impl CorruptJobs {
-    fn new() -> Self {
-        Self {
-            removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
-            stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
-        }
-    }
-
-    /// Remove a job file that cannot be read, and count it. Its record is lost.
-    fn drop_file(&mut self, path: &Path, reason: &str) {
-        let example = path.display().to_string();
-        match checkpoint::complete(path) {
-            Ok(()) => self.removed.add(
-                format!("removed the queued session log record {example}: {reason}"),
-                example,
-            ),
-            Err(e) => self.stuck.add(
-                format!("the queued session log record {example} cannot be read ({reason}) and its job file cannot be removed: {e:#}"),
-                example,
-            ),
-        }
-    }
-}
-
-/// The event time in the checkpoint, in milliseconds, or `None` when it cannot be read.
-fn event_millis(checkpoint: &Checkpoint) -> Option<i128> {
-    checkpoint
-        .inputs
-        .get("event")?
-        .get("ts")?
-        .as_str()?
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(|ts| i128::from(ts.as_millisecond()))
-}
 
 /// Records one queued job with the memory backend of the job's own project.
 struct Recorder {

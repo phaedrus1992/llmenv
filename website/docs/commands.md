@@ -599,6 +599,34 @@ The failures are printed above the summary, and every other removal still runs f
 The codebase-memory sweep reads the `index_path` of the top-level config and of every bundle.
 A bundle counts whether or not it is active in the current folder.
 
+## `drain`
+
+(added in v3.16.0)
+
+```text
+llmenv drain
+```
+
+Record the queued transcript events into ICM now, and print the progress.
+A queued event is a transcript record that a hook wrote to the state folder (see [`hook-run`](#hook-run)).
+The detached drainer records at most 50 events in one run.
+`llmenv drain` has no such limit: it works through the whole queue.
+
+The command records the events in the order that they happened.
+It waits 200 ms after each record, as the detached drainer does.
+It prints `Queued records: N.` first, then `Recorded X of N.` after every 25 records.
+It ends with `Queue empty. Records written: N.` when the queue is empty.
+
+- The command stops at the first record that fails.
+  It prints `Stopped on a failed record. Records still queued: N.` and exits non-zero.
+  The failed record and every record behind it stay in the queue.
+- The command stops when the write breaker is open (see [MCP](mcp.md#write-breaker)).
+  It prints `Stopped because memory writes are paused.` with the count of records that stay queued, and exits with 0.
+  Run the command again later.
+- One drain runs at a time. The detached drainer and `llmenv drain` use the same lock.
+  When another drain holds the lock, the command prints
+  `Another drain holds the lock, so this one exits.` and exits with 0.
+
 ## `permissions`
 
 (added in v3.15.0)

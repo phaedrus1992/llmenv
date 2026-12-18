@@ -11,11 +11,11 @@ use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
     DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
-    event_millis, pending_records, start_drainer_with,
+    pending::event_millis, pending_records, start_drainer_with,
 };
 
 /// A record call that failed, as `Recorder::record` builds one.
-fn failed(cause: &str) -> Failure {
+pub(super) fn failed(cause: &str) -> Failure {
     Failure {
         notice: DRAIN_FAILED_NOTICE,
         error: anyhow::anyhow!(cause.to_string()),
@@ -44,7 +44,7 @@ fn queue_at(dir: &Path, ts: &str) -> PathBuf {
 
 /// Write one queued record with `ts` and its own request id, so two records with the same time
 /// stay two jobs.
-fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBuf {
+pub(super) fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBuf {
     let payload = json!({
         "session_id": "session-1",
         "event": event(ts),

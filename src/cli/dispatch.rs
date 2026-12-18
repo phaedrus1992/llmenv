@@ -77,6 +77,7 @@ pub(super) fn dispatch(
         command @ Command::CbmIndexRun { .. } => job_commands(command, use_color, color)?,
         command @ Command::Login { .. } => shell_commands(command, use_color, color)?,
         command @ Command::Clean(..) => sync_commands(command, use_color, color)?,
+        command @ Command::Drain => sync_commands(command, use_color, color)?,
         command @ Command::Prefill(..) => sync_commands(command, use_color, color)?,
         command @ Command::Permissions { .. } => sync_commands(command, use_color, color)?,
         command @ Command::Prune(..) => sync_commands(command, use_color, color)?,
@@ -205,6 +206,7 @@ fn sync_commands(command: Command, use_color: bool, _color: ColorMode) -> anyhow
         Command::Upgrade { check, track } => upgrade::run_upgrade(track, check),
         Command::Clean(args) => clean::run_clean(&args, use_color),
         Command::Prune(args) => clean::run_prune_alias(&args, use_color),
+        Command::Drain => run_drain(),
         Command::Prefill(args) => prefill::run_prefill(&args),
         Command::Permissions { command } => permissions::run_permissions(&command),
         _ => return Ok(Pass),
@@ -261,6 +263,12 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
     let checkpoint = checked_checkpoint(checkpoint)?;
     let payload_json = read_job_payload()?;
     crate::session_log::detached::run_record(&payload_json, checkpoint.as_deref())
+}
+
+/// `llmenv drain`: record the queued session-log events now and report progress (#4495).
+fn run_drain() -> anyhow::Result<()> {
+    let state_dir = paths::state_dir()?;
+    crate::session_log::queue::run_on_demand(&state_dir, &mut std::io::stdout().lock())
 }
 
 /// The detached job that records the queued session-log events (#4035).
