@@ -599,6 +599,52 @@ The failures are printed above the summary, and every other removal still runs f
 The codebase-memory sweep reads the `index_path` of the top-level config and of every bundle.
 A bundle counts whether or not it is active in the current folder.
 
+## `drain`
+
+(added in v3.16.0)
+
+```text
+llmenv drain
+```
+
+Record the queued transcript events into ICM now, and print the progress.
+A hook queues an event only when `session_log.transcript.queue` is `true` (see [`hook-run`](#hook-run)).
+The detached drainer records at most 50 events in one run.
+`llmenv drain` works through the whole queue in one run.
+
+The command records the events in the order that they happened, and waits 200 ms after each record.
+It prints `Queued records: N.` first, then `Recorded X so far.` after every 25 records.
+N is the count at the start. An event that arrives during the run is recorded too.
+At the end it prints `Queue empty. Records written: N.` when no job stays in the queue.
+If a job stays, it prints `Records written: N.` instead.
+It then prints a line for each case that applies:
+
+- The jobs that the drain removed with no write: jobs that cannot run, jobs with a payload that cannot be read, and
+  jobs that failed three times. The llmenv log names each one.
+- The job files that the drain removed because they cannot be read. Their records are lost.
+- The job files that cannot be removed. Run `llmenv doctor` to check the state folder.
+- The jobs that stay queued, with the reason: the write breaker is open (see [MCP](mcp.md#write-breaker)), a running
+  record process holds the job, or the job was recorded but its job file cannot be removed.
+
+The command stops when a record fails, or when it cannot read or write its state folder.
+It prints `Stopped on an error. Records still queued: N.` after the counts above.
+The record stays queued, with every record behind it.
+A record that fails for the third time is removed with a notice, and the drain goes on with the next record.
+A failure from a slow server does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).
+
+One drain runs at a time.
+The detached drainer and `llmenv drain` use the same lock.
+A hook can start the detached drainer at any event, so the lock can be held when you run the command.
+In that case the command prints `Another drain holds the lock, so this one exits.` and tells you to run it again when
+that drain ends.
+
+The exit status is 0 when the drain ends with an empty queue, or when it finds the lock held.
+The exit status is not 0 in these cases:
+
+- A record fails, or the command cannot read or write its state folder.
+- The write breaker is open and records stay queued.
+- The command cannot count the queue after the drain, or cannot write its report to stdout.
+
 ## `permissions`
 
 (added in v3.15.0)

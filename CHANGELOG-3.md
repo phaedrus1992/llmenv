@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+### Added
+
+- Add `llmenv drain`, which records the whole queue of transcript events now and prints the progress, not 50 events at a time. It stops when a record fails, and it exits at once when another drain holds the lock. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#drain). [feat:cli] [#4495]
+
 ### Fixed
 
 - Name macOS Local Network privacy when a memory server connect fails with `No route to host`, and add a `Local Network:` check to `llmenv doctor`. A failed transcript start waits 10 minutes before the next try, so the Stop hook no longer reports it every turn. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#no-route-to-host-from-the-memory-server-on-macos). [fix:hook] [#4456]

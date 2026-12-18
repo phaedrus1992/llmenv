@@ -943,7 +943,7 @@ pub(super) fn run_doctor(
         false
     });
     if in_git_repo {
-        match super::check_git_remote(&config_dir) {
+        match super::git_repo::check_git_remote(&config_dir) {
             Ok(remote) => {
                 let safe_url = crate::git::sanitize_git_url(&remote);
                 eprintln!("{pass} Git remote configured: {}", safe_url);

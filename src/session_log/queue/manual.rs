@@ -1,0 +1,244 @@
+//! `llmenv drain`: the queue drain on demand, with progress on stdout (#4495).
+//!
+//! It takes the same lock as the detached drainer, so the two never run together. It records the
+//! whole queue in one run, because the person who runs it wants an empty queue.
+
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::Context as _;
+
+use super::pending::{Scan, pending_counted};
+use super::{DRAIN_INTERVAL, DRAIN_LOCK, Drained, Recorder, Stopped, drain_reporting};
+use crate::hook_run::checkpoint::Checkpoint;
+use crate::hook_run::session_state::try_lock_state_file;
+use crate::session_log::Failure;
+use crate::session_log::detached::RecordPayload;
+
+/// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
+/// line for each record.
+const PROGRESS_EVERY: usize = 25;
+
+/// The lines for the person who runs the command. A failed write does not stop the drain: the
+/// records matter more than the report. The first write error is kept for the end of the run.
+struct Report<'a> {
+    out: &'a mut dyn Write,
+    error: Option<std::io::Error>,
+}
+
+impl Report<'_> {
+    fn line(&mut self, text: &str) {
+        if self.error.is_none()
+            && let Err(e) = writeln!(self.out, "{text}")
+        {
+            self.error = Some(e);
+        }
+    }
+
+    /// # Errors
+    /// The first write to `out` that failed.
+    fn finish(self) -> anyhow::Result<()> {
+        match self.error {
+            Some(e) => {
+                Err(anyhow::Error::new(e).context("cannot write the drain report to stdout"))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// Drain the whole queue and write progress to `out`. The write pace and the lock are those of the
+/// detached drainer.
+///
+/// A record that fails stops the drain, and the job stays queued until it has failed three times.
+/// A job that fails for the third time is removed with a notice, and the drain goes on.
+///
+/// # Errors
+/// The queue cannot be read, the lock cannot be checked, a record fails, the open write breaker
+/// ends the drain with records queued, or `out` cannot be written. A record that fails stays
+/// queued.
+pub(crate) fn run_on_demand(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
+    let mut recorder = Recorder::new(state_dir)?;
+    run_on_demand_with(
+        state_dir,
+        out,
+        &mut |checkpoint, payload| recorder.record(checkpoint, payload),
+        &mut || std::thread::sleep(DRAIN_INTERVAL),
+    )
+}
+
+/// [`run_on_demand`] with the record and the pause passed in, so a test needs no memory backend
+/// and does not sleep.
+fn run_on_demand_with(
+    state_dir: &Path,
+    out: &mut dyn Write,
+    record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
+    pause: &mut dyn FnMut(),
+) -> anyhow::Result<()> {
+    let mut report = Report { out, error: None };
+    let Some(_lock) = try_lock_state_file(state_dir, DRAIN_LOCK, "transcript queue drain")
+        .map_err(anyhow::Error::msg)
+        .context("checking the drain lock")?
+    else {
+        report.line(
+            "Another drain holds the lock, so this one exits. \
+             Run `llmenv drain` again when that drain ends.",
+        );
+        return report.finish();
+    };
+    let first = pending_counted(state_dir)?;
+    report.line(&format!("Queued records: {}.", first.jobs.len()));
+    let result = drain_reporting(state_dir, usize::MAX, record, pause, &mut |recorded| {
+        if recorded.is_multiple_of(PROGRESS_EVERY) {
+            report.line(&format!("Recorded {recorded} so far."));
+        }
+    });
+    // The queue is read again after the drain. A failed read must not hide the result of the drain.
+    let last = pending_counted(state_dir);
+    let ended = conclude(&mut report, result, last, first.removed);
+    match (ended, report.finish()) {
+        (Ok(()), written) => written,
+        (Err(error), written) => {
+            if let Err(e) = written {
+                tracing::warn!(error = %e, "the drain report was not written");
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Write the closing lines of a drain, and return the error that ended it, if any. Every ending
+/// states what the drain did before it ended.
+///
+/// `last` is the read of the queue after the drain. `unreadable_first` is the count of unreadable
+/// job files that the read before the drain removed.
+fn conclude(
+    report: &mut Report<'_>,
+    result: Result<Drained, Stopped>,
+    last: anyhow::Result<Scan>,
+    unreadable_first: usize,
+) -> anyhow::Result<()> {
+    let (left, stuck_files, unreadable_last, count_error) = match last {
+        Ok(scan) => (Some(scan.jobs.len()), scan.stuck, scan.removed, None),
+        Err(e) => (None, 0, 0, Some(e)),
+    };
+    let unreadable = unreadable_first + unreadable_last;
+    match result {
+        Err(stopped) => {
+            let done = &stopped.done;
+            summarize(
+                report,
+                done,
+                unreadable + done.unreadable,
+                stuck_files,
+                None,
+            );
+            let still = left.map_or_else(
+                || " The queue count is not available. The llmenv log names the cause.".to_string(),
+                |left| format!(" Records still queued: {}.", unrecorded(done, left)),
+            );
+            report.line(&format!("Stopped on an error.{still}{}", waiting(done)));
+            if let Some(e) = count_error {
+                tracing::warn!(error = %e, "the queue cannot be counted after the failed drain");
+            }
+            Err(stopped.failure.error)
+        }
+        Ok(done) => {
+            let unreadable = unreadable + done.unreadable;
+            summarize(report, &done, unreadable, stuck_files, left);
+            if let Some(e) = count_error {
+                report.line("The queue count is not available. The llmenv log names the cause.");
+                return Err(e.context("the queue cannot be counted after the drain"));
+            }
+            match left {
+                Some(left) if left > 0 && done.paused => Err(anyhow::anyhow!(
+                    "memory writes are paused, so {left} records stay queued. Run `llmenv drain` \
+                     again later."
+                )),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+/// The jobs in the queue that no record has settled: the jobs left, less the jobs that a drain
+/// recorded or removed and whose job file stays.
+fn unrecorded(done: &Drained, left: usize) -> usize {
+    left.saturating_sub(done.stuck + done.unremovable)
+}
+
+/// The sentence about the jobs that wait for a record process or for a file removal, or an empty
+/// text when no job waits.
+fn waiting(done: &Drained) -> String {
+    let mut text = String::new();
+    if done.held > 0 {
+        text += &format!(" Held by a running record process: {}.", done.held);
+    }
+    if done.stuck > 0 {
+        text += &format!(
+            " Recorded, but the job file cannot be removed: {}.",
+            done.stuck
+        );
+    }
+    text
+}
+
+/// The lines about what a drain did. `left` is `None` when the drain ended on an error or the
+/// queue cannot be counted.
+fn summarize(
+    report: &mut Report<'_>,
+    done: &Drained,
+    unreadable: usize,
+    stuck_files: usize,
+    left: Option<usize>,
+) {
+    // A record that the server accepted counts as written, whether or not its job file could be
+    // removed.
+    let written = done.recorded + done.stuck;
+    if left == Some(0) && stuck_files == 0 {
+        report.line(&format!("Queue empty. Records written: {written}."));
+    } else {
+        report.line(&format!("Records written: {written}."));
+    }
+    if done.removed > 0 {
+        report.line(&format!(
+            "Records removed with no write: {}. The llmenv log names each one.",
+            done.removed
+        ));
+    }
+    if unreadable > 0 {
+        report.line(&format!(
+            "Job files removed because they cannot be read: {unreadable}. The records are lost."
+        ));
+    }
+    let unremovable = stuck_files + done.unremovable;
+    if unremovable > 0 {
+        report.line(&format!(
+            "Job files that cannot be removed: {unremovable}. Run `llmenv doctor` to check the \
+             state folder."
+        ));
+    }
+    match left {
+        Some(left) if left > 0 && done.paused => report.line(&format!(
+            "Stopped because memory writes are paused. Records still queued: {}.{}",
+            unrecorded(done, left),
+            waiting(done)
+        )),
+        Some(left) if left > 0 => report.line(&format!(
+            "Records still queued: {}.{} Run `llmenv drain` again to record the rest.",
+            unrecorded(done, left),
+            waiting(done)
+        )),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod property_tests;
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod summary_tests;
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests;
