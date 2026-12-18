@@ -82,18 +82,30 @@ impl DroppedJobs {
     }
 
     /// Delete a checkpoint that can never run, and count it for the notice of the pass. The
-    /// reason is a fixed text, so the notice holds no error chain (#3507).
-    pub(crate) fn drop_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
-        self.drop_into(path, checkpoint, reason, false);
+    /// reason is a fixed text, so the notice holds no error chain (#3507). Returns whether the
+    /// file was removed.
+    pub(crate) fn drop_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) -> bool {
+        self.drop_into(path, checkpoint, reason, false)
     }
 
     /// [`Self::drop_job`] for a job that ran and failed until it used its attempts. Its work is
     /// lost, so its notice names a fix (#4217).
-    pub(crate) fn drop_failed_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
-        self.drop_into(path, checkpoint, reason, true);
+    pub(crate) fn drop_failed_job(
+        &mut self,
+        path: &Path,
+        checkpoint: &Checkpoint,
+        reason: &str,
+    ) -> bool {
+        self.drop_into(path, checkpoint, reason, true)
     }
 
-    fn drop_into(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str, failed: bool) {
+    fn drop_into(
+        &mut self,
+        path: &Path,
+        checkpoint: &Checkpoint,
+        reason: &str,
+        failed: bool,
+    ) -> bool {
         let job = path
             .file_name()
             .map_or_else(|| checkpoint.kind.as_str().into(), |n| n.to_string_lossy());
@@ -109,14 +121,18 @@ impl DroppedJobs {
                     format!("removed the unfinished background job {job}, because {reason}"),
                     example,
                 );
+                true
             }
-            Err(e) => self.stuck.add(
-                format!(
-                    "the background job {job} cannot run again, because {reason}, but its \
-                     checkpoint could not be removed: {e:#}"
-                ),
-                example,
-            ),
+            Err(e) => {
+                self.stuck.add(
+                    format!(
+                        "the background job {job} cannot run again, because {reason}, but its \
+                         checkpoint could not be removed: {e:#}"
+                    ),
+                    example,
+                );
+                false
+            }
         }
     }
 }

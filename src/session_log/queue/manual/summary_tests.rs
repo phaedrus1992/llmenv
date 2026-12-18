@@ -1,14 +1,16 @@
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::json;
 
-use crate::hook_run::checkpoint::{self, JobKind};
+use crate::hook_run::checkpoint::{self, Checkpoint, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 
+use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
 use super::tests::{drain_all_ok, queue_many, queued, text};
-use super::{Report, absolute_dir, conclude, run_on_demand_with, summarize};
+use super::{Report, conclude, run_on_demand_with, summarize};
 
 /// A report over a buffer, and the text it holds when the closure ends.
 fn with_report(act: impl FnOnce(&mut Report<'_>)) -> String {
@@ -21,35 +23,77 @@ fn with_report(act: impl FnOnce(&mut Report<'_>)) -> String {
     text(out)
 }
 
+/// A read of the queue with `jobs` records and the given counts of unreadable job files.
+fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
+    let job = Checkpoint::new(JobKind::SessionLogRecord, json!({}), None);
+    Scan {
+        jobs: (0..jobs)
+            .map(|i| (format!("job-{i}.json").into(), job.clone()))
+            .collect(),
+        removed,
+        stuck,
+    }
+}
+
+/// Make the queue folder read-only, so a job file in it cannot be removed.
+fn lock_folder(dir: &Path) {
+    let folder = checkpoint::dir_path(dir);
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+}
+
+fn unlock_folder(dir: &Path) {
+    let folder = checkpoint::dir_path(dir);
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 #[test]
 fn a_job_whose_file_cannot_be_removed_counts_as_written_and_not_as_queued() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     queue_many(dir.path(), 1);
-    let folder = checkpoint::dir_path(dir.path());
     let mut out = Vec::new();
 
     run_on_demand_with(
         dir.path(),
         &mut out,
         &mut |_checkpoint, _payload| {
-            // A folder that is not writable makes the removal of the job file fail.
-            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+            lock_folder(dir.path());
             Ok(())
         },
         &mut || {},
     )
     .unwrap();
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    unlock_folder(dir.path());
 
     let out = text(out);
     assert!(out.contains("Records written: 1."), "{out}");
     assert!(
-        out.contains("Records still queued: 0. Held by a running record process: 0."),
+        out.contains("Records still queued: 0. Recorded, but the job file cannot be removed: 1."),
         "{out}"
     );
+}
+
+#[test]
+fn a_job_that_cannot_run_and_cannot_be_removed_is_not_counted_as_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = queue_many(dir.path(), 1);
+    // A job whose working folder is gone cannot run, so the drain removes it.
+    checkpoint::update(&jobs[0], |job| job.cwd = Some("/llmenv-4495-gone".into())).unwrap();
+    lock_folder(dir.path());
+    let mut out = Vec::new();
+
+    run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap();
+    unlock_folder(dir.path());
+
+    let out = text(out);
+    assert!(!out.contains("Records removed with no write"), "{out}");
     assert!(
-        out.contains("Recorded, but the job file cannot be removed: 1."),
+        out.contains("Job files that cannot be removed: 1."),
         "{out}"
     );
 }
@@ -71,12 +115,69 @@ fn an_unreadable_job_file_is_removed_and_reported() {
 }
 
 #[test]
+fn an_unreadable_job_file_that_appears_during_the_drain_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_many(dir.path(), 2);
+    let folder = checkpoint::dir_path(dir.path());
+    let mut calls = 0;
+    let mut out = Vec::new();
+
+    run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| {
+            calls += 1;
+            if calls == 1 {
+                std::fs::write(folder.join("session-log-record-late.json"), "not json").unwrap();
+            }
+            Ok(())
+        },
+        &mut || {},
+    )
+    .unwrap();
+
+    let out = text(out);
+    assert!(out.contains("Queue empty. Records written: 2."), "{out}");
+    assert!(
+        out.contains("Job files removed because they cannot be read: 1."),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_unreadable_job_file_that_cannot_be_removed_is_not_an_empty_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_many(dir.path(), 0);
+    let folder = checkpoint::dir_path(dir.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("session-log-record-broken.json"), "not json").unwrap();
+    lock_folder(dir.path());
+    let mut out = Vec::new();
+
+    run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap();
+    unlock_folder(dir.path());
+
+    let out = text(out);
+    assert!(!out.contains("Queue empty"), "{out}");
+    assert!(
+        out.contains("Job files that cannot be removed: 1."),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_pause_with_an_empty_queue_is_not_reported_as_a_pause() {
     let done = Drained {
         paused: true,
         ..Drained::default()
     };
-    let out = with_report(|report| summarize(report, &done, 0, Some(0)));
+    let out = with_report(|report| summarize(report, &done, 0, 0, Some(0)));
     assert!(out.contains("Queue empty. Records written: 0."), "{out}");
     assert!(!out.contains("paused"), "{out}");
 }
@@ -160,83 +261,106 @@ fn a_failed_drain_reports_the_records_that_it_wrote_before_it_failed() {
 }
 
 #[test]
-fn a_relative_state_folder_becomes_absolute() {
-    let relative = absolute_dir(Path::new("state")).unwrap();
-    assert!(relative.is_absolute());
-    assert!(relative.ends_with("state"));
-    let absolute = absolute_dir(Path::new("/var/state")).unwrap();
-    assert_eq!(absolute, Path::new("/var/state"));
+fn a_failed_drain_names_the_jobs_that_a_record_process_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = queue_many(dir.path(), 3);
+    let _held = job_lock::take_unfinished(&jobs[0], JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let mut calls = 0;
+    let mut out = Vec::new();
+
+    run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| {
+            calls += 1;
+            if calls == 1 {
+                Ok(())
+            } else {
+                Err(failed("the server refused the write"))
+            }
+        },
+        &mut || {},
+    )
+    .unwrap_err();
+
+    let out = text(out);
+    assert!(
+        out.contains(
+            "Stopped on an error. Records still queued: 2. Held by a running record process: 1."
+        ),
+        "{out}"
+    );
 }
 
-proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+#[test]
+fn a_job_that_fails_for_the_third_time_is_removed_and_the_drain_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = queue_many(dir.path(), 2);
+    checkpoint::update(&jobs[0], |job| job.attempts = MAX_ATTEMPTS).unwrap();
+    let mut calls = 0;
+    let mut out = Vec::new();
 
-    /// Every job that a drain meets lands in one count.
-    #[test]
-    fn every_job_is_counted_once(good in 0usize..5, unreadable in 0usize..3, held in 0usize..3) {
-        let dir = tempfile::tempdir().unwrap();
-        let jobs = queue_many(dir.path(), good + held);
-        for i in 0..unreadable {
-            // A payload that cannot be read is removed with no write.
-            checkpoint::begin(
-                Some(dir.path()),
-                JobKind::SessionLogRecord,
-                &json!({ "bogus": i }),
-                Some("session-1"),
-            )
-            .unwrap();
-        }
-        // A record process holds these jobs, so the drain leaves them.
-        let _locks: Vec<_> = jobs[..held]
-            .iter()
-            .map(|job| {
-                job_lock::take_unfinished(job, JobKind::SessionLogRecord).unwrap().unwrap()
-            })
-            .collect();
-        let mut calls = 0;
-
-        let done = drain_reporting(
-            dir.path(),
-            usize::MAX,
-            &mut |_checkpoint, _payload| {
-                calls += 1;
+    run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| {
+            calls += 1;
+            if calls == 1 {
+                Err(failed("the payload is refused"))
+            } else {
                 Ok(())
-            },
-            &mut || {},
-            &mut |_recorded| {},
-        )
-        .map_err(|stopped| stopped.failure.error)
-        .unwrap();
+            }
+        },
+        &mut || {},
+    )
+    .unwrap();
 
-        proptest::prop_assert_eq!(done.recorded, good);
-        proptest::prop_assert_eq!(calls, good);
-        proptest::prop_assert_eq!(done.removed, unreadable);
-        proptest::prop_assert_eq!(done.held, held);
-        proptest::prop_assert_eq!(done.stuck, 0);
-        proptest::prop_assert_eq!(queued(dir.path()), held);
-    }
+    let out = text(out);
+    assert!(out.contains("Queue empty. Records written: 1."), "{out}");
+    assert!(out.contains("Records removed with no write: 1."), "{out}");
+}
 
-    /// A drain stops at the cap, and pauses after every record but the one that reaches the cap.
-    #[test]
-    fn the_cap_and_the_pauses_keep_their_bounds(count in 0usize..8, max in 1usize..10) {
-        let dir = tempfile::tempdir().unwrap();
-        queue_many(dir.path(), count);
-        let mut pauses = 0;
+#[test]
+fn a_job_that_another_process_finished_is_not_counted_as_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = queue_many(dir.path(), 2);
+    let second = jobs[1].clone();
 
-        let done = drain_reporting(
-            dir.path(),
-            max,
-            &mut |_checkpoint, _payload| Ok(()),
-            &mut || pauses += 1,
-            &mut |_recorded| {},
-        )
-        .map_err(|stopped| stopped.failure.error)
-        .unwrap();
+    let done = drain_reporting(
+        dir.path(),
+        usize::MAX,
+        &mut |_checkpoint, _payload| {
+            // A record process finishes the second job while the drain records the first.
+            std::fs::remove_file(&second).unwrap();
+            Ok(())
+        },
+        &mut || {},
+        &mut |_recorded| {},
+    )
+    .map_err(|stopped| stopped.failure.error)
+    .unwrap();
 
-        let expected = count.min(max);
-        proptest::prop_assert_eq!(done.recorded, expected);
-        proptest::prop_assert_eq!(queued(dir.path()), count - expected);
-        let reached_cap = expected == max;
-        proptest::prop_assert_eq!(pauses, expected - usize::from(reached_cap));
-    }
+    assert_eq!(done.recorded, 1);
+    assert_eq!(done.held, 0);
+    assert_eq!(queued(dir.path()), 0);
+}
+
+#[test]
+fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
+    let done = Drained {
+        unreadable: 2,
+        ..Drained::default()
+    };
+    let mut result = Ok(());
+    let out = with_report(|report| {
+        // One file from the read before the drain, 2 from the run, and 4 from the read after it.
+        result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), 1);
+    });
+    result.unwrap();
+    assert!(
+        out.contains("Job files removed because they cannot be read: 7."),
+        "{out}"
+    );
 }

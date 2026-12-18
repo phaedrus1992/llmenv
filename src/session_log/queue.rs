@@ -24,8 +24,8 @@ mod manual;
 mod pending;
 mod run;
 mod settle;
-pub(crate) use manual::{absolute_dir, run_on_demand};
-use pending::pending_records;
+pub(crate) use manual::run_on_demand;
+use pending::pending_counted;
 use run::{Drained, drain_reporting};
 use settle::{Settled, settle_failure};
 
@@ -35,11 +35,6 @@ const DRAIN_LOCK: &str = "transcript-drain";
 /// The pause between two records, so a drain cannot saturate the one MCP pipe. A turn at the
 /// observed peak sends about five records a second, and the drain holds to the same rate.
 const DRAIN_INTERVAL: Duration = Duration::from_millis(200);
-
-/// Wait [`DRAIN_INTERVAL`]. The detached drain and `llmenv drain` both pace their writes with it.
-fn pause_between_records() {
-    std::thread::sleep(DRAIN_INTERVAL);
-}
 
 /// The most records one drainer writes. The next event that arrives starts another drainer, so a
 /// long backlog is worked in steps and a drain that hangs holds the lock for a bounded time.
@@ -138,7 +133,7 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
                 state_dir,
                 MAX_DRAIN_PER_RUN,
                 &mut |checkpoint, payload| recorder.record(checkpoint, payload),
-                &mut pause_between_records,
+                &mut || std::thread::sleep(DRAIN_INTERVAL),
             )
         });
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {

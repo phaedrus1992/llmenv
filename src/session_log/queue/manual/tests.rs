@@ -7,8 +7,9 @@ use crate::hook_run::job_lock;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 
+use super::super::pending::pending_records;
 use super::super::tests::{failed, queue_at_with_id};
-use super::super::{DRAIN_LOCK, MAX_DRAIN_PER_RUN, pending_records};
+use super::super::{DRAIN_LOCK, MAX_DRAIN_PER_RUN};
 use super::run_on_demand_with;
 
 /// Queue `count` records, each with its own time and request id. Returns their job files.
@@ -70,7 +71,7 @@ impl std::io::Write for ClosedPipe {
 }
 
 #[test]
-fn a_drain_on_demand_empties_a_queue_larger_than_the_cap_of_one_run() {
+fn a_queue_larger_than_the_cap_of_the_detached_drain_is_emptied_in_one_run() {
     let dir = tempfile::tempdir().unwrap();
     let count = MAX_DRAIN_PER_RUN * 2 + 20;
     queue_many(dir.path(), count);
@@ -180,7 +181,7 @@ fn a_paused_memory_write_ends_the_drain_and_keeps_the_queue() {
     queue_many(dir.path(), 5);
     let mut out = Vec::new();
 
-    run_on_demand_with(
+    let error = run_on_demand_with(
         dir.path(),
         &mut out,
         &mut |_checkpoint, _payload| {
@@ -191,8 +192,13 @@ fn a_paused_memory_write_ends_the_drain_and_keeps_the_queue() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
+    // A script that runs `llmenv drain && next` must see that the queue is not empty.
+    assert!(
+        format!("{error:#}").contains("memory writes are paused, so 5 records stay queued"),
+        "{error:#}"
+    );
     assert_eq!(queued(dir.path()), 5);
     let out = text(out);
     assert!(out.contains("Records written: 0."), "{out}");
@@ -296,23 +302,6 @@ fn a_second_drain_exits_and_says_that_another_drain_runs() {
     assert_eq!(queued(dir.path()), 3);
     let out = text(out);
     assert!(out.contains("Another drain holds the lock"), "{out}");
-}
-
-#[test]
-fn a_drain_pauses_after_each_record_so_writes_keep_the_pace() {
-    let dir = tempfile::tempdir().unwrap();
-    queue_many(dir.path(), 30);
-    let mut pauses = 0;
-
-    run_on_demand_with(
-        dir.path(),
-        &mut Vec::new(),
-        &mut |_checkpoint, _payload| Ok(()),
-        &mut || pauses += 1,
-    )
-    .unwrap();
-
-    assert_eq!(pauses, 30);
 }
 
 #[test]

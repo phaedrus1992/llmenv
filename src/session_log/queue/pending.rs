@@ -7,15 +7,23 @@ use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 /// The pending transcript records, in the order they happened. A corrupt job file is removed with
 /// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.
 /// A queue folder that cannot be read is an error, because "no jobs" there would read as success.
+#[cfg(test)]
 pub(super) fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
-    pending_counted(state_dir).map(|(jobs, _removed)| jobs)
+    pending_counted(state_dir).map(|scan| scan.jobs)
 }
 
-/// [`pending_records`], and the count of the job files that this pass removed because they cannot
-/// be read.
-pub(super) fn pending_counted(
-    state_dir: &Path,
-) -> anyhow::Result<(Vec<(PathBuf, Checkpoint)>, usize)> {
+/// What one pass over the queue folder found.
+pub(super) struct Scan {
+    /// The pending records, in the order they happened.
+    pub(super) jobs: Vec<(PathBuf, Checkpoint)>,
+    /// The job files that the pass removed because they cannot be read.
+    pub(super) removed: usize,
+    /// The job files that cannot be read and cannot be removed.
+    pub(super) stuck: usize,
+}
+
+/// [`pending_records`], with the counts of the job files that cannot be read.
+pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
     let dir = checkpoint::dir_path(state_dir);
     let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
     // One notice for each outcome of the pass, not one for each corrupt file (#4226).
@@ -35,11 +43,11 @@ pub(super) fn pending_counted(
             }
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.
-            Entry::Unreadable(path, _reason) if !path.exists() => {}
+            Entry::Unreadable(path, _reason) if matches!(path.try_exists(), Ok(false)) => {}
             Entry::Unreadable(path, reason) => corrupt.drop_file(&path, &reason),
         }
     }
-    let removed_files = corrupt.files_removed;
+    let (removed, stuck) = (corrupt.files_removed, corrupt.files_stuck);
     // A record whose time cannot be read sorts last. It is still recorded, and the file order
     // keeps it stable between two runs.
     jobs.sort_by(|a, b| {
@@ -51,7 +59,11 @@ pub(super) fn pending_counted(
         .into_iter()
         .map(|(_, path, checkpoint)| (path, checkpoint))
         .collect();
-    Ok((jobs, removed_files))
+    Ok(Scan {
+        jobs,
+        removed,
+        stuck,
+    })
 }
 
 /// The one notice for the queued job files that were removed because they cannot be read (#4226).
@@ -86,6 +98,8 @@ struct CorruptJobs {
     stuck: crate::agent_notice::Batch,
     /// The job files that this pass removed.
     files_removed: usize,
+    /// The job files that this pass could not remove.
+    files_stuck: usize,
 }
 
 impl CorruptJobs {
@@ -94,6 +108,7 @@ impl CorruptJobs {
             removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
             stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
             files_removed: 0,
+            files_stuck: 0,
         }
     }
 
@@ -108,13 +123,16 @@ impl CorruptJobs {
                     example,
                 );
             }
-            Err(e) => self.stuck.add(
-                format!(
-                    "the queued session log record {example} cannot be read ({reason}) and its \
-                     job file cannot be removed: {e:#}"
-                ),
-                example,
-            ),
+            Err(e) => {
+                self.files_stuck += 1;
+                self.stuck.add(
+                    format!(
+                        "the queued session log record {example} cannot be read ({reason}) and \
+                         its job file cannot be removed: {e:#}"
+                    ),
+                    example,
+                );
+            }
         }
     }
 }

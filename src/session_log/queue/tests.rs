@@ -11,7 +11,8 @@ use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
     DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
-    pending::event_millis, pending_records, start_drainer_with,
+    pending::{event_millis, pending_records},
+    start_drainer_with,
 };
 
 /// A record call that failed, as `Recorder::record` builds one.
@@ -247,8 +248,7 @@ fn a_running_drainer_keeps_a_second_one_out() {
 #[test]
 fn a_free_lock_starts_one_drainer() {
     let dir = tempfile::tempdir().unwrap();
-    let started = start_drainer_with(dir.path(), || Ok(()));
-    assert!(started);
+    assert!(start_drainer_with(dir.path(), || Ok(())));
 }
 
 #[test]

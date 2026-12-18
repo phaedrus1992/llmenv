@@ -1,11 +1,11 @@
 //! One drain run over the transcript queue (#4035, #4495).
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::{
-    JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_records, settle_failure, state_failure,
+    JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
 };
 use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
 use crate::hook_run::job_lock;
@@ -20,12 +20,18 @@ pub(super) struct Drained {
     /// Jobs removed with no write: they cannot run, their payload cannot be read, or they used
     /// all their attempts.
     pub(super) removed: usize,
+    /// Jobs that belong in the removed count, but whose job file cannot be removed.
+    pub(super) unremovable: usize,
     /// Jobs left alone because a record process of the same job holds the lock.
     pub(super) held: usize,
     /// Jobs whose record the memory server accepted, but whose job file cannot be removed.
     pub(super) stuck: usize,
+    /// Job files that the run removed because they cannot be read.
+    pub(super) unreadable: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
+    /// How many times the run listed the queue folder.
+    pub(super) listings: usize,
 }
 
 /// What one step of a run did.
@@ -42,6 +48,10 @@ enum Step {
 struct Run<'a> {
     state_dir: &'a Path,
     record: &'a mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
+    /// The job files of the last listing that the run has not met, in event order. The run lists
+    /// the folder again only when this is empty, so a queue of thousands is listed twice, not
+    /// once for each job.
+    queue: VecDeque<PathBuf>,
     seen: HashSet<PathBuf>,
     /// The jobs that this run removes give one notice when it ends, not one for each job (#4197).
     dropped: checkpoint::DroppedJobs,
@@ -63,6 +73,7 @@ pub(super) fn drain_reporting(
     let mut run = Run {
         state_dir,
         record,
+        queue: VecDeque::new(),
         seen: HashSet::new(),
         dropped: checkpoint::DroppedJobs::new(),
         done: Drained::default(),
@@ -89,21 +100,51 @@ pub(super) fn drain_reporting(
 }
 
 impl Run<'_> {
+    /// The next job file that this run has not met. A new listing also picks up the events that
+    /// arrived during the run, so this run sends them and does not leave them for the next one.
+    fn next_path(&mut self) -> Result<Option<PathBuf>, Failure> {
+        loop {
+            while let Some(path) = self.queue.pop_front() {
+                if self.seen.insert(path.clone()) {
+                    return Ok(Some(path));
+                }
+            }
+            let scan = pending_counted(self.state_dir).map_err(state_failure)?;
+            self.done.listings += 1;
+            self.done.unreadable += scan.removed;
+            self.queue = scan
+                .jobs
+                .into_iter()
+                .map(|(path, _checkpoint)| path)
+                .filter(|path| !self.seen.contains(path))
+                .collect();
+            if self.queue.is_empty() {
+                return Ok(None);
+            }
+        }
+    }
+
     /// Settle the next job that this run has not met.
     fn step(&mut self) -> Result<Step, Failure> {
-        // List again on each turn: an event that arrives while the drain runs is sent out by
-        // this run, not left for the next one.
-        let Some((path, checkpoint)) = pending_records(self.state_dir)
-            .map_err(state_failure)?
-            .into_iter()
-            .find(|(path, _)| !self.seen.contains(path))
-        else {
+        let Some(path) = self.next_path()? else {
             return Ok(Step::End);
         };
-        self.seen.insert(path.clone());
+        let checkpoint = match checkpoint::load(&path) {
+            Ok(checkpoint) => checkpoint,
+            // Another process finished the job after the listing.
+            Err(_) if matches!(path.try_exists(), Ok(false)) => return Ok(Step::Next),
+            Err(e) => {
+                tracing::error!(file = %path.display(), error = %format!("{e:#}"), "a queued job cannot be read");
+                match checkpoint::complete(&path) {
+                    Ok(()) => self.done.unreadable += 1,
+                    Err(_) => self.done.unremovable += 1,
+                }
+                return Ok(Step::Next);
+            }
+        };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
-            self.dropped.drop_job(&path, &checkpoint, &reason);
-            self.done.removed += 1;
+            let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
+            self.count_removal(removed);
             return Ok(Step::Next);
         }
         // A record child of this checkpoint can run now. It holds the same lock, so this drain
@@ -111,10 +152,23 @@ impl Run<'_> {
         let Some(held) =
             job_lock::take_unfinished(&path, JobKind::SessionLogRecord).map_err(state_failure)?
         else {
-            self.done.held += 1;
+            // The same answer means a held lock, or a job that a record child finished since the
+            // listing. Only the first is a held job.
+            if path.exists() {
+                self.done.held += 1;
+            }
             return Ok(Step::Next);
         };
         self.send(&path, &checkpoint, held)
+    }
+
+    /// Count a job that the run removed with no write, or could not remove.
+    fn count_removal(&mut self, removed: bool) {
+        if removed {
+            self.done.removed += 1;
+        } else {
+            self.done.unremovable += 1;
+        }
     }
 
     /// Record one job that this run holds the lock of.
@@ -127,17 +181,18 @@ impl Run<'_> {
                 // The parse error can quote the queued text, so the reason is fixed and the error
                 // goes to the log (#3507).
                 tracing::error!(error = %e, "a queued record has a payload that cannot be read");
-                self.dropped
-                    .drop_failed_job(path, checkpoint, "its payload cannot be read");
-                self.done.removed += 1;
+                let removed =
+                    self.dropped
+                        .drop_failed_job(path, checkpoint, "its payload cannot be read");
+                self.count_removal(removed);
                 release(held, path);
                 return Ok(Step::Next);
             }
         };
         if let Err(failure) = (self.record)(checkpoint, payload) {
             return match settle_failure(path, checkpoint, failure, &mut self.dropped)? {
-                Settled::Dropped => {
-                    self.done.removed += 1;
+                settled @ (Settled::Dropped | Settled::Stuck) => {
+                    self.count_removal(matches!(settled, Settled::Dropped));
                     release(held, path);
                     Ok(Step::Next)
                 }

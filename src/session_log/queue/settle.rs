@@ -14,6 +14,8 @@ use super::state_failure;
 pub(super) enum Settled {
     /// The job used its attempts and was removed. The drain goes on with the next job.
     Dropped,
+    /// The job used its attempts, but its job file cannot be removed. The drain goes on.
+    Stuck,
     /// The open write breaker skipped the call. The drain ends with no notice, because the breaker
     /// already told the agent, and the job keeps its attempts (#4338).
     Quiet,
@@ -59,7 +61,7 @@ pub(super) fn settle_failure(
         // The drop notice spools to whichever project runs the next hook, so it carries a fixed
         // reason and the chain stays in the log (#3507).
         tracing::error!(error = %cause, "the queued record used all its attempts");
-        dropped.drop_failed_job(
+        let removed = dropped.drop_failed_job(
             path,
             checkpoint,
             &format!(
@@ -67,7 +69,11 @@ pub(super) fn settle_failure(
                 crate::hook_run::checkpoint::MAX_ATTEMPTS
             ),
         );
-        return Ok(Settled::Dropped);
+        return Ok(if removed {
+            Settled::Dropped
+        } else {
+            Settled::Stuck
+        });
     }
     if is_server_slow(&failure.error) {
         tracing::warn!(error = %cause, "the memory server is slow, so the queued record waits");
