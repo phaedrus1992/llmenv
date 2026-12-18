@@ -618,26 +618,30 @@ It waits 200 ms after each record, as the detached drainer does.
 It prints `Queued records: N.` first, then `Recorded X so far.` after every 25 records.
 N is the count at the start. An event that arrives during the run is recorded too.
 
-When the run ends with no failed record, it prints a summary:
+When the run ends, it prints what it did:
 
-- `Queue empty. Records written: N.` when no record stays queued.
-- `Records written: N.` when records stay queued, with the reason:
+- `Queue empty. Records written: N.` when no job stays in the queue. Otherwise `Records written: N.`
+  A record that the server accepted counts as written, even when its job file cannot be removed.
+- `Records removed with no write: N.` when the drain removed jobs that cannot run, jobs with a payload that cannot
+  be read, or jobs that failed three times. The llmenv log names each one.
+- `Job files removed because they cannot be read: N.` when the queue folder held files that are not valid jobs.
+  Their records are lost.
+- When jobs stay in the queue, the reason:
   - `Stopped because memory writes are paused.` when the write breaker is open (see [MCP](mcp.md#write-breaker)).
-  - Otherwise the count of records that a running record process holds, and the count of job files that cannot be
-    removed. Run the command again to record the rest.
-- `Records removed with no write: N.` when the drain removed jobs that cannot run, jobs with a payload that cannot be
-  read, or jobs that failed three times. The llmenv log names each one.
+  - Otherwise the count of records that still wait, the count that a running record process holds, and the count of
+    recorded jobs whose job file cannot be removed. Run the command again to record the rest.
 
-The command stops when a record fails.
-It prints `Stopped on a failed record. Records still queued: N.` and exits non-zero.
+The command stops when a record fails, or when it cannot read or write its state folder.
+It prints `Stopped on an error. Records still queued: N.` and exits non-zero.
 The record stays queued, with every record behind it.
 A record that fails for the third time is removed with a notice, and the drain goes on with the next record.
 A failure from a slow server does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).
 
 One drain runs at a time.
 The detached drainer and `llmenv drain` use the same lock.
-When another drain holds the lock, the command prints
-`Another drain holds the lock, so this one exits.` and exits with 0.
+A hook can start the detached drainer at any event, so the lock can be held when you run the command.
+In that case the command prints `Another drain holds the lock, so this one exits.` and a line that tells you to
+run it again when that drain ends. It exits with 0.
 
 The exit status is 0 when no record failed, so a paused drain and a drain that finds the lock held both exit with 0.
 The exit status is not 0 when a record fails, or when the command cannot write its report to stdout.

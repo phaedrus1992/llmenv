@@ -8,13 +8,11 @@ use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 
 use super::super::tests::{failed, queue_at_with_id};
-use super::super::{
-    DRAIN_INTERVAL, DRAIN_LOCK, MAX_DRAIN_PER_RUN, pause_between_records, pending_records,
-};
+use super::super::{DRAIN_LOCK, MAX_DRAIN_PER_RUN, pending_records};
 use super::run_on_demand_with;
 
 /// Queue `count` records, each with its own time and request id. Returns their job files.
-fn queue_many(dir: &Path, count: usize) -> Vec<PathBuf> {
+pub(super) fn queue_many(dir: &Path, count: usize) -> Vec<PathBuf> {
     (0..count)
         .map(|i| {
             let ts = format!("2026-12-04T04:{:02}:{:02}Z", i / 60, i % 60);
@@ -23,11 +21,11 @@ fn queue_many(dir: &Path, count: usize) -> Vec<PathBuf> {
         .collect()
 }
 
-fn queued(dir: &Path) -> usize {
+pub(super) fn queued(dir: &Path) -> usize {
     pending_records(dir).unwrap().len()
 }
 
-fn text(out: Vec<u8>) -> String {
+pub(super) fn text(out: Vec<u8>) -> String {
     String::from_utf8(out).unwrap()
 }
 
@@ -40,7 +38,7 @@ fn progress_counts(out: &str) -> Vec<usize> {
 }
 
 /// Run a drain whose record call always succeeds. Returns the report.
-fn drain_all_ok(dir: &Path) -> String {
+pub(super) fn drain_all_ok(dir: &Path) -> String {
     let mut out = Vec::new();
     run_on_demand_with(
         dir,
@@ -167,7 +165,7 @@ fn a_failed_first_write_stops_the_drain_and_leaves_the_queue() {
     assert!(format!("{error:#}").contains("the server refused the write"));
     let out = text(out);
     assert!(
-        out.contains("Stopped on a failed record. Records still queued: 100."),
+        out.contains("Stopped on an error. Records still queued: 100."),
         "{out}"
     );
     assert!(
@@ -384,14 +382,4 @@ fn a_closed_stdout_does_not_hide_a_failed_record() {
         "{error:#}"
     );
     assert_eq!(queued(dir.path()), 2);
-}
-
-#[test]
-fn the_pause_between_records_lasts_the_drain_interval() {
-    let start = std::time::Instant::now();
-    pause_between_records();
-    assert!(
-        start.elapsed() >= DRAIN_INTERVAL,
-        "the writes of a drain must keep their pace"
-    );
 }

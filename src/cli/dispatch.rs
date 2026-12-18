@@ -274,14 +274,7 @@ fn run_drain_command() -> anyhow::Result<()> {
 /// The state folder as an absolute path. A drain moves into the working folder of each job, and a
 /// relative `LLMENV_STATE_DIR` would then name another folder.
 fn absolute_state_dir() -> anyhow::Result<PathBuf> {
-    let dir = paths::state_dir()?;
-    std::path::absolute(&dir).map_err(|e| {
-        anyhow::anyhow!(
-            "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
-             absolute path.",
-            dir.display()
-        )
-    })
+    crate::session_log::queue::absolute_dir(&paths::state_dir()?)
 }
 
 /// The detached job that records the queued session-log events (#4035).
