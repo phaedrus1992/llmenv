@@ -35,6 +35,11 @@ const DRAIN_LOCK: &str = "transcript-drain";
 /// observed peak sends about five records a second, and the drain holds to the same rate.
 const DRAIN_INTERVAL: Duration = Duration::from_millis(200);
 
+/// Wait [`DRAIN_INTERVAL`]. The detached drain and `llmenv drain` both pace their writes with it.
+fn pause_between_records() {
+    std::thread::sleep(DRAIN_INTERVAL);
+}
+
 /// The most records one drainer writes. The next event that arrives starts another drainer, so a
 /// long backlog is worked in steps and a drain that hangs holds the lock for a bounded time.
 pub(crate) const MAX_DRAIN_PER_RUN: usize = 50;
@@ -132,7 +137,7 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
                 state_dir,
                 MAX_DRAIN_PER_RUN,
                 &mut |checkpoint, payload| recorder.record(checkpoint, payload),
-                &mut || std::thread::sleep(DRAIN_INTERVAL),
+                &mut pause_between_records,
             )
         });
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
@@ -165,23 +170,40 @@ fn drain_with(
     record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
     pause: &mut dyn FnMut(),
 ) -> Result<usize, Failure> {
-    drain_reporting(state_dir, max, record, pause, &mut |_recorded| Ok(()))
+    drain_reporting(state_dir, max, record, pause, &mut |_recorded| {})
+        .map(|drained| drained.recorded)
 }
 
-/// [`drain_with`] that calls `progress` with the running count after each record. A failed
-/// `progress` call stops the drain.
+/// What one drain run did with the jobs it met.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Drained {
+    /// Records the memory server accepted.
+    recorded: usize,
+    /// Jobs removed with no write: they cannot run, their payload cannot be read, or they used
+    /// all their attempts.
+    removed: usize,
+    /// Jobs left alone because a record process of the same job holds the lock.
+    held: usize,
+    /// Jobs recorded but whose job file cannot be removed.
+    stuck: usize,
+    /// The open write breaker ended the run.
+    paused: bool,
+}
+
+/// [`drain_with`] that calls `progress` with the running count after each record, and returns
+/// what the run did.
 fn drain_reporting(
     state_dir: &Path,
     max: usize,
     record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
     pause: &mut dyn FnMut(),
-    progress: &mut dyn FnMut(usize) -> anyhow::Result<()>,
-) -> Result<usize, Failure> {
+    progress: &mut dyn FnMut(usize),
+) -> Result<Drained, Failure> {
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     // The jobs that this run removes give one notice when it ends, not one for each job (#4197).
     let mut dropped = checkpoint::DroppedJobs::new();
-    let mut recorded = 0;
-    while recorded < max {
+    let mut done = Drained::default();
+    while done.recorded < max {
         // List again on each turn: an event that arrives while the drain runs is sent out by
         // this run, not left for the next one.
         let Some((path, checkpoint)) = pending_records(state_dir)
@@ -194,6 +216,7 @@ fn drain_reporting(
         seen.insert(path.clone());
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             dropped.drop_job(&path, &checkpoint, &reason);
+            done.removed += 1;
             continue;
         }
         // A record child of this checkpoint can run now. It holds the same lock, so this drain
@@ -201,6 +224,7 @@ fn drain_reporting(
         let Some(held) =
             job_lock::take_unfinished(&path, JobKind::SessionLogRecord).map_err(state_failure)?
         else {
+            done.held += 1;
             continue;
         };
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
@@ -212,6 +236,7 @@ fn drain_reporting(
                 // goes to the log (#3507).
                 tracing::error!(error = %e, "a queued record has a payload that cannot be read");
                 dropped.drop_failed_job(&path, &checkpoint, "its payload cannot be read");
+                done.removed += 1;
                 drop(held);
                 job_lock::remove_if_finished(&path);
                 continue;
@@ -220,11 +245,15 @@ fn drain_reporting(
         if let Err(failure) = record(&checkpoint, payload) {
             match settle_failure(&path, &checkpoint, failure, &mut dropped)? {
                 Settled::Dropped => {
+                    done.removed += 1;
                     drop(held);
                     job_lock::remove_if_finished(&path);
                     continue;
                 }
-                Settled::Quiet => break,
+                Settled::Quiet => {
+                    done.paused = true;
+                    break;
+                }
             }
         }
         if let Err(e) = checkpoint::complete(&path) {
@@ -233,17 +262,18 @@ fn drain_reporting(
                 &format!("{JOB_FILE_STUCK_NOTICE} The file is {}.", path.display()),
                 &e,
             );
+            done.stuck += 1;
             continue;
         }
         drop(held);
         job_lock::remove_if_finished(&path);
-        recorded += 1;
-        progress(recorded).map_err(state_failure)?;
-        if recorded < max {
+        done.recorded += 1;
+        progress(done.recorded);
+        if done.recorded < max {
             pause();
         }
     }
-    Ok(recorded)
+    Ok(done)
 }
 
 /// The notice for a drain lock that cannot be checked (#4233). The cause is in the log only.

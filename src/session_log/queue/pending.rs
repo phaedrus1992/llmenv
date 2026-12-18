@@ -90,7 +90,10 @@ impl CorruptJobs {
                 example,
             ),
             Err(e) => self.stuck.add(
-                format!("the queued session log record {example} cannot be read ({reason}) and its job file cannot be removed: {e:#}"),
+                format!(
+                    "the queued session log record {example} cannot be read ({reason}) and its \
+                     job file cannot be removed: {e:#}"
+                ),
                 example,
             ),
         }

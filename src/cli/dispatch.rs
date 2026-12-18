@@ -206,7 +206,7 @@ fn sync_commands(command: Command, use_color: bool, _color: ColorMode) -> anyhow
         Command::Upgrade { check, track } => upgrade::run_upgrade(track, check),
         Command::Clean(args) => clean::run_clean(&args, use_color),
         Command::Prune(args) => clean::run_prune_alias(&args, use_color),
-        Command::Drain => run_drain(),
+        Command::Drain => run_drain_command(),
         Command::Prefill(args) => prefill::run_prefill(&args),
         Command::Permissions { command } => permissions::run_permissions(&command),
         _ => return Ok(Pass),
@@ -266,9 +266,22 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
 }
 
 /// `llmenv drain`: record the queued session-log events now and report progress (#4495).
-fn run_drain() -> anyhow::Result<()> {
-    let state_dir = paths::state_dir()?;
+fn run_drain_command() -> anyhow::Result<()> {
+    let state_dir = absolute_state_dir()?;
     crate::session_log::queue::run_on_demand(&state_dir, &mut std::io::stdout().lock())
+}
+
+/// The state folder as an absolute path. A drain moves into the working folder of each job, and a
+/// relative `LLMENV_STATE_DIR` would then name another folder.
+fn absolute_state_dir() -> anyhow::Result<PathBuf> {
+    let dir = paths::state_dir()?;
+    std::path::absolute(&dir).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
+             absolute path.",
+            dir.display()
+        )
+    })
 }
 
 /// The detached job that records the queued session-log events (#4035).
@@ -281,7 +294,7 @@ fn run_session_log_drain() -> anyhow::Result<()> {
 /// notice from the job reaches the agent (#3398).
 fn checked_state_dir() -> anyhow::Result<PathBuf> {
     checked_checkpoint(None)?;
-    paths::state_dir()
+    absolute_state_dir()
 }
 
 /// The detached job that stores a memory.

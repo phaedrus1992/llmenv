@@ -708,6 +708,7 @@ A queued record or store that fails because the server is slow keeps its attempt
 So a long outage does not drop it after three tries.
 A job that is older than seven days is dropped, with a notice.
 A session start starts the one transcript drain, and it does not start a process for each queued record.
+
 (added in v3.16.0) The command [`llmenv drain`](commands.md#drain) records the whole queue on demand and prints the progress.
 
 (added in v3.15.0) The hook processes of one memory server share one MCP session.

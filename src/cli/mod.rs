@@ -417,8 +417,9 @@ enum Command {
     Clean(clean::CleanArgs),
     /// Record the queued session-log events into ICM now, and report progress
     ///
-    /// Works through the whole queue in event order, at the pace of the detached drainer. Stops at
-    /// the first failed record and leaves it queued. Exits at once when another drain runs.
+    /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
+    /// a record fails, and keeps it queued until it has failed three times. Exits at once, with 0,
+    /// when another drain holds the lock.
     Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
