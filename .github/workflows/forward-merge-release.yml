@@ -193,7 +193,7 @@ jobs:
       # The attribution files conflict on every cascade. regenerate_attribution
       # runs scripts/gen-attribution.sh, which calls cargo-about.
       - name: Install cargo-about
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c  # v2.91.2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c  # v2.91.3
         with:
           tool: cargo-about@0.9.3
 
