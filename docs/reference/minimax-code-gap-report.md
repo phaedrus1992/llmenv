@@ -129,7 +129,7 @@ The rendered Claude Code config of the environment that wrote this report holds:
 
 - 48 hook handlers on 15 events in `settings.json`: 23 are `llmenv` commands (`hook-run`, `tmp-guard`, `config-guard`, `config-context`), and 25 are bundle scripts under `hooks/` (38 scripts on disk), such as `identity-guard.sh`, `bash-command-guard.sh`, `main-guard.sh`, `vault-guard.sh`, and the four `*-budget.sh` checks.
   No handler sets a `timeout`.
-- 9 of those handlers are on events that `mcode` does not have: `Notification`, `PermissionDenied`, `PostModelSwitch`, `PostToolBatch` (two, one of them `clippy-batch.sh`), and `PostToolUseFailure`.
+- 6 of those handlers are on events that `mcode` does not have: `Notification`, `PermissionDenied`, `PostModelSwitch`, `PostToolBatch` (two, one of them `clippy-batch.sh`), and `PostToolUseFailure`.
 - 5 bundle hook scripts read a Claude Code or llmenv environment variable: `identity-guard.sh`, `stealth-mode-check.sh`, `claude-home-check.sh`, `vault-provider.sh`, and `test-hooks.sh`.
 - Permissions: `defaultMode: auto`, 403 allow, 19 ask, and 76 deny rules.
 - `outputStyle: ben`, `statusLine` = `llmenv statusline --color always`, `autoMemoryEnabled: false`, `syncClaudeAiSkills: false`.
