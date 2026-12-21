@@ -1,0 +1,64 @@
+//! The state folder as an absolute path, for a detached job and for the process that spawns it.
+
+use std::path::{Path, PathBuf};
+
+/// `dir` as an absolute path. A detached job moves into the working folder of its project, and a
+/// relative `LLMENV_STATE_DIR` would then name another folder.
+///
+/// # Errors
+/// The working folder cannot be read, so the path cannot be made absolute.
+pub(crate) fn absolute(dir: &Path) -> anyhow::Result<PathBuf> {
+    std::path::absolute(dir).map_err(|e| {
+        anyhow::anyhow!(
+            "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
+             absolute path.",
+            dir.display()
+        )
+    })
+}
+
+/// The state folder, as an absolute path.
+///
+/// # Errors
+/// The state folder cannot be found, or cannot be made absolute.
+pub(crate) fn absolute_state_dir() -> anyhow::Result<PathBuf> {
+    absolute(&crate::paths::state_dir()?)
+}
+
+/// The state folder that the spawner writes checkpoints into. The child checks its `--checkpoint`
+/// path against the absolute folder, so the spawner writes the path in that form. `None` when the
+/// folder is not known, and the loss is named in a notice.
+pub(super) fn spawner_dir(dir: anyhow::Result<PathBuf>) -> Option<PathBuf> {
+    dir.and_then(|dir| absolute(&dir))
+        .inspect_err(|e| {
+            crate::agent_notice::no_state_folder("a detached job runs with no checkpoint", e);
+        })
+        .ok()
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_relative_state_folder_gives_an_absolute_spawner_folder() {
+        let dir = spawner_dir(Ok(PathBuf::from("relative-state"))).unwrap();
+        assert!(dir.is_absolute(), "{}", dir.display());
+        assert_eq!(dir, std::env::current_dir().unwrap().join("relative-state"));
+    }
+
+    #[test]
+    fn an_absolute_state_folder_stays_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            spawner_dir(Ok(tmp.path().to_path_buf())),
+            Some(tmp.path().to_path_buf())
+        );
+    }
+
+    #[test]
+    fn an_unknown_state_folder_gives_no_spawner_folder() {
+        assert_eq!(spawner_dir(Err(anyhow::anyhow!("no HOME"))), None);
+    }
+}

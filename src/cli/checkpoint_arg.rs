@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::paths;
-
 /// The `--checkpoint` path of a detached child, checked to be a checkpoint file under the state
 /// dir (#2396). The child deletes and trusts the file, so it must not take an arbitrary path.
 /// Every detached child calls this first, so it also spools the child's notices for the next
@@ -21,18 +19,7 @@ pub(super) fn checked_checkpoint(path: Option<PathBuf>) -> anyhow::Result<Option
     crate::hook_run::checkpoint::validated_path(&state_dir, &path).map(Some)
 }
 
-/// The state folder as an absolute path. A drain moves into the working folder of each job, and a
-/// relative `LLMENV_STATE_DIR` would then name another folder.
-pub(super) fn absolute_state_dir() -> anyhow::Result<PathBuf> {
-    let dir = paths::state_dir()?;
-    std::path::absolute(&dir).map_err(|e| {
-        anyhow::anyhow!(
-            "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
-             absolute path.",
-            dir.display()
-        )
-    })
-}
+pub(super) use crate::hook_run::checkpoint::state_folder::absolute_state_dir;
 
 /// Read the JSON payload of a detached job from stdin. The parent writes it, so it is not input
 /// from a person.

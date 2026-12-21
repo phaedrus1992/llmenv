@@ -380,11 +380,7 @@ pub(crate) fn spawner_state_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::paths::state_dir()
-        .inspect_err(|e| {
-            crate::agent_notice::no_state_folder("a detached job runs with no checkpoint", e);
-        })
-        .ok()
+    state_folder::spawner_dir(crate::paths::state_dir())
 }
 
 /// Write the checkpoint of a job that is about to spawn, and return its path. `None` when there
@@ -446,6 +442,7 @@ mod inputs;
 mod notices;
 pub(crate) mod replay;
 mod restart;
+pub(crate) mod state_folder;
 mod unrunnable;
 pub(crate) use failure::note_failure;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};
