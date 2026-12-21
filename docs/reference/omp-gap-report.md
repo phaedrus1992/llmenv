@@ -17,7 +17,7 @@ Sources:
 - llmenv: `release/3.x` at `8da973ef`.
   llmenv citations name a file and an identifier, not a line.
 
-Issue: [#4561](https://github.com/phaedrus1992/llmenv/issues/4561) (epic).
+Issue: [#4561](https://github.com/phaedrus1992/llmenv/issues/4561) (epic), children #4576 to #4586.
 Sibling report: [#4560](https://github.com/phaedrus1992/llmenv/issues/4560) (minimax-code).
 
 Each finding carries one of two marks:
@@ -296,5 +296,20 @@ mcode is ahead on running Claude-format plugin hooks with no extra code.
 
 ## 7. Issues
 
-Epic: #4561.
-Child issues are filed after review, one for each item in the llmenv list.
+Epic: [#4561](https://github.com/phaedrus1992/llmenv/issues/4561).
+One child issue for each item of the [llmenv list](#llmenv), all in milestone v4.0.0:
+
+1. [#4576](https://github.com/phaedrus1992/llmenv/issues/4576): render bundles into an omp profile (item 1).
+2. [#4577](https://github.com/phaedrus1992/llmenv/issues/4577): hook bridge extension for llmenv hooks and guards (item 2).
+3. [#4578](https://github.com/phaedrus1992/llmenv/issues/4578): translate permissions and set the approval mode (item 3).
+4. [#4579](https://github.com/phaedrus1992/llmenv/issues/4579): render global instructions where subagents see them (item 4).
+5. [#4580](https://github.com/phaedrus1992/llmenv/issues/4580): translate rules frontmatter to omp rules (item 5).
+6. [#4581](https://github.com/phaedrus1992/llmenv/issues/4581): render the plugin marketplaces and installs (item 6).
+7. [#4582](https://github.com/phaedrus1992/llmenv/issues/4582): map auto mode rules to `toolInterceptor` judge rules (item 7).
+8. [#4583](https://github.com/phaedrus1992/llmenv/issues/4583): keep `~/.agents` skills out of an llmenv profile (item 8).
+9. [#4584](https://github.com/phaedrus1992/llmenv/issues/4584): show `llmenv statusline` through the bridge (item 9).
+10. [#4585](https://github.com/phaedrus1992/llmenv/issues/4585): render the output style (item 10).
+11. [#4586](https://github.com/phaedrus1992/llmenv/issues/4586): translate plugin agent `tools:` lists (item 11).
+
+The [omp list](#omp) and the [plugin list](#plugin) stay in this report.
+Nothing is filed on `can1357/oh-my-pi` or on a plugin repo.
