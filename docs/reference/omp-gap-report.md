@@ -146,7 +146,7 @@ From `$CLAUDE_CONFIG_DIR` of this environment on 2026-12-21:
 - Permissions: 403 allow, 19 ask, 76 deny, `defaultMode: auto`, plus `autoMode` rules.
 - `outputStyle: ben`; `statusLine` is `llmenv statusline --color always`.
 - MCP: `codebase-memory-mcp` (stdio) and `icm` (HTTP).
-- 19 skills in `skills/`, 1 output style, 29 files in `rules/` (164 KB), `CLAUDE.md` of 20,101 bytes.
+- 19 skills in `skills/`, 1 output style, 29 files in `rules/` (110 KB), `CLAUDE.md` of 20,101 bytes.
 
 ### 3.2 Features
 
@@ -261,7 +261,38 @@ Each list is ordered by how much the gap blocks daily use, most first.
 
 ## 6. Comparison with mcode
 
-Waits on the minimax-code report, which is not on `release/3.x` yet (#4560).
+The `mcode 0.9.1` column comes from [minimax-code-gap-report.md](./minimax-code-gap-report.md) (#4560), sections 2 and 3.
+Rows join on the `Item` column of both reports.
+A row marked † has a different name in one report; the omp name is given, and the mcode row is named in the cell.
+
+| Item | mcode 0.9.1 | omp 19.8.6 |
+| --- | --- | --- |
+| Config dir env var (`env_vars`) | `MINIMAX_DATA_DIR` takes a full path and moves config, plugins, and state together. | `OMP_PROFILE` gives a fixed `~/.omp/profiles/<name>/`; `PI_CODING_AGENT_DIR` takes a path but moves the agent dir only. |
+| Activity signal (`is_active`) | A hook sees no `MINIMAX_DATA_DIR`; the engine must come from `--engine`. | A bridge extension sets what the hook sees; `bash` children get `PI_SESSION_ID`. |
+| Instructions file | Global `AGENTS.md`, capped at 32 KiB: a larger file is dropped whole. No `rules/` dir. | `<agent dir>/AGENTS.md` with no size cap in the loader (`oh-my-pi/packages/coding-agent/src/system-prompt.ts:375-408 (v19.8.6)`); a 20 KB file passed whole (run-verified). A file over 32 KiB was not tested. User `rules/` exist but need `alwaysApply` or `description` frontmatter. |
+| Instructions in subagents † (not in the mcode report) | Not tested. | `AGENTS.md` is never passed to a subagent (`withoutAgentsMd`, `oh-my-pi/packages/coding-agent/src/system-prompt.ts:365-368 (v19.8.6)`; run-verified). |
+| `supports_plugins` | Copied plugin dir only; no marketplaces in the public build. | Real marketplaces work through `omp plugin marketplace add`. |
+| Plugin skill names † (mcode: "Claude Code plugin load") | Scoped: `superpowers:brainstorming`. | Not scoped: `brainstorming`. |
+| Plugin `commands/` | Not read. | Load as `<plugin>:<command>` and run. |
+| Plugin `SessionStart` hook | Ran; `additionalContext` reached the model. | Does not run. |
+| Where hooks live | `hooks.json` (MiniMax format) and plugin `hooks/hooks.json` (Claude format, five tools mapped). | Extension modules only; no command hooks. |
+| `hook_json`: handler shape | `type: command`, 10 s cap, fails open on timeout. | No command handler; a bridge extension owns the timeout. |
+| Guard matchers on native tool names † (omp: `hook_events`: matchers) | Claude names for five tools only, and only for an exact input shape. | No names are mapped; a bridge maps omp lower-case names to Claude names. `omp-hooks` already maps `read` to `Read`. |
+| `guard_hooks`: blocking | Exit 2 or `permissionDecision: deny`. | `tool_call` returns `{ block: true }`. |
+| `supported_hook_events` | 11 events; `SessionEnd` did not fire. | No command events; 11 of 15 llmenv events have an extension event, and `session_shutdown` fired. |
+| `settings_permissions` | `permission.json`; `auto` classifier only in the MiniMax cloud. | `tools.approvalMode` (default `yolo`), `bash.patterns`, `toolInterceptor.rules` with a local judge model. |
+| `skill_copy` and skills outside llmenv scope | `~/.agents/skills/` loads whatever `MINIMAX_DATA_DIR` is; a config switch turns a root off. | Same leak: `~/.agents/skills/` loads under a named profile; `disabledProviders` can drop the `agents` provider. |
+| `supports_lsp` | No LSP. | Built in. |
+| `seed`: `statusLine` | `tui.customStatusLine.command` runs a command. | No command segment; an extension calls `ctx.ui.setStatus`. |
+| `.claude.json` MCP servers | `mcp.json`, same shape; stdio verified, HTTP not (host down). | `mcp.json`, same shape; stdio and HTTP both verified. |
+| Agent tool and subagent types | `task` tool; no `fork`. | `task` tool; no `fork`. |
+| Scheduled wake-ups and cron | Cron tools exist behind the `mavis` capability. | No tool; `omp-loop-schedule` gives a user command. |
+| `AskUserQuestion` | `ask_user`, not in `exec`. | `ask`, interactive sessions only. |
+| Output styles | None. | None; `APPEND_SYSTEM.md`. |
+
+Both engines share four gaps: llmenv has no adapter for either, `~/.agents/skills/` leaks into an llmenv environment, no `fork` subagent, and no output-style key.
+omp is ahead on marketplaces, plugin commands, LSP, an HTTP MCP check, and the instruction size.
+mcode is ahead on running Claude-format plugin hooks with no extra code.
 
 ## 7. Issues
 
