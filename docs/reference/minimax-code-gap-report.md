@@ -48,6 +48,11 @@ Each finding carries one of three marks:
 
 These run checks used a local Qwen4 model; the hook, plugin, and config findings do not depend on the model.
 
+Before a first session by hand, set `dataContribution.enabled: false` in `config.yaml`.
+A fresh `config.yaml` has it set to `true`.
+What it sends is not known: 0.9.1 has no public source, and this report did not trace the setting.
+The run checks for this report ran with it on.
+
 ## 2. Adapter checklist
 
 The baseline is the `AgentAdapter` trait in `src/adapter/mod.rs` and the Claude Code adapter in `src/adapter/claude_code/`.
