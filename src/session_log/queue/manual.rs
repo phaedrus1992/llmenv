@@ -14,7 +14,7 @@ use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
-use leftover::leftover;
+use leftover::{Files, leftover};
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
 /// line for each record.
@@ -96,7 +96,7 @@ fn run_on_demand_with(
     });
     // The queue is read again after the drain. A failed read must not hide the result of the drain.
     let last = pending_counted(state_dir);
-    let ended = conclude(&mut report, result, last, first.removed, first.stuck);
+    let ended = conclude(&mut report, result, last, Files::of(&first));
     match (ended, report.finish()) {
         (Ok(()), written) => written,
         (Err(error), written) => {
@@ -111,32 +111,32 @@ fn run_on_demand_with(
 /// Write the closing lines of a drain, and return the error that ended it, if any. Every ending
 /// states what the drain did before it ended.
 ///
-/// `last` is the read of the queue after the drain. `unreadable_first` is the count of unreadable
-/// job files that the read before the drain removed.
+/// `last` is the read of the queue after the drain. `first` holds the counts of the read before
+/// the drain.
 fn conclude(
     report: &mut Report<'_>,
     result: Result<Drained, Stopped>,
     last: anyhow::Result<Scan>,
-    unreadable_first: usize,
-    stuck_first: usize,
+    first: Files,
 ) -> anyhow::Result<()> {
-    // The read after the drain sees a stuck file again, so its count replaces the first count. A
-    // failed read leaves the first count as the best answer.
-    let (left, stuck_files, unreadable_last, count_error) = match last {
-        Ok(scan) => (Some(scan.jobs.len()), scan.stuck, scan.removed, None),
-        Err(e) => (None, stuck_first, 0, Some(e)),
+    // The read after the drain sees a stuck or kept file again, so its counts replace the first
+    // ones. A failed read leaves the first counts as the best answer. A file that the read removed
+    // is lost, and adds to the files that an earlier read removed.
+    let (left, mut files, count_error) = match last {
+        Ok(scan) => {
+            let files = Files {
+                lost: first.lost + scan.removed,
+                ..Files::of(&scan)
+            };
+            (Some(scan.jobs.len()), files, None)
+        }
+        Err(e) => (None, first, Some(e)),
     };
-    let unreadable = unreadable_first + unreadable_last;
     match result {
         Err(stopped) => {
             let done = &stopped.done;
-            summarize(
-                report,
-                done,
-                unreadable + done.unreadable,
-                stuck_files,
-                None,
-            );
+            files.lost += done.unreadable;
+            summarize(report, done, files, None);
             let still = left.map_or_else(
                 || " The queue count is not available. The llmenv log names the cause.".to_string(),
                 |left| format!(" Records still queued: {}.", unrecorded(done, left)),
@@ -150,8 +150,8 @@ fn conclude(
             })
         }
         Ok(done) => {
-            let unreadable = unreadable + done.unreadable;
-            summarize(report, &done, unreadable, stuck_files, left);
+            files.lost += done.unreadable;
+            summarize(report, &done, files, left);
             if let Some(e) = count_error {
                 report.line("The queue count is not available. The llmenv log names the cause.");
                 return Err(e.context("the queue cannot be counted after the drain"));
@@ -161,7 +161,7 @@ fn conclude(
                     "memory writes are paused, so {left} records stay queued. Run `llmenv drain` \
                      again later."
                 )),
-                Some(left) => leftover(&done, unreadable, stuck_files, left).map_or(Ok(()), Err),
+                Some(left) => leftover(&done, files, left).map_or(Ok(()), Err),
                 None => Ok(()),
             }
         }
@@ -192,17 +192,11 @@ fn waiting(done: &Drained) -> String {
 
 /// The lines about what a drain did. `left` is `None` when the drain ended on an error or the
 /// queue cannot be counted.
-fn summarize(
-    report: &mut Report<'_>,
-    done: &Drained,
-    unreadable: usize,
-    stuck_files: usize,
-    left: Option<usize>,
-) {
+fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option<usize>) {
     // A record that the server accepted counts as written, whether or not its job file could be
     // removed.
     let written = done.recorded + done.stuck;
-    if left == Some(0) && stuck_files == 0 {
+    if left == Some(0) && files.stuck == 0 && files.kept == 0 {
         report.line(&format!("Queue empty. Records written: {written}."));
     } else {
         report.line(&format!("Records written: {written}."));
@@ -213,16 +207,24 @@ fn summarize(
             done.removed
         ));
     }
-    if unreadable > 0 {
+    if files.lost > 0 {
         report.line(&format!(
-            "Job files removed because they cannot be read: {unreadable}. The records are lost."
+            "Job files removed because they cannot be read: {}. The records are lost.",
+            files.lost
         ));
     }
-    let unremovable = stuck_files + done.unremovable;
+    let unremovable = files.stuck + done.unremovable;
     if unremovable > 0 {
         report.line(&format!(
             "Job files that cannot be removed: {unremovable}. Run `llmenv doctor` to check the \
              state folder."
+        ));
+    }
+    if files.kept > 0 {
+        report.line(&format!(
+            "Job files that cannot be read now and stay queued: {}. Run `llmenv doctor` to check \
+             the permissions of the state folder.",
+            files.kept
         ));
     }
     match left {

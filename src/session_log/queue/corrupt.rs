@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::pending::is_absent;
 use crate::hook_run::checkpoint;
 
 /// The one notice for the queued job files that were removed because they cannot be read (#4226).
@@ -29,15 +30,28 @@ fn corrupt_stuck_notice(count: usize, example: &str) -> String {
     )
 }
 
+/// The one notice for the queued job files that cannot be read now and stay queued.
+fn kept_notice(count: usize, example: &str) -> String {
+    let files = if count == 1 { "file" } else { "files" };
+    format!(
+        "llmenv: {count} queued session log job {files} cannot be read now, so the {files} stay \
+         queued. The first is {example}, and the llmenv log lists each one. Fix: run `llmenv \
+         doctor` to check the permissions of the state folder."
+    )
+}
+
 /// The job files of one pass that cannot be read. Each outcome gives one notice when the value is
 /// dropped, with the count and the first path. The log keeps each file with its cause.
 pub(super) struct CorruptJobs {
     removed: crate::agent_notice::Batch,
     stuck: crate::agent_notice::Batch,
+    kept: crate::agent_notice::Batch,
     /// The job files that this pass removed.
     pub(super) files_removed: usize,
     /// The job files that this pass could not remove.
     pub(super) files_stuck: usize,
+    /// The job files that this pass could not read and left in the queue.
+    pub(super) files_kept: usize,
 }
 
 impl CorruptJobs {
@@ -45,23 +59,33 @@ impl CorruptJobs {
         Self {
             removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
             stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
+            kept: crate::agent_notice::Batch::new(kept_notice),
             files_removed: 0,
             files_stuck: 0,
+            files_kept: 0,
         }
     }
 
     /// Remove a job file that the listing could not read, when its content is bad. A read that
-    /// failed for another reason leaves the file queued and stops the pass, because the file may
-    /// read on the next try.
-    pub(super) fn settle(&mut self, path: &Path, reason: &str) -> anyhow::Result<()> {
+    /// failed for another reason leaves the file queued and counted, and the pass goes on, so one
+    /// file that never reads does not block the jobs behind it.
+    pub(super) fn settle(&mut self, path: &Path, reason: &str) {
         match checkpoint::load(path) {
             Err(e) if is_corrupt(&e) => {
                 self.drop_file(path, reason);
-                Ok(())
             }
-            Err(e) => Err(read_error(path, &e)),
+            // Another process removed the file after the listing.
+            Err(_) if is_absent(path) => {}
+            Err(e) => {
+                self.files_kept += 1;
+                let example = path.display().to_string();
+                self.kept.add(
+                    format!("the queued session log job {example} cannot be read now: {e:#}"),
+                    example,
+                );
+            }
             // The file reads now, so the next pass lists it as a job.
-            Ok(_) => Ok(()),
+            Ok(_) => {}
         }
     }
 

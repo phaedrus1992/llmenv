@@ -21,6 +21,8 @@ pub(super) struct Scan {
     pub(super) removed: usize,
     /// The job files that cannot be read and cannot be removed.
     pub(super) stuck: usize,
+    /// The job files that cannot be read now, and stay in the queue.
+    pub(super) kept: usize,
 }
 
 /// [`pending_records`], with the counts of the job files that cannot be read.
@@ -45,10 +47,14 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.
             Entry::Unreadable(path, _reason) if is_absent(&path) => {}
-            Entry::Unreadable(path, reason) => corrupt.settle(&path, &reason)?,
+            Entry::Unreadable(path, reason) => corrupt.settle(&path, &reason),
         }
     }
-    let (removed, stuck) = (corrupt.files_removed, corrupt.files_stuck);
+    let (removed, stuck, kept) = (
+        corrupt.files_removed,
+        corrupt.files_stuck,
+        corrupt.files_kept,
+    );
     // A record whose time cannot be read sorts last. It is still recorded, and the file order
     // keeps it stable between two runs.
     jobs.sort_by(|a, b| {
@@ -64,6 +70,7 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
         jobs,
         removed,
         stuck,
+        kept,
     })
 }
 

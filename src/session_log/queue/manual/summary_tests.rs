@@ -9,6 +9,7 @@ use crate::hook_run::job_lock;
 use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
+use super::leftover::Files;
 use super::tests::{drain_unfinished, queue_many, queued, text};
 use super::{Report, conclude, run_on_demand_with, summarize};
 
@@ -32,6 +33,7 @@ fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
             .collect(),
         removed,
         stuck,
+        kept: 0,
     }
 }
 
@@ -177,7 +179,7 @@ fn a_pause_with_an_empty_queue_is_not_reported_as_a_pause() {
         paused: true,
         ..Drained::default()
     };
-    let out = with_report(|report| summarize(report, &done, 0, 0, Some(0)));
+    let out = with_report(|report| summarize(report, &done, Files::default(), Some(0)));
     assert!(out.contains("Queue empty. Records written: 0."), "{out}");
     assert!(!out.contains("paused"), "{out}");
 }
@@ -191,7 +193,12 @@ fn a_failed_count_after_a_drain_still_reports_what_the_drain_did() {
     };
     let mut result = Ok(());
     let out = with_report(|report| {
-        result = conclude(report, Ok(done), Err(anyhow::anyhow!("no folder")), 0, 0);
+        result = conclude(
+            report,
+            Ok(done),
+            Err(anyhow::anyhow!("no folder")),
+            Files::default(),
+        );
     });
 
     assert!(out.contains("Records written: 4."), "{out}");
@@ -219,8 +226,7 @@ fn a_failed_count_after_a_failed_drain_keeps_the_error_of_the_drain() {
             report,
             Err(stopped),
             Err(anyhow::anyhow!("no folder")),
-            0,
-            0,
+            Files::default(),
         );
     });
 
@@ -362,7 +368,11 @@ fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
     let mut result = Ok(());
     let out = with_report(|report| {
         // One file from the read before the drain, 2 from the run, and 4 from the read after it.
-        result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), 1, 0);
+        let first = Files {
+            lost: 1,
+            ..Files::default()
+        };
+        result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), first);
     });
     result.unwrap_err();
     assert!(

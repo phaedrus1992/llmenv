@@ -5,10 +5,10 @@ use std::path::Path;
 
 use super::super::Drained;
 use super::super::Stopped;
-use super::super::corrupt::is_corrupt;
+use super::super::corrupt::{CorruptJobs, is_corrupt};
 use super::super::pending::is_absent;
 use super::super::tests::failed;
-use super::leftover::leftover;
+use super::leftover::{Files, leftover};
 use super::tests::{queue_many, text};
 use super::{Report, conclude, run_on_demand_with};
 
@@ -83,27 +83,36 @@ fn a_job_file_that_cannot_be_read_during_the_run_stays_queued() {
     let kept = jobs[1].exists();
     mode(&jobs[1], 0o600);
 
-    assert!(result.is_err(), "the read error ends the run");
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("cannot read the queued job"), "{error}");
     assert!(kept, "the job file stays in the queue");
 }
 
 #[test]
-fn a_job_file_that_cannot_be_read_at_the_listing_stays_queued() {
+fn a_job_file_that_cannot_be_read_at_the_listing_does_not_block_the_jobs_behind_it() {
     let dir = tempfile::tempdir().unwrap();
     let jobs = queue_many(dir.path(), 2);
     mode(&jobs[0], 0o000);
+    let mut out = Vec::new();
 
     let result = run_on_demand_with(
         dir.path(),
-        &mut Vec::new(),
+        &mut out,
         &mut |_checkpoint, _payload| Ok(()),
         &mut || {},
     );
     let kept = jobs[0].exists();
     mode(&jobs[0], 0o600);
 
-    assert!(result.is_err(), "the read error stops the drain");
+    let out = text(out);
+    assert!(out.contains("Records written: 1."), "{out}");
+    assert!(
+        out.contains("Job files that cannot be read now and stay queued: 1."),
+        "{out}"
+    );
     assert!(kept, "the job file stays in the queue");
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("1 job file cannot be read"), "{error}");
 }
 
 #[test]
@@ -179,8 +188,10 @@ fn a_failed_count_after_a_drain_reports_the_unremovable_files_of_the_first_read(
             report,
             Ok(Drained::default()),
             Err(anyhow::anyhow!("no folder")),
-            0,
-            1,
+            Files {
+                stuck: 1,
+                ..Files::default()
+            },
         )
     });
 
@@ -202,8 +213,7 @@ fn a_failed_count_after_a_failed_drain_is_part_of_the_returned_error() {
             report,
             Err(stopped),
             Err(anyhow::anyhow!("no folder")),
-            0,
-            0,
+            Files::default(),
         )
     });
 
@@ -218,7 +228,7 @@ fn message(error: Option<anyhow::Error>) -> String {
 
 #[test]
 fn a_drain_with_nothing_left_has_no_error() {
-    assert!(leftover(&Drained::default(), 0, 0, 0).is_none());
+    assert!(leftover(&Drained::default(), Files::default(), 0).is_none());
 }
 
 #[test]
@@ -228,7 +238,7 @@ fn records_removed_with_no_write_are_not_work_left() {
         removed: 2,
         ..Drained::default()
     };
-    assert!(leftover(&done, 0, 0, 0).is_none());
+    assert!(leftover(&done, Files::default(), 0).is_none());
 }
 
 #[test]
@@ -237,14 +247,21 @@ fn records_that_stay_queued_are_an_error() {
         held: 2,
         ..Drained::default()
     };
-    let text = message(leftover(&done, 0, 0, 2));
+    let text = message(leftover(&done, Files::default(), 2));
     assert!(text.contains("2 records stay queued"), "{text}");
     assert!(text.contains("Fix:"), "{text}");
 }
 
 #[test]
 fn lost_records_are_an_error() {
-    let text = message(leftover(&Drained::default(), 3, 0, 0));
+    let text = message(leftover(
+        &Drained::default(),
+        Files {
+            lost: 3,
+            ..Files::default()
+        },
+        0,
+    ));
     assert!(text.contains("3 records are lost"), "{text}");
 }
 
@@ -256,7 +273,14 @@ fn job_files_that_cannot_be_removed_are_an_error() {
         ..Drained::default()
     };
     // One stuck job file after a record, one after a removal, and one that cannot be read.
-    let text = message(leftover(&done, 0, 1, 2));
+    let text = message(leftover(
+        &done,
+        Files {
+            stuck: 1,
+            ..Files::default()
+        },
+        2,
+    ));
     assert!(text.contains("3 job files cannot be removed"), "{text}");
     assert!(!text.contains("stay queued"), "{text}");
 }
@@ -280,4 +304,24 @@ fn a_drain_that_removes_an_unreadable_file_exits_with_an_error_and_reports_it() 
     assert!(out.contains("Records written: 1."), "{out}");
     let error = format!("{:#}", result.unwrap_err());
     assert!(error.contains("1 record is lost"), "{error}");
+}
+
+#[test]
+fn a_job_file_that_another_process_removed_is_not_counted_as_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut corrupt = CorruptJobs::new();
+
+    corrupt.settle(
+        &dir.path().join("gone.json"),
+        "the listing could not read it",
+    );
+
+    assert_eq!(
+        (
+            corrupt.files_removed,
+            corrupt.files_stuck,
+            corrupt.files_kept
+        ),
+        (0, 0, 0)
+    );
 }
