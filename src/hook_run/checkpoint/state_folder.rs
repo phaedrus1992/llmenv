@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 ///
 /// # Errors
 /// The working folder cannot be read, so the path cannot be made absolute.
-pub(crate) fn absolute(dir: &Path) -> anyhow::Result<PathBuf> {
+fn absolute(dir: &Path) -> anyhow::Result<PathBuf> {
     std::path::absolute(dir).map_err(|e| {
         anyhow::anyhow!(
             "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
