@@ -626,9 +626,10 @@ It then prints a line for each case that applies:
   A file that fails to read for a passing reason, such as too many open files, is not removed.
 - The job files that cannot be read now, for example because of their permissions. They stay queued, and the drain
   records the other jobs.
-- The job files that cannot be removed. Run `llmenv doctor` to check the state folder.
+- The job files that cannot be removed, whether the job was recorded or not. A recorded job whose file stays counts here,
+  not as a queued record. Run `llmenv doctor` to check the state folder.
 - The jobs that stay queued, with the reason: the write breaker is open (see [MCP](mcp.md#write-breaker)), a running
-  record process holds the job, or the job was recorded but its job file cannot be removed.
+  record process holds the job, or an event arrived after the last read of the queue.
 
 The command stops when a record fails, when it cannot read or write its state folder, or when a job file that it already
 listed fails to read for a passing reason.

@@ -384,5 +384,9 @@ fn a_closed_stdout_does_not_hide_a_failed_record() {
         format!("{error:#}").contains("the server refused the write"),
         "{error:#}"
     );
+    assert!(
+        format!("{error:#}").contains("cannot write the drain report to stdout"),
+        "the failed report is part of the error: {error:#}"
+    );
     assert_eq!(queued(dir.path()), 2);
 }

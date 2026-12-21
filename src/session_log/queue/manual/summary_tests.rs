@@ -54,7 +54,7 @@ fn a_job_whose_file_cannot_be_removed_counts_as_written_and_not_as_queued() {
     queue_many(dir.path(), 1);
     let mut out = Vec::new();
 
-    run_on_demand_with(
+    let error = run_on_demand_with(
         dir.path(),
         &mut out,
         &mut |_checkpoint, _payload| {
@@ -69,7 +69,51 @@ fn a_job_whose_file_cannot_be_removed_counts_as_written_and_not_as_queued() {
     let out = text(out);
     assert!(out.contains("Records written: 1."), "{out}");
     assert!(
-        out.contains("Records still queued: 0. Recorded, but the job file cannot be removed: 1."),
+        out.contains("Job files that cannot be removed: 1."),
+        "{out}"
+    );
+    assert!(!out.contains("Records still queued"), "{out}");
+    let error = format!("{error:#}");
+    assert!(error.contains("1 job file cannot be removed"), "{error}");
+    assert!(!error.contains("stay queued"), "{error}");
+}
+
+#[test]
+fn a_paused_drain_counts_the_queued_records_as_the_report_does() {
+    // One job is recorded and its file stays, so it is a stuck file and not a queued record.
+    let done = Drained {
+        paused: true,
+        stuck: 1,
+        ..Drained::default()
+    };
+    let mut result = Ok(());
+    let out = with_report(|report| {
+        result = conclude(report, Ok(done), Ok(scan(1, 0, 0)), Files::default());
+    });
+
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("1 job file cannot be removed"), "{error}");
+    assert!(!error.contains("stay queued"), "{error}");
+    assert!(!out.contains("Records still queued"), "{out}");
+}
+
+#[test]
+fn an_unreadable_file_that_the_run_could_not_remove_is_counted_when_the_final_read_fails() {
+    let done = Drained {
+        unreadable_stuck: 1,
+        ..Drained::default()
+    };
+    let out = with_report(|report| {
+        let _ = conclude(
+            report,
+            Ok(done),
+            Err(anyhow::anyhow!("no folder")),
+            Files::default(),
+        );
+    });
+
+    assert!(
+        out.contains("Job files that cannot be removed: 1."),
         "{out}"
     );
 }

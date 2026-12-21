@@ -14,7 +14,7 @@ use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
-use leftover::{Files, leftover};
+use leftover::{Files, leftover, unremovable};
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
 /// line for each record.
@@ -99,12 +99,10 @@ fn run_on_demand_with(
     let ended = conclude(&mut report, result, last, Files::of(&first));
     match (ended, report.finish()) {
         (Ok(()), written) => written,
-        (Err(error), written) => {
-            if let Err(e) = written {
-                tracing::warn!(error = %e, "the drain report was not written");
-            }
-            Err(error)
-        }
+        (Err(error), Err(written)) => Err(error.context(format!(
+            "the drain report was also not written: {written:#}"
+        ))),
+        (Err(error), Ok(())) => Err(error),
     }
 }
 
@@ -122,6 +120,10 @@ fn conclude(
     // The read after the drain sees a stuck or kept file again, so its counts replace the first
     // ones. A failed read leaves the first counts as the best answer. A file that the read removed
     // is lost, and adds to the files that an earlier read removed.
+    let ran = match &result {
+        Ok(done) => done,
+        Err(stopped) => &stopped.done,
+    };
     let (left, mut files, count_error) = match last {
         Ok(scan) => {
             let files = Files {
@@ -130,7 +132,15 @@ fn conclude(
             };
             (Some(scan.jobs.len()), files, None)
         }
-        Err(e) => (None, first, Some(e)),
+        // The run met some files that it could not remove, and the read that would count them
+        // again failed, so the run's own count is the best answer.
+        Err(e) => {
+            let files = Files {
+                stuck: first.stuck + ran.unreadable_stuck,
+                ..first
+            };
+            (None, files, Some(e))
+        }
     };
     match result {
         Err(stopped) => {
@@ -152,18 +162,12 @@ fn conclude(
         Ok(done) => {
             files.lost += done.unreadable;
             summarize(report, &done, files, left);
-            if let Some(e) = count_error {
+            let Some(left) = left else {
                 report.line("The queue count is not available. The llmenv log names the cause.");
-                return Err(e.context("the queue cannot be counted after the drain"));
-            }
-            match left {
-                Some(left) if left > 0 && done.paused => Err(anyhow::anyhow!(
-                    "memory writes are paused, so {left} records stay queued. Run `llmenv drain` \
-                     again later."
-                )),
-                Some(left) => leftover(&done, files, left).map_or(Ok(()), Err),
-                None => Ok(()),
-            }
+                let cause = count_error.unwrap_or_else(|| anyhow::anyhow!("no queue count"));
+                return Err(cause.context("the queue cannot be counted after the drain"));
+            };
+            leftover(&done, files, left).map_or(Ok(()), Err)
         }
     }
 }
@@ -174,20 +178,12 @@ fn unrecorded(done: &Drained, left: usize) -> usize {
     left.saturating_sub(done.stuck + done.unremovable)
 }
 
-/// The sentence about the jobs that wait for a record process or for a file removal, or an empty
-/// text when no job waits.
+/// The sentence about the jobs that wait for a record process, or an empty text when no job waits.
 fn waiting(done: &Drained) -> String {
-    let mut text = String::new();
-    if done.held > 0 {
-        text += &format!(" Held by a running record process: {}.", done.held);
+    if done.held == 0 {
+        return String::new();
     }
-    if done.stuck > 0 {
-        text += &format!(
-            " Recorded, but the job file cannot be removed: {}.",
-            done.stuck
-        );
-    }
-    text
+    format!(" Held by a running record process: {}.", done.held)
 }
 
 /// The lines about what a drain did. `left` is `None` when the drain ended on an error or the
@@ -213,7 +209,7 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option
             files.lost
         ));
     }
-    let unremovable = files.stuck + done.unremovable;
+    let unremovable = unremovable(done, files);
     if unremovable > 0 {
         report.line(&format!(
             "Job files that cannot be removed: {unremovable}. Run `llmenv doctor` to check the \
@@ -227,18 +223,17 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option
             files.kept
         ));
     }
-    match left {
-        Some(left) if left > 0 && done.paused => report.line(&format!(
-            "Stopped because memory writes are paused. Records still queued: {}.{}",
-            unrecorded(done, left),
+    let queued = left.map_or(0, |left| unrecorded(done, left));
+    if queued > 0 && done.paused {
+        report.line(&format!(
+            "Stopped because memory writes are paused. Records still queued: {queued}.{}",
             waiting(done)
-        )),
-        Some(left) if left > 0 => report.line(&format!(
-            "Records still queued: {}.{} Run `llmenv drain` again to record the rest.",
-            unrecorded(done, left),
+        ));
+    } else if queued > 0 {
+        report.line(&format!(
+            "Records still queued: {queued}.{} Run `llmenv drain` again to record the rest.",
             waiting(done)
-        )),
-        _ => {}
+        ));
     }
 }
 

@@ -30,6 +30,8 @@ pub(super) struct Drained {
     pub(super) stuck: usize,
     /// Job files that the run removed because they cannot be read.
     pub(super) unreadable: usize,
+    /// Job files that the run could not remove after it found their content bad.
+    pub(super) unreadable_stuck: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
     /// How many times the run listed the queue folder. Only a test reads it.
@@ -178,6 +180,8 @@ impl Run<'_> {
         }
         if self.corrupt.drop_file(path, &format!("{error:#}")) {
             self.done.unreadable += 1;
+        } else {
+            self.done.unreadable_stuck += 1;
         }
         Ok(Step::Next)
     }
