@@ -8,7 +8,7 @@
 Evidence comes from the `v19.8.6` source in the code-explorer cache and from run checks on an installed `omp` 19.8.6 in an isolated profile.
 A per-gap plugin search (Task 4) adds a fourth owner, "plugin", to the gap ranking.
 
-**Tech Stack:** Markdown; TypeScript for the probe extension; `omp` 19.8.6; Homebrew; the nbl-diag `repo-cache.sh` wrapper; `gh`; the npm registry search API.
+**Tech Stack:** Markdown; TypeScript for the probe extension; `omp` 19.8.6; the nbl-diag `repo-cache.sh` wrapper; `gh`; the npm registry search API.
 
 **Spec:** `docs/superpowers/specs/2026-12-21-omp-gap-report-design.md`
 

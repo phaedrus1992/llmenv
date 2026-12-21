@@ -1,6 +1,6 @@
 # Design: oh-my-pi (omp) gap report
 
-Status: approved 2026-12-21, including the Homebrew install of `omp`.
+Status: approved 2026-12-21, including the install of `omp` at `~/.local/bin/omp`.
 
 ## Intent
 
