@@ -191,7 +191,7 @@ Each list starts with the gap that blocks daily use most.
 
 ### mcode
 
-1. **Hook timeout capped at 10 s, default 5 s, with a 15 s budget per event, and a failed guard fails open.** A handler with a larger `timeout` is dropped with no visible error. A guard that times out, is skipped, or fails to run lets the tool run, with only a log line. So does a hook input over 1 MiB, which no adapter change can avoid, and a hook output over 64 KiB. Also an llmenv owner gap (item 4). ([2.2](#22-the-claude-code-adapter-modules))
+1. **Hook timeout capped at 10 s, default 5 s, with a 15 s budget per event, and a failed guard fails open.** A handler with a larger `timeout` is dropped with a `HOOK_SCHEMA_INVALID` diagnostic (`parser.ts:233-237`, v0.8.5) that neither `mcode plugin list` nor `mcode exec` showed (run-verified (0.9.1)); the TUI `/plugins` panel was not checked. A guard that times out, is skipped, or fails to run lets the tool run, with only a log line. So does a hook input over 1 MiB, which no adapter change can avoid, and a hook output over 64 KiB. Also an llmenv owner gap (item 4). ([2.2](#22-the-claude-code-adapter-modules))
 2. **Hook environment is an allowlist with no pass-through.** Also an llmenv owner gap (item 5). ([2.2](#22-the-claude-code-adapter-modules))
 3. **Only five tools can have Claude names in the Claude-compatible adapter, and only for an input with no extra key.** Also an llmenv owner gap (item 2). ([2.2](#22-the-claude-code-adapter-modules))
 4. **Global `AGENTS.md` capped at 32 KiB, and no `rules/` dir.** Also an llmenv owner gap (item 1). ([2.1](#21-the-agentadapter-trait))
