@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use super::corrupt::{CorruptJobs, is_corrupt, read_error};
+use super::corrupt::{CorruptJobs, is_corrupt, is_other_kind, read_error};
 use super::pending::is_absent;
 use super::{
     JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
@@ -172,6 +172,9 @@ impl Run<'_> {
         tracing::error!(file = %path.display(), error = %format!("{error:#}"), "a queued job cannot be read");
         if !is_corrupt(error) {
             return Err(state_failure(read_error(path, error)));
+        }
+        if is_other_kind(path) {
+            return Ok(Step::Next);
         }
         if self.corrupt.drop_file(path, &format!("{error:#}")) {
             self.done.unreadable += 1;
