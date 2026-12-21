@@ -95,7 +95,7 @@ fn run_on_demand_with(
     });
     // The queue is read again after the drain. A failed read must not hide the result of the drain.
     let last = pending_counted(state_dir);
-    let ended = conclude(&mut report, result, last, first.removed);
+    let ended = conclude(&mut report, result, last, first.removed, first.stuck);
     match (ended, report.finish()) {
         (Ok(()), written) => written,
         (Err(error), written) => {
@@ -117,10 +117,13 @@ fn conclude(
     result: Result<Drained, Stopped>,
     last: anyhow::Result<Scan>,
     unreadable_first: usize,
+    stuck_first: usize,
 ) -> anyhow::Result<()> {
+    // The read after the drain sees a stuck file again, so its count replaces the first count. A
+    // failed read leaves the first count as the best answer.
     let (left, stuck_files, unreadable_last, count_error) = match last {
         Ok(scan) => (Some(scan.jobs.len()), scan.stuck, scan.removed, None),
-        Err(e) => (None, 0, 0, Some(e)),
+        Err(e) => (None, stuck_first, 0, Some(e)),
     };
     let unreadable = unreadable_first + unreadable_last;
     match result {
@@ -138,10 +141,12 @@ fn conclude(
                 |left| format!(" Records still queued: {}.", unrecorded(done, left)),
             );
             report.line(&format!("Stopped on an error.{still}{}", waiting(done)));
-            if let Some(e) = count_error {
-                tracing::warn!(error = %e, "the queue cannot be counted after the failed drain");
-            }
-            Err(stopped.failure.error)
+            Err(match count_error {
+                Some(e) => stopped.failure.error.context(format!(
+                    "the queue cannot be counted after the failed drain: {e:#}"
+                )),
+                None => stopped.failure.error,
+            })
         }
         Ok(done) => {
             let unreadable = unreadable + done.unreadable;
@@ -233,6 +238,9 @@ fn summarize(
     }
 }
 
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod accounting_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod property_tests;

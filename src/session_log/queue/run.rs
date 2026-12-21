@@ -4,6 +4,8 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use super::corrupt::{CorruptJobs, is_corrupt, read_error};
+use super::pending::is_absent;
 use super::{
     JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
 };
@@ -55,6 +57,9 @@ struct Run<'a> {
     seen: HashSet<PathBuf>,
     /// The jobs that this run removes give one notice when it ends, not one for each job (#4197).
     dropped: checkpoint::DroppedJobs,
+    /// The job files that this run removed because their content is bad. They give one notice
+    /// when the run ends, as the listing does.
+    corrupt: CorruptJobs,
     done: Drained,
 }
 
@@ -76,6 +81,7 @@ pub(super) fn drain_reporting(
         queue: VecDeque::new(),
         seen: HashSet::new(),
         dropped: checkpoint::DroppedJobs::new(),
+        corrupt: CorruptJobs::new(),
         done: Drained::default(),
     };
     while run.done.recorded < max {
@@ -132,15 +138,8 @@ impl Run<'_> {
         let checkpoint = match checkpoint::load(&path) {
             Ok(checkpoint) => checkpoint,
             // Another process finished the job after the listing.
-            Err(_) if matches!(path.try_exists(), Ok(false)) => return Ok(Step::Next),
-            Err(e) => {
-                tracing::error!(file = %path.display(), error = %format!("{e:#}"), "a queued job cannot be read");
-                match checkpoint::complete(&path) {
-                    Ok(()) => self.done.unreadable += 1,
-                    Err(_) => self.done.unremovable += 1,
-                }
-                return Ok(Step::Next);
-            }
+            Err(_) if is_absent(&path) => return Ok(Step::Next),
+            Err(e) => return self.unreadable(&path, &e),
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
@@ -154,12 +153,26 @@ impl Run<'_> {
         else {
             // The same answer means a held lock, or a job that a record child finished since the
             // listing. Only the first is a held job.
-            if path.exists() {
+            if !is_absent(&path) {
                 self.done.held += 1;
             }
             return Ok(Step::Next);
         };
         self.send(&path, &checkpoint, held)
+    }
+
+    /// A job file that the run cannot load. A file with bad content is removed, with a notice. A
+    /// failed read ends the run and leaves the file queued, because the next run can read it. A
+    /// file that cannot be removed is counted by the read of the queue after the run.
+    fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Result<Step, Failure> {
+        tracing::error!(file = %path.display(), error = %format!("{error:#}"), "a queued job cannot be read");
+        if !is_corrupt(error) {
+            return Err(state_failure(read_error(path, error)));
+        }
+        if self.corrupt.drop_file(path, &format!("{error:#}")) {
+            self.done.unreadable += 1;
+        }
+        Ok(Step::Next)
     }
 
     /// Count a job that the run removed with no write, or could not remove.

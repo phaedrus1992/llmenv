@@ -20,6 +20,7 @@ use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
 use crate::session_log::event::SessionLogEvent;
 
+mod corrupt;
 mod manual;
 mod pending;
 mod run;

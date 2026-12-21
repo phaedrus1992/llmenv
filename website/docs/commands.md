@@ -621,12 +621,16 @@ It then prints a line for each case that applies:
 
 - The jobs that the drain removed with no write: jobs that cannot run, jobs with a payload that cannot be read, and
   jobs that failed three times. The llmenv log names each one.
-- The job files that the drain removed because they cannot be read. Their records are lost.
+- The job files that the drain removed because their content is bad: the file is too large, is not text, or is not
+  JSON. Their records are lost.
+  A file that fails to read for a passing reason, such as too many open files, is not removed (see below).
 - The job files that cannot be removed. Run `llmenv doctor` to check the state folder.
 - The jobs that stay queued, with the reason: the write breaker is open (see [MCP](mcp.md#write-breaker)), a running
   record process holds the job, or the job was recorded but its job file cannot be removed.
 
-The command stops when a record fails, or when it cannot read or write its state folder.
+The command stops when a record fails, when it cannot read or write its state folder, or when a job file fails to read
+for a passing reason.
+A job file that fails to read stays in the queue, and the next run reads it again.
 It prints `Stopped on an error. Records still queued: N.` after the counts above.
 The record stays queued, with every record behind it.
 A record that fails for the third time is removed with a notice, and the drain goes on with the next record.

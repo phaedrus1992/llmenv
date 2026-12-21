@@ -191,7 +191,7 @@ fn a_failed_count_after_a_drain_still_reports_what_the_drain_did() {
     };
     let mut result = Ok(());
     let out = with_report(|report| {
-        result = conclude(report, Ok(done), Err(anyhow::anyhow!("no folder")), 0);
+        result = conclude(report, Ok(done), Err(anyhow::anyhow!("no folder")), 0, 0);
     });
 
     assert!(out.contains("Records written: 4."), "{out}");
@@ -215,7 +215,13 @@ fn a_failed_count_after_a_failed_drain_keeps_the_error_of_the_drain() {
     };
     let mut result = Ok(());
     let out = with_report(|report| {
-        result = conclude(report, Err(stopped), Err(anyhow::anyhow!("no folder")), 0);
+        result = conclude(
+            report,
+            Err(stopped),
+            Err(anyhow::anyhow!("no folder")),
+            0,
+            0,
+        );
     });
 
     assert!(out.contains("Records written: 7."), "{out}");
@@ -356,7 +362,7 @@ fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
     let mut result = Ok(());
     let out = with_report(|report| {
         // One file from the read before the drain, 2 from the run, and 4 from the read after it.
-        result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), 1);
+        result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), 1, 0);
     });
     result.unwrap();
     assert!(
