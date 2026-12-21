@@ -1,10 +1,45 @@
+use std::os::unix::fs::PermissionsExt as _;
+
+use proptest::prelude::{Just, Strategy, prop_oneof};
 use serde_json::json;
 
-use crate::hook_run::checkpoint::{self, JobKind};
+use crate::hook_run::checkpoint::{self, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 
 use super::super::drain_reporting;
+use super::super::tests::failed;
 use super::tests::{drain_all_ok, queue_many, queued};
+use super::unrecorded;
+
+/// How a queued job meets the drain.
+#[derive(Clone, Copy, Debug)]
+enum Fate {
+    /// The record works.
+    Records,
+    /// A record process holds the job.
+    Held,
+    /// The job cannot run, so the drain removes it.
+    Unrunnable,
+    /// The record fails, and it was the last attempt, so the drain removes the job.
+    LastAttempt,
+}
+
+fn fate() -> impl Strategy<Value = Fate> {
+    prop_oneof![
+        Just(Fate::Records),
+        Just(Fate::Held),
+        Just(Fate::Unrunnable),
+        Just(Fate::LastAttempt),
+    ]
+}
+
+fn folder_mode(dir: &std::path::Path, bits: u32) {
+    let folder = checkpoint::dir_path(dir);
+    // A queue with no job has no folder.
+    if let Err(e) = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(bits)) {
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+}
 
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
@@ -52,6 +87,69 @@ proptest::proptest! {
         proptest::prop_assert_eq!(done.held, held);
         proptest::prop_assert_eq!(done.stuck, 0);
         proptest::prop_assert_eq!(queued(dir.path()), held);
+    }
+
+    /// A queue that mixes records that work, held jobs, jobs that cannot run, jobs on their last
+    /// attempt, a failure that stops the run, and a folder that refuses removals: every job file
+    /// is either gone and counted once, or still in the queue.
+    #[test]
+    fn a_mixed_queue_is_counted_without_a_gap(
+        fates in proptest::collection::vec(fate(), 0..7),
+        refuse_at in proptest::option::of(0usize..7),
+        lock_folder in proptest::bool::ANY,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let jobs = queue_many(dir.path(), fates.len());
+        let mut locks = Vec::new();
+        for (job, fate) in jobs.iter().zip(&fates) {
+            match fate {
+                Fate::Records => {}
+                Fate::Held => locks.push(
+                    job_lock::take_unfinished(job, JobKind::SessionLogRecord).unwrap().unwrap(),
+                ),
+                Fate::Unrunnable => {
+                    checkpoint::update(job, |j| j.cwd = Some("/llmenv-4559-gone".into())).unwrap();
+                }
+                Fate::LastAttempt => {
+                    checkpoint::update(job, |j| j.attempts = MAX_ATTEMPTS).unwrap();
+                }
+            }
+        }
+        let mut calls = 0;
+        let mut accepted = 0;
+
+        let result = drain_reporting(
+            dir.path(),
+            usize::MAX,
+            &mut |checkpoint, _payload| {
+                if checkpoint.attempts >= MAX_ATTEMPTS {
+                    return Err(failed("the payload is refused"));
+                }
+                if lock_folder && calls == 0 {
+                    folder_mode(dir.path(), 0o500);
+                }
+                calls += 1;
+                if refuse_at == Some(calls - 1) {
+                    return Err(failed("the server is down"));
+                }
+                accepted += 1;
+                Ok(())
+            },
+            &mut || {},
+            &mut |_recorded| {},
+        );
+        folder_mode(dir.path(), 0o700);
+        let done = match result {
+            Ok(done) => done,
+            Err(stopped) => stopped.done,
+        };
+
+        let left = queued(dir.path());
+        proptest::prop_assert_eq!(fates.len(), done.recorded + done.removed + done.unreadable + left);
+        // Every record that the server accepted counts as recorded, or as stuck when its file stays.
+        proptest::prop_assert_eq!(accepted, done.recorded + done.stuck);
+        proptest::prop_assert!(done.held + done.stuck + done.unremovable <= left);
+        proptest::prop_assert_eq!(unrecorded(&done, left), left - done.stuck - done.unremovable);
     }
 
     /// A drain stops at the cap, and pauses after every record but the one that reaches the cap.

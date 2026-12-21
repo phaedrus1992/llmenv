@@ -32,7 +32,8 @@ pub(super) struct Drained {
     pub(super) unreadable: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
-    /// How many times the run listed the queue folder.
+    /// How many times the run listed the queue folder. Only a test reads it.
+    #[cfg(test)]
     pub(super) listings: usize,
 }
 
@@ -116,7 +117,10 @@ impl Run<'_> {
                 }
             }
             let scan = pending_counted(self.state_dir).map_err(state_failure)?;
-            self.done.listings += 1;
+            #[cfg(test)]
+            {
+                self.done.listings += 1;
+            }
             self.done.unreadable += scan.removed;
             self.queue = scan
                 .jobs

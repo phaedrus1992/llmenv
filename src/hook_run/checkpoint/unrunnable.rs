@@ -84,12 +84,14 @@ impl DroppedJobs {
     /// Delete a checkpoint that can never run, and count it for the notice of the pass. The
     /// reason is a fixed text, so the notice holds no error chain (#3507). Returns whether the
     /// file was removed.
+    #[must_use]
     pub(crate) fn drop_job(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) -> bool {
         self.drop_into(path, checkpoint, reason, false)
     }
 
     /// [`Self::drop_job`] for a job that ran and failed until it used its attempts. Its work is
     /// lost, so its notice names a fix (#4217).
+    #[must_use]
     pub(crate) fn drop_failed_job(
         &mut self,
         path: &Path,
@@ -165,7 +167,7 @@ mod notice_tests {
         let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
         {
             let mut dropped = DroppedJobs::new();
-            dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+            assert!(!dropped.drop_job(&path, &checkpoint, "its working directory is gone"));
         }
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(notices.contains("job-3217-stuck"), "{notices}");
@@ -181,7 +183,7 @@ mod notice_tests {
         let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
         {
             let mut dropped = DroppedJobs::new();
-            dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+            assert!(dropped.drop_job(&path, &checkpoint, "its working directory is gone"));
         }
         assert!(!path.exists());
         let notices = crate::agent_notice::current().unwrap_or_default();
@@ -199,7 +201,7 @@ mod notice_tests {
         let checkpoint = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
         {
             let mut dropped = DroppedJobs::new();
-            dropped.drop_failed_job(&path, &checkpoint, "its record failed three times");
+            assert!(dropped.drop_failed_job(&path, &checkpoint, "its record failed three times"));
         }
         assert!(!path.exists());
         let notices = crate::agent_notice::current().unwrap_or_default();
@@ -225,7 +227,7 @@ mod notice_tests {
                 let path = dir.path().join(format!("job-4197-batch-{n}.json"));
                 std::fs::write(&path, b"{}").expect("test");
                 let checkpoint = Checkpoint::new(JobKind::IcmStore, serde_json::json!({}), None);
-                dropped.drop_job(&path, &checkpoint, "its working directory is gone");
+                assert!(dropped.drop_job(&path, &checkpoint, "its working directory is gone"));
             }
         }
         let notices = crate::agent_notice::current().unwrap_or_default();

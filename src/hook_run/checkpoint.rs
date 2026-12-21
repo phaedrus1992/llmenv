@@ -301,7 +301,8 @@ pub(crate) fn resume_pending(
             continue;
         }
         if let Some(reason) = unrunnable_reason(&checkpoint) {
-            dropped.drop_job(&path, &checkpoint, &reason);
+            // The notice of the pass reports the removal, so this caller keeps no count.
+            let _removed = dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
         if checkpoint.kind == JobKind::SessionLogRecord {
