@@ -52,6 +52,8 @@ Before a first session by hand, set `dataContribution.enabled: false` in `config
 A fresh `config.yaml` has it set to `true`.
 The 0.9.1 `README.md` calls it "Session evaluation data", separate from usage telemetry and "enabled by default" (changelog-only, `README.md:61-62`); it does not say what the data holds, and this report did not trace it.
 The run checks for this report ran with it on.
+That setting does not stop the other uploads that are on by default: client and Runtime metrics, automatic failure reports (including model request failures), evaluation trajectory uploads, and update checks.
+Only `offline: true` in `config.yaml`, or `MCODE_OFFLINE=1`, `MCODE_DISABLE_TELEMETRY=1`, or `DO_NOT_TRACK=1`, stops those (changelog-only, `README.md:43-47` and `CHANGELOG.md` 0.8.8).
 
 ## 2. Adapter checklist
 
