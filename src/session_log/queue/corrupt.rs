@@ -76,7 +76,8 @@ impl CorruptJobs {
                 tracing::debug!(file = %path.display(), "a checkpoint of another job kind stays");
             }
             Err(e) if is_corrupt(&e) => {
-                self.drop_file(path, reason);
+                // The counts and the notice of this value record whether the file is gone.
+                let _removed = self.drop_file(path, reason);
             }
             // Another process removed the file after the listing.
             Err(_) if is_absent(path) => {}
@@ -95,6 +96,7 @@ impl CorruptJobs {
 
     /// Remove a job file that cannot be read, and count it. Its record is lost. Returns whether the
     /// file is gone.
+    #[must_use]
     pub(super) fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
         let example = path.display().to_string();
         match checkpoint::complete(path) {

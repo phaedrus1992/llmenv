@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 
 /// `dir` as an absolute path. A detached job moves into the working folder of its project, and a
-/// relative `LLMENV_STATE_DIR` would then name another folder.
+/// relative `LLMENV_STATE_DIR` would then name another folder. The spawner resolves the path
+/// against its own working folder, where it read the variable, so the spawner and the child name
+/// one folder.
 ///
 /// # Errors
 /// The working folder cannot be read, so the path cannot be made absolute.
