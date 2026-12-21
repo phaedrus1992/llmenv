@@ -31,6 +31,7 @@ Each finding carries one of three marks:
 1. **The user cannot run `mcode` as the daily engine today.**
    llmenv has no `mcode` adapter, so nothing renders the bundles, hooks, skills, or MCP servers into a `MINIMAX_DATA_DIR`.
    The largest blocker after that is the hooks: guards on most tools would be silently off, and slow hooks would be killed (items 2 to 5 of the [llmenv list](#llmenv)).
+   Until the adapter writes `permission.json`, none of the user's 76 deny rules and none of the auto-mode rule text apply in `mcode` (llmenv item 9).
 2. **Much of the Claude Code shape already works (run-verified (0.9.1)).**
    It loads a Claude Code plugin dir as is (skills, agents, hooks, MCP), sends Claude-shaped hook payloads to a Claude-format plugin, blocks a tool on hook exit 2 even inside a `run_code` script, injects `SessionStart` `additionalContext`, reads a project `CLAUDE.md`, and takes the `.claude.json` `mcpServers` shape in `mcp.json`.
 3. **Three hook limits break the user's guards (run-verified (0.9.1)).**
@@ -180,7 +181,7 @@ Each list starts with the gap that blocks daily use most.
 6. **Plugins must be copied, and their commands converted.** With no marketplace in the public build, the adapter must copy each enabled plugin into `$MINIMAX_DATA_DIR/plugins/<name>/` and keep it current. `commands/` files are not read, so the adapter must render them as skills. Also an `mcode` owner gap. ([3.2](#32-features))
 7. **Subagent tool calls carry the child `session_id`.** `hook-run` must link a child id to its parent through `SubagentStart`, or per-session state splits across child sessions. ([3.2](#32-features))
 8. **MCP servers and skills.** Render `mcp.json` from the MCP capabilities, and copy skills into `$MINIMAX_DATA_DIR/skills/`. Both formats already match. ([2.2](#22-the-claude-code-adapter-modules))
-9. **Permissions and mode.** Translate the allow, ask, and deny rules into `permission.json`, and set the permission mode. The rule syntax needs a check against `rule-codec.ts`. ([2.2](#22-the-claude-code-adapter-modules))
+9. **Permissions and mode.** Translate the allow, ask, and deny rules into `permission.json`, and set the permission mode. Until then no deny rule applies. The rule syntax needs a check against `rule-codec.ts`, so it is not known yet which deny rules `mcode` can express. The Claude Code `autoMode` rule text has no counterpart key; the adapter must report that it is dropped, or carry it in the instructions. ([2.2](#22-the-claude-code-adapter-modules))
 10. **Status line and output style.** Map `llmenv statusline` to `tui.customStatusLine.command` with its stdin payload, and render the output style through the existing skill fallback. ([2.2](#22-the-claude-code-adapter-modules), [3.2](#32-features))
 
 ### mcode
@@ -201,7 +202,7 @@ Each list starts with the gap that blocks daily use most.
 
 1. **`AskUserQuestion`:** `ask_user` exists in the interactive TUI. ([3.2](#32-features))
 2. **Scheduled wake-ups:** background `task` and `bash` jobs wake the session; cron needs the `mavis` capability (Bunny). ([3.2](#32-features))
-3. **Auto mode:** `auto` exists and is the default; only the rule text has no home. ([3.2](#32-features))
+3. **Auto mode itself:** `auto` exists and is the default. Its rule text is llmenv item 9. ([3.2](#32-features))
 
 ## 5. Bunny
 
