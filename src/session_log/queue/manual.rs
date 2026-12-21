@@ -191,7 +191,7 @@ fn waiting(done: &Drained) -> String {
 fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option<usize>) {
     // A record that the server accepted counts as written, whether or not its job file could be
     // removed.
-    let written = done.recorded + done.stuck;
+    let written = done.written();
     if left == Some(0) && files.stuck == 0 && files.kept == 0 {
         report.line(&format!("Queue empty. Records written: {written}."));
     } else {

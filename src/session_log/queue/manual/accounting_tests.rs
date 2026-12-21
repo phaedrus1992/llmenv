@@ -3,11 +3,14 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use super::super::Drained;
 use super::super::Stopped;
+use crate::hook_run::checkpoint::JobKind;
+use crate::hook_run::job_lock;
+
 use super::super::corrupt::{CorruptJobs, is_corrupt};
 use super::super::pending::is_absent;
 use super::super::tests::failed;
+use super::super::{Drained, drain_reporting};
 use super::leftover::{Files, leftover};
 use super::tests::{queue_many, text};
 use super::{Report, conclude, run_on_demand_with};
@@ -387,4 +390,49 @@ fn a_job_file_that_becomes_another_job_kind_during_the_run_stays() {
     assert!(jobs[1].exists());
     let out = text(out);
     assert!(!out.contains("lost"), "{out}");
+}
+
+/// Three queued records, a queue folder that refuses removals, and a record call that always works.
+/// Returns the pauses between records, and what the drain did, for a drain that stops at `max`.
+fn drain_with_stuck_files(max: usize) -> (usize, Drained) {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = queue_many(dir.path(), 3);
+    // The lock files exist before the folder is read-only, so only the removal of a job file fails.
+    for job in &jobs {
+        let lock = job_lock::take_unfinished(job, JobKind::SessionLogRecord).unwrap();
+        drop(lock);
+    }
+    let folder = crate::hook_run::checkpoint::dir_path(dir.path());
+    let mut pauses = 0;
+
+    let done = drain_reporting(
+        dir.path(),
+        max,
+        &mut |_checkpoint, _payload| {
+            mode(&folder, 0o500);
+            Ok(())
+        },
+        &mut || pauses += 1,
+        &mut |_written| {},
+    )
+    .map_err(|stopped| stopped.failure.error)
+    .unwrap();
+    mode(&folder, 0o700);
+    (pauses, done)
+}
+
+#[test]
+fn a_record_whose_job_file_stays_is_still_paced() {
+    let (pauses, done) = drain_with_stuck_files(usize::MAX);
+
+    assert_eq!(done.stuck, 3);
+    assert_eq!(pauses, 3, "the server gets a pause after each write");
+}
+
+#[test]
+fn a_record_whose_job_file_stays_counts_toward_the_cap() {
+    let (pauses, done) = drain_with_stuck_files(2);
+
+    assert_eq!(done.stuck, 2, "the cap bounds the writes");
+    assert_eq!(pauses, 1, "no pause follows the write that reaches the cap");
 }

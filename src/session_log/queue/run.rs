@@ -39,11 +39,19 @@ pub(super) struct Drained {
     pub(super) listings: usize,
 }
 
+impl Drained {
+    /// Records that the memory server accepted, whether or not the job file could be removed. The
+    /// cap, the pauses, and the progress lines count these writes.
+    pub(super) fn written(&self) -> usize {
+        self.recorded + self.stuck
+    }
+}
+
 /// What one step of a run did.
 enum Step {
     /// A job was settled with no record, so the run goes on.
     Next,
-    /// A job was recorded.
+    /// A record was written.
     Recorded,
     /// The queue holds no job that this run has not met, or the write breaker is open.
     End,
@@ -87,13 +95,13 @@ pub(super) fn drain_reporting(
         corrupt: CorruptJobs::new(),
         done: Drained::default(),
     };
-    while run.done.recorded < max {
+    while run.done.written() < max {
         match run.step() {
             Ok(Step::End) => break,
             Ok(Step::Next) => {}
             Ok(Step::Recorded) => {
-                progress(run.done.recorded);
-                if run.done.recorded < max {
+                progress(run.done.written());
+                if run.done.written() < max {
                     pause();
                 }
             }
@@ -233,7 +241,7 @@ impl Run<'_> {
                 &e,
             );
             self.done.stuck += 1;
-            return Ok(Step::Next);
+            return Ok(Step::Recorded);
         }
         release(held, path);
         self.done.recorded += 1;
