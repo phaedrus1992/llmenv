@@ -30,12 +30,21 @@ pub(super) fn text(out: Vec<u8>) -> String {
     String::from_utf8(out).unwrap()
 }
 
-/// The counts in the `Recorded N so far.` lines, in order.
-fn progress_counts(out: &str) -> Vec<usize> {
-    out.lines()
-        .filter_map(|line| line.strip_prefix("Recorded ")?.strip_suffix(" so far."))
-        .map(|n| n.parse().unwrap())
-        .collect()
+/// Set the permission bits of a file or a folder.
+pub(super) fn mode(path: &Path, bits: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+}
+
+/// A report over a buffer, and the text it holds when the closure ends.
+pub(super) fn with_report(act: impl FnOnce(&mut super::Report<'_>)) -> String {
+    let mut out = Vec::new();
+    let mut report = super::Report {
+        out: &mut out,
+        error: None,
+    };
+    act(&mut report);
+    text(out)
 }
 
 /// Run a drain whose record call always succeeds. Returns the report.
@@ -137,24 +146,6 @@ fn a_drain_records_the_events_in_the_order_that_they_happened() {
             "2026-12-04T04:00:03Z"
         ]
     );
-}
-
-#[test]
-fn progress_lines_come_every_25_records_and_not_at_the_end() {
-    let dir = tempfile::tempdir().unwrap();
-    queue_many(dir.path(), 120);
-    assert_eq!(
-        progress_counts(&drain_all_ok(dir.path())),
-        [25, 50, 75, 100]
-    );
-
-    let dir = tempfile::tempdir().unwrap();
-    queue_many(dir.path(), 25);
-    assert_eq!(progress_counts(&drain_all_ok(dir.path())), [25]);
-
-    let dir = tempfile::tempdir().unwrap();
-    queue_many(dir.path(), 24);
-    assert!(progress_counts(&drain_all_ok(dir.path())).is_empty());
 }
 
 #[test]

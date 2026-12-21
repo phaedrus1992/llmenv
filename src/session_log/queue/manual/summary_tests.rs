@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::json;
@@ -10,19 +9,8 @@ use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
 use super::leftover::Files;
-use super::tests::{drain_unfinished, queue_many, queued, text};
-use super::{Report, conclude, run_on_demand_with, summarize};
-
-/// A report over a buffer, and the text it holds when the closure ends.
-fn with_report(act: impl FnOnce(&mut Report<'_>)) -> String {
-    let mut out = Vec::new();
-    let mut report = Report {
-        out: &mut out,
-        error: None,
-    };
-    act(&mut report);
-    text(out)
-}
+use super::tests::{drain_unfinished, mode, queue_many, queued, text, with_report};
+use super::{conclude, run_on_demand_with, summarize};
 
 /// A read of the queue with `jobs` records and the given counts of unreadable job files.
 fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
@@ -39,13 +27,11 @@ fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
 
 /// Make the queue folder read-only, so a job file in it cannot be removed.
 fn lock_folder(dir: &Path) {
-    let folder = checkpoint::dir_path(dir);
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    mode(&checkpoint::dir_path(dir), 0o500);
 }
 
 fn unlock_folder(dir: &Path) {
-    let folder = checkpoint::dir_path(dir);
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    mode(&checkpoint::dir_path(dir), 0o700);
 }
 
 #[test]
@@ -284,6 +270,8 @@ fn a_failed_count_after_a_failed_drain_keeps_the_error_of_the_drain() {
         format!("{error:#}").contains("the server refused the write"),
         "{error:#}"
     );
+    // The failed count is part of the error too.
+    assert!(format!("{error:#}").contains("no folder"), "{error:#}");
 }
 
 #[test]

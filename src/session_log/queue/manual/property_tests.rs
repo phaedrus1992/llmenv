@@ -1,5 +1,3 @@
-use std::os::unix::fs::PermissionsExt as _;
-
 use proptest::prelude::{Just, Strategy, prop_oneof};
 use serde_json::json;
 
@@ -10,7 +8,7 @@ use super::super::drain_reporting;
 use super::super::pending::pending_counted;
 use super::super::tests::failed;
 use super::leftover::{Files, leftover};
-use super::tests::{drain_all_ok, queue_many, queued};
+use super::tests::{drain_all_ok, mode, queue_many, queued};
 
 /// How a queued job meets the drain.
 #[derive(Clone, Copy, Debug)]
@@ -40,8 +38,8 @@ fn fate() -> impl Strategy<Value = Fate> {
 fn folder_mode(dir: &std::path::Path, bits: u32) {
     let folder = checkpoint::dir_path(dir);
     // A queue with no job has no folder.
-    if let Err(e) = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(bits)) {
-        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    if matches!(folder.try_exists(), Ok(true)) {
+        mode(&folder, bits);
     }
 }
 
@@ -205,7 +203,7 @@ proptest::proptest! {
 
     /// The progress lines are the multiples of 25 up to the record count, and no other number.
     #[test]
-    fn the_progress_lines_are_the_multiples_of_25(count in 0usize..80) {
+    fn the_progress_lines_are_the_multiples_of_25(count in 0usize..130) {
         let dir = tempfile::tempdir().unwrap();
         queue_many(dir.path(), count);
 

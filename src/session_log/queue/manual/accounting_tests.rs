@@ -1,35 +1,16 @@
 //! The job accounting of a drain when a job file is unreadable (#4558).
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
-use super::super::Stopped;
 use crate::hook_run::checkpoint::JobKind;
 use crate::hook_run::job_lock;
 
 use super::super::corrupt::{CorruptJobs, is_corrupt};
 use super::super::pending::is_absent;
-use super::super::tests::failed;
 use super::super::{Drained, drain_reporting};
 use super::leftover::{Files, leftover};
-use super::tests::{queue_many, text};
-use super::{Report, conclude, run_on_demand_with};
-
-fn mode(path: &Path, bits: u32) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
-}
-
-fn report_of(
-    act: impl FnOnce(&mut Report<'_>) -> anyhow::Result<()>,
-) -> (String, anyhow::Result<()>) {
-    let mut out = Vec::new();
-    let mut report = Report {
-        out: &mut out,
-        error: None,
-    };
-    let result = act(&mut report);
-    (text(out), result)
-}
+use super::tests::{mode, queue_many, text, with_report};
+use super::{conclude, run_on_demand_with};
 
 #[test]
 fn a_read_error_is_not_a_corrupt_file_and_a_bad_content_is() {
@@ -186,8 +167,9 @@ fn an_unreadable_file_that_cannot_be_removed_is_counted_once() {
 
 #[test]
 fn a_failed_count_after_a_drain_reports_the_unremovable_files_of_the_first_read() {
-    let (out, result) = report_of(|report| {
-        conclude(
+    let mut result = Ok(());
+    let out = with_report(|report| {
+        result = conclude(
             report,
             Ok(Drained::default()),
             Err(anyhow::anyhow!("no folder")),
@@ -195,7 +177,7 @@ fn a_failed_count_after_a_drain_reports_the_unremovable_files_of_the_first_read(
                 stuck: 1,
                 ..Files::default()
             },
-        )
+        );
     });
 
     assert!(
@@ -203,26 +185,6 @@ fn a_failed_count_after_a_drain_reports_the_unremovable_files_of_the_first_read(
         "{out}"
     );
     assert!(result.is_err());
-}
-
-#[test]
-fn a_failed_count_after_a_failed_drain_is_part_of_the_returned_error() {
-    let stopped = Stopped {
-        done: Drained::default(),
-        failure: failed("the server refused the write"),
-    };
-    let (_out, result) = report_of(|report| {
-        conclude(
-            report,
-            Err(stopped),
-            Err(anyhow::anyhow!("no folder")),
-            Files::default(),
-        )
-    });
-
-    let error = format!("{:#}", result.unwrap_err());
-    assert!(error.contains("the server refused the write"), "{error}");
-    assert!(error.contains("no folder"), "{error}");
 }
 
 fn message(error: Option<anyhow::Error>) -> String {
