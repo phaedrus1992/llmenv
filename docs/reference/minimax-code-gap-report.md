@@ -171,7 +171,7 @@ Each list starts with the gap that blocks daily use most.
 
 ### llmenv
 
-1. **No `mcode` adapter.** Nothing renders the user's bundles into a `MINIMAX_DATA_DIR`: no `AGENTS.md`, `mcp.json`, `skills/`, or hook plugin. `MINIMAX_DATA_DIR` holds the login and the session database as well as config, so the hashed cache dir cannot simply become the data dir. The global `AGENTS.md` cap of 32 KiB means `CLAUDE.md` plus `rules/` (about 130 KB) must be cut down, or loaded some other way. Also an `mcode` owner gap (the cap). ([2.1](#21-the-agentadapter-trait))
+1. **No `mcode` adapter.** Nothing renders the user's bundles into a `MINIMAX_DATA_DIR`: no `AGENTS.md`, `mcp.json`, `skills/`, or hook plugin. `MINIMAX_DATA_DIR` holds the login and the session database as well as config, so the hashed cache dir cannot simply become the data dir. The global `AGENTS.md` cap of 32 KiB means `CLAUDE.md` plus `rules/` (about 130 KB) must be cut down, or loaded some other way. A fresh `config.yaml` has `dataContribution.enabled: true`, so the rendered `config.yaml` must set it to `false`; what that setting sends to the vendor was not checked. Also an `mcode` owner gap (the cap). ([2.1](#21-the-agentadapter-trait), [2.2](#22-the-claude-code-adapter-modules))
 2. **Guards on tools outside the five mapped names are silently off.** The adapter must rewrite each Claude-name matcher to the native name (`WebFetch` to `web_fetch`, `Grep` to `grep`, and so on), and `hook-run` and the guard scripts must accept native `tool_name` values. Also an `mcode` owner gap (more names in the Claude adapter). ([2.2](#22-the-claude-code-adapter-modules), [3.2](#32-features))
 3. **Hooks need a home.** The adapter must write its hooks as an llmenv-owned Claude-format plugin in `$MINIMAX_DATA_DIR/plugins/`, because the user `hooks.json` gets native payloads. It must drop the five events that `mcode` lacks, with a warning, and set an explicit `timeout` of 10 or less on each handler. ([2.2](#22-the-claude-code-adapter-modules), [2.3](#23-hook-events))
 4. **`hook-run session_start` can exceed the 10 s cap.** It took 59 s with the memory server down. Slow work must move out of the blocking path, or the hook is killed and its context is lost. The same limit applies to every guard: a `PreToolUse` guard that is killed, or that starts after the 15 s event budget is gone, fails open and the tool runs. Also an `mcode` owner gap (the cap). ([2.2](#22-the-claude-code-adapter-modules))
@@ -201,7 +201,6 @@ Each list starts with the gap that blocks daily use most.
 1. **`AskUserQuestion`:** `ask_user` exists in the interactive TUI. ([3.2](#32-features))
 2. **Scheduled wake-ups:** background `task` and `bash` jobs wake the session; cron needs the `mavis` capability (Bunny). ([3.2](#32-features))
 3. **Auto mode:** `auto` exists and is the default; only the rule text has no home. ([3.2](#32-features))
-4. **`dataContribution.enabled: true`** in a fresh `config.yaml`: the user sets it to `false`, or the adapter writes it. ([2.2](#22-the-claude-code-adapter-modules))
 
 ## 5. Bunny
 
