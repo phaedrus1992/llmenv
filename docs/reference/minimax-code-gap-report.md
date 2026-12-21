@@ -52,7 +52,7 @@ Before a first session by hand, set `dataContribution.enabled: false` in `config
 A fresh `config.yaml` has it set to `true`.
 The 0.9.1 `README.md` calls it "Session evaluation data", separate from usage telemetry and "enabled by default" (changelog-only, `README.md:61-62`); it does not say what the data holds, and this report did not trace it.
 The run checks for this report ran with it on.
-That setting does not stop the other uploads that are on by default: client and Runtime metrics, automatic failure reports (including model request failures), evaluation trajectory uploads, and update checks.
+The README lists other uploads that the offline switch stops: client and Runtime metrics, automatic failure reports (including model request failures), evaluation trajectory uploads, and update checks; it does not say whether `dataContribution` covers any of them.
 Only `offline: true` in `config.yaml`, or `MCODE_OFFLINE=1`, `MCODE_DISABLE_TELEMETRY=1`, or `DO_NOT_TRACK=1`, stops those (changelog-only, `README.md:43-47` and `CHANGELOG.md` 0.8.8).
 
 ## 2. Adapter checklist
@@ -124,11 +124,12 @@ A row whose `mcode 0.9.1` cell is not "same" feeds section 4.
 
 Each source-verified row above was checked against the 0.8.6 to 0.9.1 changelog for its feature name.
 No entry changes the hook event list, the handler timeout, the hook environment, the instruction files, the output style, the status line, or LSP.
-Three entries touch rows above:
+Four entries touch rows above:
 
 - 0.9.0 "hardened side-chat confirmation and Hook rewrite guards": this may touch hook rewrites (`updatedInput`); its effect is unknown. The row keeps its mark.
 - 0.9.0 "Workspace `.mcp.json` servers now require per-profile local approval": the MCP row cites it.
 - 0.8.6 "Fixed stdio MCP Servers inheriting local model API keys, cloud credentials and CI tokens": a stdio MCP server that needs such a variable must get it from its `env` block.
+- 0.8.6 "In `auto` permission mode, reading public HTTP(S) addresses no longer raises an approval card every time": this changes the rule path of `auto` before the classifier, not the cloud-only classifier. The auto rows keep their marks.
 
 ## 3. The user's configuration
 
