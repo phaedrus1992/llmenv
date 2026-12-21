@@ -28,6 +28,23 @@ Each finding carries one of three marks:
 
 ## 1. Summary
 
+1. **The user cannot run `mcode` as the daily engine today.**
+   llmenv has no `mcode` adapter, so nothing renders the bundles, hooks, skills, or MCP servers into a `MINIMAX_DATA_DIR`.
+   The largest blocker after that is the hooks: guards on most tools would be silently off, and slow hooks would be killed (items 2 to 5 of the [llmenv list](#llmenv)).
+2. **Much of the Claude Code shape already works (run-verified (0.9.1)).**
+   It loads a Claude Code plugin dir as is (skills, agents, hooks, MCP), sends Claude-shaped hook payloads to a Claude-format plugin, blocks a tool on hook exit 2 even inside a `run_code` script, injects `SessionStart` `additionalContext`, reads a project `CLAUDE.md`, and takes the `.claude.json` `mcpServers` shape in `mcp.json`.
+3. **Three hook limits break the user's guards (run-verified (0.9.1)).**
+   Only `Bash`, `Read`, `Write`, `Edit`, and `Agent` get Claude names, so a `WebFetch` or `Grep` matcher never fires.
+   A handler may wait 10 s at most, and `hook-run session_start` took 59 s here.
+   A hook gets an allowlisted environment, with no `CLAUDE_CONFIG_DIR` and no `LLMENV_*` variable.
+4. **Five llmenv events do not exist in `mcode`, and `SessionEnd` did not fire** (`Notification`, `PostToolUseFailure`, `PostToolBatch`, `PermissionDenied`, `PostModelSwitch`).
+5. **The user's instructions do not fit.**
+   The global `AGENTS.md` is capped at 32 KiB (source-verified (v0.8.5)), and the user's `CLAUDE.md` plus `rules/` is about 130 KB.
+6. **Plugins load only from a local copy.**
+   The public build has no marketplaces, and plugin `commands/` are not read (run-verified (0.9.1)).
+
+These run checks used a local Qwen4 model; the hook, plugin, and config findings do not depend on the model.
+
 ## 2. Adapter checklist
 
 The baseline is the `AgentAdapter` trait in `src/adapter/mod.rs` and the Claude Code adapter in `src/adapter/claude_code/`.
@@ -147,6 +164,58 @@ The rendered Claude Code config of the environment that wrote this report holds:
 
 ## 4. Gaps by owner
 
+Owners: **llmenv** (the adapter can map it), **mcode** (only an upstream change closes it), and **none** (the user can work without it).
+A gap with two owners is in both lists, with a note.
+Each list starts with the gap that blocks daily use most.
+
+### llmenv
+
+1. **No `mcode` adapter.** Nothing renders the user's bundles into a `MINIMAX_DATA_DIR`: no `AGENTS.md`, `mcp.json`, `skills/`, or hook plugin. `MINIMAX_DATA_DIR` holds the login and the session database as well as config, so the hashed cache dir cannot simply become the data dir. The global `AGENTS.md` cap of 32 KiB means `CLAUDE.md` plus `rules/` (about 130 KB) must be cut down, or loaded some other way. Also an `mcode` owner gap (the cap). ([2.1](#21-the-agentadapter-trait))
+2. **Guards on tools outside the five mapped names are silently off.** The adapter must rewrite each Claude-name matcher to the native name (`WebFetch` to `web_fetch`, `Grep` to `grep`, and so on), and `hook-run` and the guard scripts must accept native `tool_name` values. Also an `mcode` owner gap (more names in the Claude adapter). ([2.2](#22-the-claude-code-adapter-modules), [3.2](#32-features))
+3. **Hooks need a home.** The adapter must write its hooks as an llmenv-owned Claude-format plugin in `$MINIMAX_DATA_DIR/plugins/`, because the user `hooks.json` gets native payloads. It must drop the five events that `mcode` lacks, with a warning, and set an explicit `timeout` of 10 or less on each handler. ([2.2](#22-the-claude-code-adapter-modules), [2.3](#23-hook-events))
+4. **`hook-run session_start` can exceed the 10 s cap.** It took 59 s with the memory server down. Slow work must move out of the blocking path, or the hook is killed and its context is lost. Also an `mcode` owner gap (the cap). ([2.2](#22-the-claude-code-adapter-modules))
+5. **Hook commands that need an environment variable get none.** The adapter must put each value that a hook needs (the config dir, the engine) on the command line, because `mcode` passes an allowlist only. `config-guard` and five bundle scripts read such a variable today. Also an `mcode` owner gap (no pass-through option). ([2.2](#22-the-claude-code-adapter-modules), [3.2](#32-features))
+6. **Plugins must be copied, and their commands converted.** With no marketplace in the public build, the adapter must copy each enabled plugin into `$MINIMAX_DATA_DIR/plugins/<name>/` and keep it current. `commands/` files are not read, so the adapter must render them as skills. Also an `mcode` owner gap. ([3.2](#32-features))
+7. **Subagent tool calls carry the child `session_id`.** `hook-run` must link a child id to its parent through `SubagentStart`, or per-session state splits across child sessions. ([3.2](#32-features))
+8. **MCP servers and skills.** Render `mcp.json` from the MCP capabilities, and copy skills into `$MINIMAX_DATA_DIR/skills/`. Both formats already match. ([2.2](#22-the-claude-code-adapter-modules))
+9. **Permissions and mode.** Translate the allow, ask, and deny rules into `permission.json`, and set the permission mode. The rule syntax needs a check against `rule-codec.ts`. ([2.2](#22-the-claude-code-adapter-modules))
+10. **Status line and output style.** Map `llmenv statusline` to `tui.customStatusLine.command` with its stdin payload, and render the output style through the existing skill fallback. ([2.2](#22-the-claude-code-adapter-modules), [3.2](#32-features))
+
+### mcode
+
+1. **Hook timeout capped at 10 s, default 5 s.** A handler with a larger `timeout` is dropped with no visible error. Also an llmenv owner gap (item 4). ([2.2](#22-the-claude-code-adapter-modules))
+2. **Hook environment is an allowlist with no pass-through.** Also an llmenv owner gap (item 5). ([2.2](#22-the-claude-code-adapter-modules))
+3. **Only five tools have Claude names in the Claude-compatible adapter.** Also an llmenv owner gap (item 2). ([2.2](#22-the-claude-code-adapter-modules))
+4. **Global `AGENTS.md` capped at 32 KiB, and no `rules/` dir.** Also an llmenv owner gap (item 1). ([2.1](#21-the-agentadapter-trait))
+5. **No plugin marketplaces in the public build, and `commands/` not read.** Also an llmenv owner gap (item 6). ([3.2](#32-features))
+6. **Five events missing:** `Notification`, `PostToolUseFailure`, `PostToolBatch`, `PermissionDenied`, `PostModelSwitch`. ([2.3](#23-hook-events))
+7. **`SessionEnd` did not fire** at the end of `mcode exec` or on TUI exit, and no `SessionStart` fired after a manual `/compact`. llmenv session-end work, such as the session log flush, does not run. ([2.3](#23-hook-events))
+8. **`~/.agents/skills/` loads in every session**, outside `MINIMAX_DATA_DIR`, so llmenv scope rules cannot hide a skill there. ([3.2](#32-features))
+9. **No `PostToolUse` for `run_code` or for a blocked tool.** ([2.3](#23-hook-events))
+10. **A plugin agent that does not parse is skipped with no visible error.** ([3.2](#32-features))
+11. **No output styles, no LSP, and no `fork` subagent type.** The user can work without these. ([2.1](#21-the-agentadapter-trait), [3.2](#32-features))
+
+### none
+
+1. **`AskUserQuestion`:** `ask_user` exists in the interactive TUI. ([3.2](#32-features))
+2. **Scheduled wake-ups:** background `task` and `bash` jobs wake the session; cron needs the `mavis` capability (Bunny). ([3.2](#32-features))
+3. **Auto mode:** `auto` exists and is the default; only the rule text has no home. ([3.2](#32-features))
+4. **`dataContribution.enabled: true`** in a fresh `config.yaml`: the user sets it to `false`, or the adapter writes it. ([2.2](#22-the-claude-code-adapter-modules))
+
 ## 5. Bunny
+
+Bunny is a coordinator mode, started with `mcode --bunny`.
+It ran with the custom provider: the status line showed `bunny`, `Main`, and `Auto` (run-verified (0.9.1)).
+Its parts, from `minimax-code/packages/local-runtime-v2/` (v0.8.5) unless marked:
+
+- **Work items (assignments).** The main conversation dispatches each task as an assignment to its own child session (`assignment_create`, `assignment_send`), then waits for the task to report back (`assets/agents/bunny/system-prompt.md:120-175`). This overlaps the user's `coordinator` bundle, which launches worker sessions from briefs. It does not stand in for a section 3 gap: the Agent tool gap is already closed by `task`.
+- **Working state across compaction.** A `working_state` ledger of corrections, constraints, open questions, and context gaps is kept in the database and injected each turn; the compactor writes deltas to it, and closed entries stay visible for 7 days (`src/service/working-state/contracts.ts:5-24`, `compactor-delta.ts`). This overlaps `llmenv task` (durable, file-based progress) and ICM memory. It is in-database, so neither llmenv nor ICM can read it.
+- **Cron wake-ups.** `cron_create`, `cron_read`, `cron_update`, `cron_delete`, and `self_reminder` (`packages/agent-tools/src/cron/tool-defs.ts:7-24`). A cron run is a system event, not new user approval (`system-prompt.md:157-158`). This is the only `mcode` counterpart of `ScheduleWakeup` and `CronCreate`, and it needs Bunny or the `mavis` capability.
+- **Helper agents.** A `verifier` and other helpers run as background subagents. Since 0.9.1, a `verifier` launched from the main conversation always runs in the background (changelog-only).
+- **Verdict gate.** A `<verdict-notice>` makes the coordinator review a result before it reports it (`system-prompt.md:156,357-359`). The `coordinator` bundle has no automatic gate of this kind; its rules ask the coordinator to check results.
+- **Restart.** Since 0.8.9, unfinished Bunny tasks resume after a Runtime restart (changelog-only).
+
+Bunny stands in for one section 3 gap only: cron wake-ups.
+It does not replace the `coordinator` bundle for this user, because its state lives in the `mcode` database, and the bundle depends on GitHub, herdr, and file-based briefs.
 
 ## 6. Issues
