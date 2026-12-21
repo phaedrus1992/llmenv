@@ -50,7 +50,7 @@ These run checks used a local Qwen4 model; the hook, plugin, and config findings
 
 Before a first session by hand, set `dataContribution.enabled: false` in `config.yaml`.
 A fresh `config.yaml` has it set to `true`.
-What it sends is not known: 0.9.1 has no public source, and this report did not trace the setting.
+The 0.9.1 `README.md` calls it "Session evaluation data", separate from usage telemetry and "enabled by default" (changelog-only, `README.md:61-62`); it does not say what the data holds, and this report did not trace it.
 The run checks for this report ran with it on.
 
 ## 2. Adapter checklist
