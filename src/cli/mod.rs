@@ -418,8 +418,9 @@ enum Command {
     /// Record the queued session-log events into ICM now, and report progress
     ///
     /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
-    /// a record fails, and exits with an error. Exits with an error when the write breaker leaves
-    /// records queued. Exits at once, with 0, when another drain holds the lock.
+    /// a record fails, and exits with an error. Exits with an error when records stay queued,
+    /// records are lost, or job files cannot be removed. Exits at once, with 0, when another drain
+    /// holds the lock.
     Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),

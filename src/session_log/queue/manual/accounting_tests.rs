@@ -8,6 +8,7 @@ use super::super::Stopped;
 use super::super::corrupt::is_corrupt;
 use super::super::pending::is_absent;
 use super::super::tests::failed;
+use super::leftover::leftover;
 use super::tests::{queue_many, text};
 use super::{Report, conclude, run_on_demand_with};
 
@@ -125,7 +126,7 @@ fn an_unreadable_job_file_that_the_run_removes_gives_a_notice() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     let notices = crate::agent_notice::current().unwrap_or_default();
     let ours: Vec<&str> = notices
@@ -162,7 +163,7 @@ fn an_unreadable_file_that_cannot_be_removed_is_counted_once() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     let out = text(out);
     assert!(
@@ -209,4 +210,74 @@ fn a_failed_count_after_a_failed_drain_is_part_of_the_returned_error() {
     let error = format!("{:#}", result.unwrap_err());
     assert!(error.contains("the server refused the write"), "{error}");
     assert!(error.contains("no folder"), "{error}");
+}
+
+fn message(error: Option<anyhow::Error>) -> String {
+    format!("{:#}", error.unwrap())
+}
+
+#[test]
+fn a_drain_with_nothing_left_has_no_error() {
+    assert!(leftover(&Drained::default(), 0, 0, 0).is_none());
+}
+
+#[test]
+fn records_removed_with_no_write_are_not_work_left() {
+    let done = Drained {
+        recorded: 3,
+        removed: 2,
+        ..Drained::default()
+    };
+    assert!(leftover(&done, 0, 0, 0).is_none());
+}
+
+#[test]
+fn records_that_stay_queued_are_an_error() {
+    let done = Drained {
+        held: 2,
+        ..Drained::default()
+    };
+    let text = message(leftover(&done, 0, 0, 2));
+    assert!(text.contains("2 records stay queued"), "{text}");
+    assert!(text.contains("Fix:"), "{text}");
+}
+
+#[test]
+fn lost_records_are_an_error() {
+    let text = message(leftover(&Drained::default(), 3, 0, 0));
+    assert!(text.contains("3 records are lost"), "{text}");
+}
+
+#[test]
+fn job_files_that_cannot_be_removed_are_an_error() {
+    let done = Drained {
+        stuck: 1,
+        unremovable: 1,
+        ..Drained::default()
+    };
+    // One stuck job file after a record, one after a removal, and one that cannot be read.
+    let text = message(leftover(&done, 0, 1, 2));
+    assert!(text.contains("3 job files cannot be removed"), "{text}");
+    assert!(!text.contains("stay queued"), "{text}");
+}
+
+#[test]
+fn a_drain_that_removes_an_unreadable_file_exits_with_an_error_and_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    queue_many(dir.path(), 1);
+    let folder = crate::hook_run::checkpoint::dir_path(dir.path());
+    std::fs::write(folder.join("session-log-record-broken.json"), "not json").unwrap();
+    let mut out = Vec::new();
+
+    let result = run_on_demand_with(
+        dir.path(),
+        &mut out,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    );
+
+    let out = text(out);
+    assert!(out.contains("Records written: 1."), "{out}");
+    let error = format!("{:#}", result.unwrap_err());
+    assert!(error.contains("1 record is lost"), "{error}");
 }

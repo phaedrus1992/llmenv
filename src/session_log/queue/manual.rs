@@ -14,6 +14,7 @@ use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
+use leftover::leftover;
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
 /// line for each record.
@@ -160,7 +161,8 @@ fn conclude(
                     "memory writes are paused, so {left} records stay queued. Run `llmenv drain` \
                      again later."
                 )),
-                _ => Ok(()),
+                Some(left) => leftover(&done, unreadable, stuck_files, left).map_or(Ok(()), Err),
+                None => Ok(()),
             }
         }
     }
@@ -241,6 +243,7 @@ fn summarize(
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod accounting_tests;
+mod leftover;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod property_tests;

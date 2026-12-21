@@ -9,7 +9,7 @@ use crate::hook_run::job_lock;
 use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
-use super::tests::{drain_all_ok, queue_many, queued, text};
+use super::tests::{drain_unfinished, queue_many, queued, text};
 use super::{Report, conclude, run_on_demand_with, summarize};
 
 /// A report over a buffer, and the text it holds when the closure ends.
@@ -61,7 +61,7 @@ fn a_job_whose_file_cannot_be_removed_counts_as_written_and_not_as_queued() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
     unlock_folder(dir.path());
 
     let out = text(out);
@@ -87,7 +87,7 @@ fn a_job_that_cannot_run_and_cannot_be_removed_is_not_counted_as_removed() {
         &mut |_checkpoint, _payload| Ok(()),
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
     unlock_folder(dir.path());
 
     let out = text(out);
@@ -105,7 +105,7 @@ fn an_unreadable_job_file_is_removed_and_reported() {
     let folder = checkpoint::dir_path(dir.path());
     std::fs::write(folder.join("session-log-record-broken.json"), "not json").unwrap();
 
-    let out = drain_all_ok(dir.path());
+    let out = drain_unfinished(dir.path());
 
     assert!(out.contains("Queue empty. Records written: 2."), "{out}");
     assert!(
@@ -134,7 +134,7 @@ fn an_unreadable_job_file_that_appears_during_the_drain_is_reported() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     let out = text(out);
     assert!(out.contains("Queue empty. Records written: 2."), "{out}");
@@ -160,7 +160,7 @@ fn an_unreadable_job_file_that_cannot_be_removed_is_not_an_empty_queue() {
         &mut |_checkpoint, _payload| Ok(()),
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
     unlock_folder(dir.path());
 
     let out = text(out);
@@ -364,7 +364,7 @@ fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
         // One file from the read before the drain, 2 from the run, and 4 from the read after it.
         result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), 1, 0);
     });
-    result.unwrap();
+    result.unwrap_err();
     assert!(
         out.contains("Job files removed because they cannot be read: 7."),
         "{out}"

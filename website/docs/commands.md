@@ -647,6 +647,10 @@ The exit status is not 0 in these cases:
 
 - A record fails, or the command cannot read or write its state folder.
 - The write breaker is open and records stay queued.
+- Records stay queued for another reason: a running record process holds the job, or an event arrived after the last
+  read of the queue.
+- Records are lost, because the drain removed job files that cannot be read.
+- Job files cannot be removed, whether the record was written or not.
 - The command cannot count the queue after the drain, or cannot write its report to stdout.
 
 ## `permissions`

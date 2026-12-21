@@ -51,6 +51,20 @@ pub(super) fn drain_all_ok(dir: &Path) -> String {
     text(out)
 }
 
+/// Run a drain whose record call always succeeds, and that ends with work left, so it exits with
+/// an error. Returns the report.
+pub(super) fn drain_unfinished(dir: &Path) -> String {
+    let mut out = Vec::new();
+    run_on_demand_with(
+        dir,
+        &mut out,
+        &mut |_checkpoint, _payload| Ok(()),
+        &mut || {},
+    )
+    .unwrap_err();
+    text(out)
+}
+
 fn lock_is_free(dir: &Path) -> bool {
     try_lock_state_file(dir, DRAIN_LOCK, "test")
         .unwrap()
@@ -231,7 +245,7 @@ fn a_job_held_by_a_record_process_is_left_and_not_called_a_pause() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     assert_eq!(calls, 2, "the held job is left to its record process");
     assert_eq!(queued(dir.path()), 1);

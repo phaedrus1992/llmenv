@@ -41,3 +41,25 @@ fn a_drain_exits_with_zero_and_says_so_when_another_drain_holds_the_lock() {
         "{stdout}"
     );
 }
+
+#[test]
+fn a_drain_that_loses_a_record_exits_with_an_error_after_its_report() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let queue = dir.path().join("checkpoints");
+    std::fs::create_dir_all(&queue).expect("queue folder");
+    std::fs::write(queue.join("session-log-record-broken.json"), "not json").expect("job file");
+
+    let output = isolated_llmenv_cmd(dir.path())
+        .arg("drain")
+        .output()
+        .expect("run llmenv drain");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        stdout.contains("Job files removed because they cannot be read: 1."),
+        "{stdout}"
+    );
+    assert!(stderr.contains("1 record is lost"), "{stderr}");
+}
