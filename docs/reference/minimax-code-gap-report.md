@@ -13,7 +13,8 @@ Sources:
 - Run checks: the 0.9.1 binary with a private data dir (`MINIMAX_DATA_DIR=<llmenv>/.tmp/mcode-data`), so the checks did not touch the user's `~/.minimax`.
   The model was a local Qwen4 35B model behind a custom OpenAI-compatible provider, not a MiniMax model.
   Behavior that depends on the model, such as which tool the model chose, is a property of that model, not of `mcode`.
-  A probe plugin in Claude Code format recorded the stdin of every hook call.
+  A probe plugin in Claude Code format recorded the stdin of every hook call, and a second one tested blocking, matchers, timeouts, and the hook environment.
+  A citation of `.tmp/mcode-probe/...` names a run artifact in the gitignored `.tmp/` of the checkout that ran the checks; it is not committed.
 - llmenv: `release/3.x` at `8da973ef`.
   llmenv citations name a file and an identifier, not a line, because line numbers differ between release lines.
 
@@ -28,6 +29,79 @@ Each finding carries one of three marks:
 ## 1. Summary
 
 ## 2. Adapter checklist
+
+The baseline is the `AgentAdapter` trait in `src/adapter/mod.rs` and the Claude Code adapter in `src/adapter/claude_code/`.
+A row whose `mcode 0.9.1` cell is not "same" feeds section 4.
+
+### 2.1 The `AgentAdapter` trait
+
+| Item | Claude Code (llmenv) | mcode 0.9.1 | Mark | Citation |
+| --- | --- | --- | --- | --- |
+| Config dir env var (`env_vars`) | `CLAUDE_CONFIG_DIR` points at the hashed cache dir. | `MINIMAX_DATA_DIR` moves the whole data dir: config, plugins, skills, hooks, MCP, sessions, and auth. `--profile <name>` selects `~/.minimax-<name>`. The value must be an absolute path; a relative path fails with `Plan document dataDir must be absolute`. One dir holds both config and state, so a hashed cache dir would also hold the session database and the login. | run-verified (0.9.1) | `mcode --help`; run in `.tmp/mcode-data` |
+| Activity signal (`is_active`) | `CLAUDE_CONFIG_DIR` is set. | A hook process does not see `MINIMAX_DATA_DIR` (see the environment row in 2.2), so `llmenv hook-run` cannot detect `mcode` from the environment. The engine must come from `--engine`. | run-verified (0.9.1) | env dump of a hook process, `.tmp/mcode-probe/guard` |
+| Binary (`binary_name`) | `claude` | `mcode` (also `mcode-tools`). | run-verified (0.9.1) | `~/.minimax-code/bin/mcode` |
+| Instructions file | `CLAUDE.md` in the config dir, plus `rules/*.md`. | Global: `$MINIMAX_DATA_DIR/AGENTS.md`, capped at 32 KiB. Project: `CLAUDE.md` first, then `AGENTS.md`; the first non-empty one wins. No `rules/` dir. `--append-system-prompt-file` exists as a launch flag. | run-verified (0.9.1) for both files; source-verified (v0.8.5) for the cap and the order | `minimax-code/packages/local-runtime-v2/src/service/turn-system/agent-host/preparation/static-prompt-reader.ts:11,13,122,187` (v0.8.5) |
+| `materialize` outputs | `settings.json`, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `output-styles/`, `hooks/`, plugin state. | Targets: `config.yaml`, `AGENTS.md`, `hooks.json`, `mcp.json`, `permission.json`, `skills/`, `plugins/<name>/`. No adapter exists, so none is written. | run-verified (0.9.1) for `AGENTS.md`, `mcp.json`, `skills/`, `plugins/`; source-verified (v0.8.5) for `hooks.json` and `permission.json` | `minimax-code/packages/local-runtime-v2/src/service/hook-config/hook-config-files.ts:12`, `.../permission/rules/rules.ts:359` (v0.8.5) |
+| `supports_plugins` | `true`; marketplaces through `extraKnownMarketplaces` and `enabledPlugins`. | A Claude Code plugin dir (`.claude-plugin/plugin.json`) copied into `$MINIMAX_DATA_DIR/plugins/<name>/` loads as `<name>@local` and is enabled at once: skills, agents, hooks, and MCP servers. Added marketplaces are off in the public build: `mcode plugin marketplace list` prints `Plugin marketplaces are not available in this build.` | run-verified (0.9.1) | `mcode plugin list --json`; `README.md:902-904` (0.9.1 package) |
+| `supports_lsp` | `true` (LSP plugin). | No LSP client in the source. | source-verified (v0.8.5) | no match for `lsp` or `languageServer` under `minimax-code/packages` (v0.8.5) |
+| `supports_model_providers` | `false` | Yes: `custom_provider` in `config.yaml`, `mcode provider add`, and a models.dev picker. These run checks used one. | run-verified (0.9.1) | `.tmp/mcode-data/config.yaml` |
+| `supports_output_styles` | `true` (`outputStyle` key). | No output-style concept. `--system-prompt-file` and `--append-system-prompt-file` are the nearest launch flags. | source-verified (v0.8.5) | no match for `outputStyle` under `minimax-code/packages` (v0.8.5); `mcode --help` |
+| `native_maps` | permissions, hooks, plugins, MCP, native. | No adapter, so no map. | n/a | `src/adapter/claude_code/mod.rs` `native_maps` |
+| `supported_hook_events` | 15 events (`CLAUDE_CODE_HOOK_EVENTS`). | 11 events: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `SubagentStart`, `SubagentStop`, `Stop`, `PreCompact`, `PostCompact`. Any other event name is dropped with `HOOK_EVENT_UNSUPPORTED`. See 2.3. | source-verified (v0.8.5), and the fired subset run-verified (0.9.1) | `minimax-code/packages/agent-modules/plugin-hooks/src/contracts.ts:2-14`, `.../parser.ts:54-57` (v0.8.5) |
+| `emit_hook_context` | `hookSpecificOutput.additionalContext`. | Same shape. A `SessionStart` `additionalContext` reached the model. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/4-guard.out` |
+| `config_schema` | Typed schema of `settings.json`. | No adapter. `mcode` ships `schemas/` for its plugin format only. | n/a | `minimax-code/schemas/plugins/` (v0.8.5) |
+
+### 2.2 The Claude Code adapter modules
+
+| Item | Claude Code (llmenv) | mcode 0.9.1 | Mark | Citation |
+| --- | --- | --- | --- | --- |
+| Where hooks live | `settings.json` `hooks`. | Two places. `$MINIMAX_DATA_DIR/hooks.json` is read in the MiniMax format only: native tool names (`bash`, `read`) and native payload fields, and it runs only when its top-level `enabled` is `true`. A Claude-format plugin's `hooks/hooks.json` gets the Claude-compatible adapter: Claude field names and Claude names for five tools. | run-verified (0.9.1) for the plugin path; source-verified (v0.8.5) for `hooks.json` | `minimax-code/packages/local-runtime-v2/src/service/hook-config/hook-config-document.ts:104,362`, `.../plugin-system/plugin/package/compatibility-reader.ts:47-53` (v0.8.5) |
+| `hook_json`: handler shape | `type: command`, no timeout set, so Claude Code's default applies. | Only synchronous `type: command` handlers run. A `timeout` must be an integer from 1 to 10 seconds; the default is 5 seconds. A handler with `timeout: 30` or `timeout: 600` was dropped and never ran. At most 64 handlers per plugin. | run-verified (0.9.1) for the timeout drop; source-verified (v0.8.5) for the rest | `minimax-code/packages/agent-modules/plugin-hooks/src/parser.ts:12-14,203,427-433` (v0.8.5) |
+| `hook_events`: matchers | Claude tool names, anchored regex such as `^(Bash\|Edit)$`. | Anchored regex works (`^(Read\|Bash)$` fired). Only `bash`, `read`, `write`, `edit`, and `task` get Claude names (`Bash`, `Read`, `Write`, `Edit`, `Agent`). `grep`, `glob`, `web_fetch`, `web_search`, `skill`, `todowrite`, and `run_code` keep native names: a `Grep\|Glob\|WebFetch` matcher never fired, and `grep\|glob\|web_fetch` did. | run-verified (0.9.1) | `minimax-code/packages/agent-modules/plugin-hooks/src/wire-tool-adapter.ts:30-34` (v0.8.5); `.tmp/mcode-probe/runs/4-guard.out` |
+| `guard_hooks`: blocking | `PreToolUse` exit 2 or `permissionDecision: deny` blocks the tool. | Same. Exit 2 blocked a `bash` call inside `run_code`; the model got the stderr text and `PTC_TOOL_BLOCKED`. `updatedInput`, `decision: block`, `continue: false`, and `stopReason` are parsed. | run-verified (0.9.1) for exit 2; source-verified (v0.8.5) for the JSON fields | `minimax-code/packages/agent-modules/plugin-hooks/src/runner.ts:303,593-645,698-734` (v0.8.5) |
+| Hook environment | The hook inherits the session environment. | The hook gets an allowlist only: `PATH`, `HOME`, `LANG`, `TERM`, `SHELL`, `USER`, `TMPDIR`, `TEMP`, `TMP` (plus Windows names), and the plugin vars `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PROJECT_DIR`, `CLAUDE_EFFORT`, and their `MINIMAX_`/`CODEX_` twins. No `CLAUDE_CONFIG_DIR`, no `MINIMAX_DATA_DIR`, and no `LLMENV_*` var reaches the hook. | run-verified (0.9.1) | `minimax-code/packages/agent-modules/plugin-hooks/src/runner.ts:386-402,1712-1738` (v0.8.5); env dump in `.tmp/mcode-probe/guard` |
+| `hooks_sidecar` | Tells owned hooks from foreign ones in `settings.json`. | A llmenv-owned plugin dir needs no sidecar: the whole dir is owned. | source-verified (v0.8.5) | `minimax-code/packages/local-runtime-v2/src/service/plugin-system/plugin/runtime/package-storage.ts:158` (v0.8.5) |
+| `settings_permissions` | `permissions.allow/ask/deny`, `defaultMode`. | Rules live in `$MINIMAX_DATA_DIR/permission.json` (codec v1 and v2). Modes are `default`, `acceptEdits`, `bypassPermissions`, `auto`, and `off`; `auto` is the default and uses an LLM classifier. The rule syntax was not compared with Claude Code rule strings. | source-verified (v0.8.5) for the file and modes; run-verified (0.9.1) that `auto` is the default (status line shows `Auto`) | `minimax-code/packages/config/src/config.ts:269-274`, `.../permission/rules/rules.ts:359` (v0.8.5) |
+| `settings_managed` | Rules for llmenv-owned paths. | No counterpart. | source-verified (v0.8.5) | — |
+| `skill_copy` | Skills copied into the config dir. | Skills load from `$MINIMAX_DATA_DIR/skills/`, from the workspace `.claude/skills/` and `.agents/skills/`, and from `~/.agents/skills/`. The last one is outside `MINIMAX_DATA_DIR`: the user's `~/.agents/skills/llmenv` loaded in the private data dir. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/6-context.out` |
+| `lsp_plugin` | Writes the LSP plugin. | No LSP. | source-verified (v0.8.5) | — |
+| `commands` | `llmenv hook-run --engine claude_code <event>` and the guards. | `llmenv hook-run` accepts an `mcode` payload under the `mcode` environment allowlist and exits 0. With the memory server down, `session_start` took 59 s, `pre_tool_use` 0.9 s, and `user_prompt_submit` 0.05 s. | run-verified (0.9.1) | `.tmp/mcode-probe/hookrun-check.sh` |
+| `seed`: `statusLine` | `llmenv statusline` reads Claude Code's status JSON on stdin. | `tui.customStatusLine.command` in `config.yaml`, gated by `tui.statusLine` naming `custom-command`. Stdin is a small snake_case JSON (`session_id`, workspace, model, and the trigger event); timeout 500 ms to 30 s, default 5 s. | source-verified (v0.8.5) | `minimax-code/packages/tui/src/host/custom-status-command.ts:11-33` (v0.8.5) |
+| `.claude.json` MCP servers | `mcpServers` in `.claude.json`. | `$MINIMAX_DATA_DIR/mcp.json` takes the same `mcpServers` shape. The user's stdio `codebase-memory-mcp` entry, copied unchanged, exposed its 17 tools. The HTTP `icm` entry gave no tools, because its host was down during the check. A workspace `.mcp.json` needs a per-profile approval since 0.9.0. | run-verified (0.9.1) for stdio; changelog-only for `.mcp.json` approval | `minimax-code/packages/local-runtime-v2/src/service/mcp/runtime/config-file.ts:8` (v0.8.5); `CHANGELOG.md` 0.9.0 |
+| `autoMemoryEnabled` | `false` | `memory.enabled: false` in a fresh `config.yaml`. A fresh `config.yaml` also has `dataContribution.enabled: true`. | run-verified (0.9.1) | `.tmp/mcode-data/config.yaml.orig` |
+| `syncClaudeAiSkills` | `false` | No counterpart. `mcode` ships 33 built-in skills in `.builtin-skills/`, managed in `/skills`. | run-verified (0.9.1) | `.tmp/mcode-data/.builtin-skills/` |
+
+### 2.3 Hook events
+
+"Fires" comes from the probe plugin only.
+"Stdin fields that differ" compares each recorded payload with what `llmenv hook-run` reads: `hook_event_name`, `session_id`, `tool_name`, `tool_input`, `tool_response`, `tool_use_id`, `cwd`, `agent_id`, and `source`.
+
+| Event | Fires on mcode | Stdin fields that differ from Claude Code | Output fields honored |
+| --- | --- | --- | --- |
+| `SessionStart` | yes, once per `exec` (`source: startup`); not after a manual `/compact`, and not on `--continue` before the first prompt | adds `prompt_id`, `model`; `transcript_path` is a Claude-shaped JSONL projection under `$TMPDIR/minimax-plugin-hooks/transcripts/` | `additionalContext` (run-verified); `continue` is discarded |
+| `SessionEnd` | no: not at the end of `mcode exec`, and not on TUI exit | — | none for the Claude format |
+| `UserPromptSubmit` | yes | adds `prompt_id`, `permission_mode` | `additionalContext`, `decision: block` (source-verified) |
+| `PreToolUse` | yes, for each tool; with PTC on (the default) it fires for `run_code` and again for each tool that the script calls | `tool_name` is native for all but five tools (2.2); in a subagent, `session_id` is the child session and `agent_id`/`agent_type` are added | exit 2, `permissionDecision`, `updatedInput` |
+| `PermissionRequest` | not seen (auto mode raised no prompt) | — | `permissionDecision` (source-verified) |
+| `PostToolUse` | yes, but not for `run_code` itself and not for a blocked tool | adds `duration_ms`; `tool_response` has Claude shapes for `Read` and `Bash` | `additionalContext` (source-verified) |
+| `SubagentStart` | yes | `agent_id` is the child session id (`mvs_…`); `agent_type` is the role (`explore`) | `continue` is discarded |
+| `SubagentStop` | yes | adds `agent_transcript_path`, `last_assistant_message` | source-verified only |
+| `Stop` | yes | adds `last_assistant_message`, `effort` | `decision: block` (source-verified) |
+| `PreCompact` | yes, on manual `/compact` | `trigger: manual`, `custom_instructions: ""` | `systemMessage` discarded |
+| `PostCompact` | yes | `compact_summary` holds the summary text | `systemMessage` discarded |
+| `Notification`, `PostToolUseFailure`, `PostToolBatch`, `PermissionDenied`, `PostModelSwitch` | no: not in the event list | — | — |
+
+`PostCompact` is not in `CLAUDE_CODE_HOOK_EVENTS`, so llmenv registers nothing for it today.
+
+### 2.4 Source rows against the 0.8.6 to 0.9.1 delta
+
+Each source-verified row above was checked against the 0.8.6 to 0.9.1 changelog for its feature name.
+No entry changes the hook event list, the handler timeout, the hook environment, the instruction files, the output style, the status line, or LSP.
+Three entries touch rows above:
+
+- 0.9.0 "hardened side-chat confirmation and Hook rewrite guards": touches `updatedInput`. The row keeps its mark, and the detail of the change is unknown.
+- 0.9.0 "Workspace `.mcp.json` servers now require per-profile local approval": the MCP row cites it.
+- 0.8.6 "Fixed stdio MCP Servers inheriting local model API keys, cloud credentials and CI tokens": a stdio MCP server that needs such a variable must get it from its `env` block.
 
 ## 3. The user's configuration
 
