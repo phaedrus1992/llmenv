@@ -105,6 +105,46 @@ Three entries touch rows above:
 
 ## 3. The user's configuration
 
+### 3.1 Inventory
+
+The rendered Claude Code config of the environment that wrote this report holds:
+
+- 48 hook handlers on 15 events in `settings.json`: 23 are `llmenv` commands (`hook-run`, `tmp-guard`, `config-guard`, `config-context`), and 25 are bundle scripts under `hooks/` (38 scripts on disk), such as `identity-guard.sh`, `bash-command-guard.sh`, `main-guard.sh`, `vault-guard.sh`, and the four `*-budget.sh` checks.
+  No handler sets a `timeout`.
+- 9 of those handlers are on events that `mcode` does not have: `Notification`, `PermissionDenied`, `PostModelSwitch`, `PostToolBatch` (two, one of them `clippy-batch.sh`), and `PostToolUseFailure`.
+- 5 bundle hook scripts read a Claude Code or llmenv environment variable: `identity-guard.sh`, `stealth-mode-check.sh`, `claude-home-check.sh`, `vault-provider.sh`, and `test-hooks.sh`.
+- Permissions: `defaultMode: auto`, 403 allow, 19 ask, and 76 deny rules.
+- `outputStyle: ben`, `statusLine` = `llmenv statusline --color always`, `autoMemoryEnabled: false`, `syncClaudeAiSkills: false`.
+- 10 enabled plugins from three marketplaces: `superpowers`, `code-review`, `code-simplifier`, `commit-commands`, `feature-dev`, `pr-review-toolkit` (claude-plugins-official), `nbl-dev`, `nbl-qa`, `ai-native-repo` (applied-ai), and `nbl-diag` (dev-commons).
+  Together they have 42 skills, 32 agents, 9 `commands/` files, and one `hooks/hooks.json` (superpowers).
+- 19 llmenv-rendered skills in `skills/`.
+- `CLAUDE.md` of 20 KB, plus 29 files in `rules/` (110 KB).
+- MCP servers in `.claude.json`: `codebase-memory-mcp` (stdio) and `icm` (HTTP).
+
+### 3.2 Features
+
+| Feature | Used by | mcode 0.9.1 | Mark | Citation |
+| --- | --- | --- | --- | --- |
+| Claude Code plugin load | all 10 plugins | `superpowers` (15 skills), `nbl-dev` (12 skills, 19 agents), and `pr-review-toolkit` (5 agents) loaded from a copied plugin dir. Plugin skills are scoped as `superpowers:brainstorming`, and plugin agents as `nbl-dev:rust-reviewer`. | run-verified (0.9.1) | `mcode plugin list --json`; `.tmp/mcode-probe/runs/6-context.out` |
+| Plugin `SessionStart` hook | superpowers | The superpowers `SessionStart` hook ran and its `additionalContext` reached the model. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/7-superpowers.out` |
+| Plugin `commands/` | code-review, commit-commands, feature-dev, pr-review-toolkit, nbl-dev, nbl-diag | Not loaded. `pr-review-toolkit` has `commands/review-pr.md` and loaded 0 skills. The compatible reader reads skills, MCP, hooks, and agents only. | run-verified (0.9.1) | `minimax-code/packages/local-runtime-v2/src/service/plugin-system/plugin/package/compatibility-reader.ts:43-61` (v0.8.5) |
+| Plugin agent with a block-scalar description | pr-review-toolkit | `silent-failure-hunter` did not load (5 of 6 agents). The reader skips an agent it cannot parse with `AGENT_INVALID` and shows no error in `mcode plugin list`. The exact cause was not isolated. | run-verified (0.9.1) | `minimax-code/packages/local-runtime-v2/src/service/plugin-system/plugin/package/agent/compatible.ts:160` (v0.8.5) |
+| Plugin marketplaces | superpowers, nbl-dev, nbl-diag | Not available in the public build. A plugin must be copied into `$MINIMAX_DATA_DIR/plugins/` by hand, one dir per plugin, and kept up to date by hand. | run-verified (0.9.1) | `mcode plugin marketplace list` |
+| Agent tool and subagent types | Agent tool, `fork`, plugin agents | The `task` tool, shown to Claude-format hooks as `Agent` with `subagent_type`. Roles: `explore`, `worker`, `verifier`, any custom agent, and `<plugin>:<agent>`. No `fork` type. Background tasks use `task_output`, `task_append`, `task_stop`. | run-verified (0.9.1) for the call and the role list; source-verified (v0.8.5) for no `fork` | `minimax-code/packages/agent-tools/src/desktop/builtin-defs.ts:255-400` (v0.8.5) |
+| Subagent hook identity | `llmenv hook-run` per-session state | A tool call in a subagent carries the child's `session_id`, plus `agent_id` and `agent_type`. Only the parent's `SubagentStart` links the child id to the parent `session_id`. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/2-subagent/` |
+| Programmatic tool calling | every `PreToolUse` guard | PTC is on by default: the model wraps tool calls in one `run_code` script. Guards still fire for each inner call, and a block reaches the model. `run_code` itself gets a `PreToolUse` but no `PostToolUse`. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/1-tools/` |
+| Guard matchers on non-mapped tools | `identity-guard.sh` (`WebFetch`, `WebSearch`, `Skill`, `TaskCreate`, `AskUserQuestion`, …), `github-fetch-guard.sh` (`WebFetch`), the `^(TaskCreate\|TaskList\|TaskUpdate)$` `hook-run` entry | A Claude-name matcher for a tool outside the five mapped ones never fires, so these guards are silently off. | run-verified (0.9.1) | `.tmp/mcode-probe/guard` hits |
+| Hook timeout | every handler | 10 s at most, 5 s by default. `llmenv hook-run session_start` took 59 s with the memory server down, so it would be killed. | run-verified (0.9.1) | `.tmp/mcode-probe/hookrun-check.sh` |
+| Hook environment | the 5 scripts above, `llmenv config-guard` | No `CLAUDE_CONFIG_DIR` or `LLMENV_*` reaches a hook. `config-guard` finds the config dir from `CLAUDE_CONFIG_DIR` (`src/cli/config_guard.rs`). | run-verified (0.9.1) | env dump in `.tmp/mcode-probe/guard` |
+| Auto mode and its rules | `defaultMode: auto`, `autoMode` rules | `auto` exists, is the default, and uses an LLM classifier. The Claude Code `autoMode` rule text has no counterpart key. | run-verified (0.9.1) for the mode; source-verified (v0.8.5) for the classifier | `minimax-code/packages/config/src/permission-config.ts:31-36` (v0.8.5) |
+| Output styles | `outputStyle: ben` | None. | source-verified (v0.8.5) | 2.1 |
+| Status line | `llmenv statusline` | `tui.customStatusLine.command`, with a different stdin payload. | source-verified (v0.8.5) | 2.2 |
+| Scheduled wake-ups and cron | `ScheduleWakeup`, `CronCreate` | `cron_create`, `cron_read`, `cron_update`, `cron_delete`, and `self_reminder` exist only while the `mavis` capability is on; they were not in the tool list of a default `exec` session. Background `task` and `bash` jobs wake the session when they finish. | run-verified (0.9.1) that they are absent by default; source-verified (v0.8.5) for the gate | `minimax-code/packages/agent-tools/src/cron/tool-defs.ts:7-24` (v0.8.5) |
+| `AskUserQuestion` | skills that ask the user | `ask_user` exists. It was not in the tool list of `mcode exec`, which has no user to ask. | run-verified (0.9.1) for `exec`; source-verified (v0.8.5) for the tool | `minimax-code/packages/agent-tools/src/ask-user/defs.ts:117` (v0.8.5) |
+| MCP servers | `codebase-memory-mcp`, `icm` | `codebase-memory-mcp` worked from `mcp.json`. `icm` was not reachable during the check, so its HTTP config is not proven. | run-verified (0.9.1) | 2.2 |
+| Global instructions | `CLAUDE.md` + `rules/` (130 KB) | `$MINIMAX_DATA_DIR/AGENTS.md` loads, but is capped at 32 KiB, a quarter of the user's text. | run-verified (0.9.1) for the load; source-verified (v0.8.5) for the cap | 2.1 |
+| Skills outside llmenv scope | the scope rules of llmenv | `~/.agents/skills/` loads in every session, whatever `MINIMAX_DATA_DIR` is. The user's `~/.agents/skills/llmenv` loaded in the private data dir. | run-verified (0.9.1) | `.tmp/mcode-probe/runs/6-context.out` |
+
 ## 4. Gaps by owner
 
 ## 5. Bunny
