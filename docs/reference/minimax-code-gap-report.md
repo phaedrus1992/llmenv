@@ -219,3 +219,20 @@ Bunny stands in for one section 3 gap only: cron wake-ups.
 It does not replace the `coordinator` bundle for this user, because its state lives in the `mcode` database, and the bundle depends on GitHub, herdr, and file-based briefs.
 
 ## 6. Issues
+
+Epic: [#4560](https://github.com/phaedrus1992/llmenv/issues/4560).
+One child issue for each item of the [llmenv list](#llmenv), all in milestone v4.0.0:
+
+1. [#4562](https://github.com/phaedrus1992/llmenv/issues/4562): render bundles into a `MINIMAX_DATA_DIR` (item 1).
+2. [#4563](https://github.com/phaedrus1992/llmenv/issues/4563): map hook matchers to native tool names (item 2).
+3. [#4564](https://github.com/phaedrus1992/llmenv/issues/4564): write llmenv hooks as a Claude-format plugin (item 3).
+4. [#4565](https://github.com/phaedrus1992/llmenv/issues/4565): `hook-run session_start` within the 10 s cap (item 4).
+5. [#4566](https://github.com/phaedrus1992/llmenv/issues/4566): hooks get no `CLAUDE_CONFIG_DIR` or `LLMENV_*` variable (item 5).
+6. [#4567](https://github.com/phaedrus1992/llmenv/issues/4567): copy enabled plugins and render commands as skills (item 6).
+7. [#4568](https://github.com/phaedrus1992/llmenv/issues/4568): link subagent session ids to the parent session (item 7).
+8. [#4569](https://github.com/phaedrus1992/llmenv/issues/4569): render `mcp.json` and copy skills (item 8).
+9. [#4570](https://github.com/phaedrus1992/llmenv/issues/4570): translate permission rules to `permission.json` (item 9).
+10. [#4571](https://github.com/phaedrus1992/llmenv/issues/4571): status line command and output style (item 10).
+
+The [mcode list](#mcode) stays in this report.
+Nothing is filed on `MiniMax-AI/minimax-code`.
