@@ -436,3 +436,37 @@ fn a_record_whose_job_file_stays_counts_toward_the_cap() {
     assert_eq!(done.stuck, 2, "the cap bounds the writes");
     assert_eq!(pauses, 1, "no pause follows the write that reaches the cap");
 }
+
+#[test]
+fn the_load_errors_of_real_files_are_classified_by_their_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let load_error = |path: &Path| crate::hook_run::checkpoint::load(path).unwrap_err();
+
+    let bad_json = dir.path().join("bad-json.json");
+    std::fs::write(&bad_json, "not json").unwrap();
+    let not_text = dir.path().join("not-text.json");
+    std::fs::write(&not_text, [0xff, 0xfe, 0xfd]).unwrap();
+    let folder = dir.path().join("folder.json");
+    std::fs::create_dir(&folder).unwrap();
+    let too_large = dir.path().join("too-large.json");
+    // A sparse file reads as zeros, and its size is above the limit of a checkpoint.
+    std::fs::File::create(&too_large)
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
+    for bad in [&bad_json, &not_text, &folder, &too_large] {
+        let error = load_error(bad);
+        assert!(is_corrupt(&error), "{}: {error:#}", bad.display());
+    }
+
+    let denied = dir.path().join("denied.json");
+    std::fs::write(&denied, "{}").unwrap();
+    mode(&denied, 0o000);
+    let error = load_error(&denied);
+    mode(&denied, 0o600);
+    // A user that ignores permissions (root) reads the file, so the case cannot arise.
+    if format!("{error:#}").contains("parsing checkpoint") {
+        return;
+    }
+    assert!(!is_corrupt(&error), "{error:#}");
+}

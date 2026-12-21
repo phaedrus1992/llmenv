@@ -7,9 +7,10 @@ use crate::hook_run::checkpoint::{self, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 
 use super::super::drain_reporting;
+use super::super::pending::pending_counted;
 use super::super::tests::failed;
+use super::leftover::{Files, leftover};
 use super::tests::{drain_all_ok, queue_many, queued};
-use super::unrecorded;
 
 /// How a queued job meets the drain.
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +23,8 @@ enum Fate {
     Unrunnable,
     /// The record fails, and it was the last attempt, so the drain removes the job.
     LastAttempt,
+    /// The job file holds bad content, so the drain removes it and the record is lost.
+    Corrupt,
 }
 
 fn fate() -> impl Strategy<Value = Fate> {
@@ -30,6 +33,7 @@ fn fate() -> impl Strategy<Value = Fate> {
         Just(Fate::Held),
         Just(Fate::Unrunnable),
         Just(Fate::LastAttempt),
+        Just(Fate::Corrupt),
     ]
 }
 
@@ -113,6 +117,7 @@ proptest::proptest! {
                 Fate::LastAttempt => {
                     checkpoint::update(job, |j| j.attempts = MAX_ATTEMPTS).unwrap();
                 }
+                Fate::Corrupt => std::fs::write(job, "not json").unwrap(),
             }
         }
         let mut calls = 0;
@@ -139,17 +144,39 @@ proptest::proptest! {
             &mut |_recorded| {},
         );
         folder_mode(dir.path(), 0o700);
+        let completed = result.is_ok();
         let done = match result {
             Ok(done) => done,
             Err(stopped) => stopped.done,
         };
 
-        let left = queued(dir.path());
-        proptest::prop_assert_eq!(fates.len(), done.recorded + done.removed + done.unreadable + left);
+        // The last read also removes an unreadable file that the locked folder kept.
+        let scan = pending_counted(dir.path()).unwrap();
+        let left = scan.jobs.len();
+        let lost = done.unreadable + scan.removed;
+        proptest::prop_assert_eq!(fates.len(), done.recorded + done.removed + lost + left);
         // Every record that the server accepted counts as recorded, or as stuck when its file stays.
         proptest::prop_assert_eq!(accepted, done.recorded + done.stuck);
         proptest::prop_assert!(done.held + done.stuck + done.unremovable <= left);
-        proptest::prop_assert_eq!(unrecorded(&done, left), left - done.stuck - done.unremovable);
+        // A drain that ends with no failure has an error exactly when a job file or a lost record
+        // is left.
+        if completed {
+            let files = Files { lost, stuck: scan.stuck, kept: scan.kept };
+            let work_left = left > 0 || lost > 0 || scan.stuck > 0 || scan.kept > 0;
+            proptest::prop_assert_eq!(leftover(&done, files, left).is_some(), work_left);
+        }
+        // With no refused record and a folder that allows removals, each fate has one outcome.
+        if refuse_at.is_none() && !lock_folder {
+            let count = |wanted: fn(&Fate) -> bool| fates.iter().filter(|f| wanted(f)).count();
+            proptest::prop_assert_eq!(done.recorded, count(|f| matches!(f, Fate::Records)));
+            proptest::prop_assert_eq!(
+                done.removed,
+                count(|f| matches!(f, Fate::Unrunnable | Fate::LastAttempt))
+            );
+            proptest::prop_assert_eq!(done.held, count(|f| matches!(f, Fate::Held)));
+            proptest::prop_assert_eq!(lost, count(|f| matches!(f, Fate::Corrupt)));
+            proptest::prop_assert_eq!(left, count(|f| matches!(f, Fate::Held)));
+        }
     }
 
     /// A drain stops at the cap, and pauses after every record but the one that reaches the cap.
