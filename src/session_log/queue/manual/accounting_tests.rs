@@ -7,6 +7,7 @@ use crate::hook_run::job_lock;
 
 use super::super::corrupt::{CorruptJobs, is_corrupt};
 use super::super::pending::is_absent;
+use super::super::tests::queue_at_with_id;
 use super::super::{Drained, drain_reporting};
 use super::leftover::{Files, leftover};
 use super::tests::{mode, queue_many, text, with_report};
@@ -102,8 +103,14 @@ fn a_job_file_that_cannot_be_read_at_the_listing_does_not_block_the_jobs_behind_
 #[test]
 fn an_unreadable_job_file_that_the_run_removes_gives_a_notice() {
     let dir = tempfile::tempdir().unwrap();
-    let jobs = queue_many(dir.path(), 2);
+    // The file names hold a hash of the request id. Other tests of this process share the notices,
+    // so this test uses ids that no other test uses.
+    let jobs = [
+        queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "notice-4558-first"),
+        queue_at_with_id(dir.path(), "2026-12-04T04:00:02Z", "notice-4558-second"),
+    ];
     let name = jobs[1].file_name().unwrap().to_str().unwrap().to_string();
+    crate::agent_notice::forget_containing(&name);
     let mut calls = 0;
 
     run_on_demand_with(
