@@ -8,8 +8,11 @@ const PRUNE_AFTER_DAYS: std::ops::RangeInclusive<u32> = 1..=3650;
 
 /// The age limit for each importance that prune can delete. High and critical memories have no
 /// key, because prune always keeps them.
+///
+/// An unknown key is an error: with a default in its place, a misspelled `medium: never` would
+/// delete the memories that the user wants to keep.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct PruneAfter {
     /// The age of a low-importance memory, such as `30d`, or `never`.
     pub low: String,
@@ -94,6 +97,14 @@ mod tests {
                 medium: Some(90)
             }
         );
+    }
+
+    #[test]
+    fn an_unknown_key_is_an_error() {
+        for bad in ["mediun: never", "high: 30d"] {
+            let err = serde_yaml::from_str::<PruneAfter>(bad).unwrap_err();
+            assert!(err.to_string().contains("unknown field"), "{bad}: {err}");
+        }
     }
 
     #[test]
