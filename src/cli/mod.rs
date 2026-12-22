@@ -418,7 +418,8 @@ enum Command {
     /// Record the queued session-log events into ICM now, and report progress
     ///
     /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
-    /// a record fails, and exits with an error. Exits with an error when records stay queued,
+    /// a record fails, and exits with an error. A record on its third failure is removed with a
+    /// notice, and the drain goes on. Exits with an error when records stay queued,
     /// records are lost, job files cannot be read or removed, or the queue cannot be counted.
     /// Exits at once, with 0, when another drain holds the lock.
     Drain,
