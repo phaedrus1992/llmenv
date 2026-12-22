@@ -1181,11 +1181,11 @@ Only when the open session has no match does the search cover the whole project.
   `--format json` is the stable machine format.
   (added in v3.14.0) When `task ls` skips a task file that it cannot read, it prints the count
   and the first cause on stderr, so a short list has a stated reason. Stdout does not change.
-  (changed in v3.15.0) A task file whose `created_at` or `updated_at` is not RFC 3339, or is more than an hour
-  ahead of the clock, is no longer skipped or refused. Every reader takes the time of the file as the value, and
-  one notice names the file, the field, the bad value, and the new value. The next write of the task, such as
-  `task note` or `task done`, saves the new value, so no repair command is needed. A command that only reads,
-  such as `task ls` or the status line, does not write the file.
+  (changed in v3.15.0) A task file whose `created_at` or `updated_at` is not a readable RFC 3339 time, or is more
+  than an hour ahead of the clock, is no longer skipped or refused. Every reader takes the time of the file as the
+  value, and one notice names the file, the field, the bad value, and the new value. The next write of the task,
+  such as `task note` or `task done`, saves the new value, so no repair command is needed. A command that only
+  reads, such as `task ls` or the status line, does not write the file.
   The notice shows once for each bad value, across runs.
   A marker file in `<state dir>/heal-seen` keeps it, and llmenv removes markers after 30 days.
   Only a hook run makes a marker, so a status line render cannot use up the notice.
@@ -1310,8 +1310,8 @@ project's hook.
   (changed in v3.15.0) llmenv does not heal `last_activity` from the file time, because ownership and staleness read it.
   A wrong guess could mark a live session as stale.
   The refusal names the fix: `llmenv task session start --resume <id>` writes a new `last_activity` for that session.
-  (changed in v3.15.0) A session file whose `started_at` is not RFC 3339, or is more than an hour ahead of the
-  clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
+  (changed in v3.15.0) A session file whose `started_at` is not a readable RFC 3339 time, or is more than an hour
+  ahead of the clock, reads as the time of the file, with one notice. The next write of the session saves the new value.
   Outside an engine (no such variables) nothing is recorded, and resolution
   works as before.
   (changed in v3.12.0) A session id must be a plain name.

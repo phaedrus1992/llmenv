@@ -86,7 +86,7 @@ mod tests {
 
     fn backdate(path: &Path) {
         let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
-        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(path, old).unwrap();
     }
 
     #[test]

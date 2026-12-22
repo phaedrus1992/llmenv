@@ -1369,10 +1369,10 @@ mod tests {
             &cfg.join(CODEX_AUTH_FILE),
             r#"{"account":"re-logged-in-account"}"#,
         );
-        let now = filetime::FileTime::now();
-        filetime::set_file_mtime(
+        let now = SystemTime::now();
+        crate::test_times::set_mtime(
             cfg.join(CODEX_AUTH_FILE),
-            filetime::FileTime::from_unix_time(now.unix_seconds() + 60, 0),
+            now + std::time::Duration::from_secs(60),
         )
         .unwrap();
 
@@ -1402,10 +1402,10 @@ mod tests {
             &state.join(CODEX_AUTH_FILE),
             r#"{"account":"current-account"}"#,
         );
-        let now = filetime::FileTime::now();
-        filetime::set_file_mtime(
+        let now = SystemTime::now();
+        crate::test_times::set_mtime(
             state.join(CODEX_AUTH_FILE),
-            filetime::FileTime::from_unix_time(now.unix_seconds() + 60, 0),
+            now + std::time::Duration::from_secs(60),
         )
         .unwrap();
 
@@ -1436,10 +1436,10 @@ mod tests {
 
         capture_codex_auth_with_hook(&state, &cfg, || {
             write(&cfg.join(CODEX_AUTH_FILE), "mid-refresh-content");
-            let now = filetime::FileTime::now();
-            filetime::set_file_mtime(
+            let now = SystemTime::now();
+            crate::test_times::set_mtime(
                 cfg.join(CODEX_AUTH_FILE),
-                filetime::FileTime::from_unix_time(now.unix_seconds() + 60, 0),
+                now + std::time::Duration::from_secs(60),
             )
             .unwrap();
         })
@@ -1806,10 +1806,10 @@ mod tests {
         let cfg = tmp.path().join("codex-hash");
         write(&state.join(CODEX_MEMORIES_DB), "stale-store-memories");
         write(&cfg.join(CODEX_MEMORIES_DB), "fresh-folder-memories");
-        let now = filetime::FileTime::now();
-        filetime::set_file_mtime(
+        let now = SystemTime::now();
+        crate::test_times::set_mtime(
             cfg.join(CODEX_MEMORIES_DB),
-            filetime::FileTime::from_unix_time(now.unix_seconds() + 60, 0),
+            now + std::time::Duration::from_secs(60),
         )
         .unwrap();
 
@@ -1840,18 +1840,18 @@ mod tests {
         write(&cfg.join(CODEX_QUEUE_DB), "folder-base");
         write(&state.join(&wal_name), "store-wal");
         write(&cfg.join(&wal_name), "folder-wal");
-        let now = filetime::FileTime::now();
+        let now = SystemTime::now();
         // Base file: folder's copy is older, so the store should win.
-        filetime::set_file_mtime(
+        crate::test_times::set_mtime(
             cfg.join(CODEX_QUEUE_DB),
-            filetime::FileTime::from_unix_time(now.unix_seconds() - 60, 0),
+            now - std::time::Duration::from_secs(60),
         )
         .unwrap();
         // WAL sidecar: folder's copy is newer in isolation — must NOT be
         // allowed to win independently of the base file's decision.
-        filetime::set_file_mtime(
+        crate::test_times::set_mtime(
             cfg.join(&wal_name),
-            filetime::FileTime::from_unix_time(now.unix_seconds() + 60, 0),
+            now + std::time::Duration::from_secs(60),
         )
         .unwrap();
 

@@ -27,6 +27,13 @@ future design docs and err on the side of too much detail.
 - [crush-gap-report.md](./crush-gap-report.md) — gaps between the Claude Code
   engine and the Crush engine under Crush v0.98.1, compared with v0.81.0 (when
   the Crush adapter landed), and the improvements filed for v3.14.0.
+- [minimax-code-gap-report.md](./minimax-code-gap-report.md) — gaps between the
+  Claude Code engine and MiniMax Code (`mcode`) 0.9.1, tested against the user's
+  real configuration, with an owner for each gap and notes on the Bunny mode.
+- [omp-gap-report.md](./omp-gap-report.md) — gaps between the Claude Code
+  engine and oh-my-pi (`omp`) 19.8.6, tested against the user's real
+  configuration, with a search for third-party plugins that close each gap and
+  a comparison with `mcode`.
 - [unattended-run-2026-10-19.md](./unattended-run-2026-10-19.md) — report of
   the unattended run over milestone v3.13.0: the work merged, the blocked
   issues and their open decisions, the review, and the lessons.
