@@ -34,6 +34,11 @@ pub(super) struct Drained {
     pub(super) unreadable_stuck: usize,
     /// Job files that the run could not read, and left in the queue.
     pub(super) unreadable_kept: usize,
+    /// Job files that the last listing of the run could not remove. A later listing counts the
+    /// same files again, so the last count replaces the earlier ones.
+    pub(super) listed_stuck: usize,
+    /// Job files that the last listing of the run could not read, and left in the queue.
+    pub(super) listed_kept: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
     /// How many times the run listed the queue folder. Only a test reads it.
@@ -134,6 +139,8 @@ impl Run<'_> {
                 self.done.listings += 1;
             }
             self.done.unreadable += scan.removed;
+            self.done.listed_stuck = scan.stuck;
+            self.done.listed_kept = scan.kept;
             self.queue = scan
                 .jobs
                 .into_iter()

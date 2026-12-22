@@ -137,8 +137,8 @@ fn conclude(
         // again failed, so the run's own count is the best answer.
         Err(e) => {
             let files = Files {
-                stuck: first.stuck + ran.unreadable_stuck,
-                kept: first.kept + ran.unreadable_kept,
+                stuck: first.stuck.max(ran.listed_stuck) + ran.unreadable_stuck,
+                kept: first.kept.max(ran.listed_kept) + ran.unreadable_kept,
                 ..first
             };
             (None, files, Some(e))

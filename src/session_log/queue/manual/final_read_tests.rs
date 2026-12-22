@@ -50,3 +50,48 @@ fn the_files_of_the_first_read_and_of_the_run_add_up_when_the_final_read_fails()
         "{out}"
     );
 }
+
+#[test]
+fn the_files_that_a_listing_of_the_run_met_count_when_the_final_read_fails() {
+    let done = Drained {
+        listed_stuck: 2,
+        listed_kept: 1,
+        ..Drained::default()
+    };
+
+    let out = report_after_a_failed_read(done, Files::default());
+
+    assert!(
+        out.contains("Job files that cannot be removed: 2."),
+        "{out}"
+    );
+    assert!(
+        out.contains("Job files that cannot be read now and stay queued: 1."),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_same_files_in_the_first_read_and_a_listing_count_once() {
+    let done = Drained {
+        listed_stuck: 2,
+        listed_kept: 1,
+        ..Drained::default()
+    };
+    let first = Files {
+        lost: 0,
+        stuck: 3,
+        kept: 1,
+    };
+
+    let out = report_after_a_failed_read(done, first);
+
+    assert!(
+        out.contains("Job files that cannot be removed: 3."),
+        "{out}"
+    );
+    assert!(
+        out.contains("Job files that cannot be read now and stay queued: 1."),
+        "{out}"
+    );
+}
