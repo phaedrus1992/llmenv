@@ -48,10 +48,10 @@ rustix = { version = "=1.1.6", features = ["fs", "process", "system", "time"] }
 # hyper/hyper-util/http-body-util/http/futures-util/regex are already present
 # transitively via reqwest — promoted to direct deps here for the launch
 # proxy's (#1289) HTTP server, not new additions to the dependency tree.
-hyper = { version = "=1.12.0", features = ["server", "http1"] }
-hyper-util = { version = "=0.1.21", features = ["tokio"] }
+hyper = { version = "=1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
 http-body-util = "=0.1.5"
-http = "=1.5.0"
+http = "=1.6.0"
 futures-util = "=0.3.34"
 regex = "=1.13.2"
 
@@ -126,8 +126,8 @@ regex = { workspace = true }
 tempfile = "=3.27.0"
 pulldown-cmark = { workspace = true }
 dialoguer = "=0.12.1"
-zeroize = "=1.9.1"
-getrandom = "=0.4.3"
+zeroize = "=1.9.2"
+getrandom = "=0.4.4"
 hmac = "=0.13.0"
 # Provides #[mutants::skip] — a no-op outside `cargo mutants` runs, used to
 # exempt orchestration functions (real filesystem/network I/O end to end)
