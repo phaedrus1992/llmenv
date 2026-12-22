@@ -35,4 +35,4 @@ proptest = { workspace = true }
 llmenv-util = { path = "../llmenv-util", version = "4.0.0-alpha.1", features = ["test-util"] }
 tempfile = { workspace = true }
 # Same pin as the root crate; only the matcher's log-level test captures logs.
-tracing-subscriber = "=0.3.23"
+tracing-subscriber = "=0.3.24"

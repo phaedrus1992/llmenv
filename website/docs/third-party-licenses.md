@@ -1318,7 +1318,7 @@ Used by:
 - [num-traits 0.2.19](https://github.com/rust-num/num-traits)
 - [regex-automata 0.4.19](https://github.com/rust-lang/regex)
 - [regex-syntax 0.8.12](https://github.com/rust-lang/regex)
-- [regex 1.13.1](https://github.com/rust-lang/regex)
+- [regex 1.13.2](https://github.com/rust-lang/regex)
 
 ```
 Copyright (c) 2014 The Rust Project Developers
@@ -2082,7 +2082,7 @@ THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [sha2 0.11.1](https://github.com/RustCrypto/hashes)
+- [sha2 0.11.3](https://github.com/RustCrypto/hashes)
 
 ```
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -2957,8 +2957,8 @@ Used by:
 - [tracing-core 0.1.37](https://github.com/tokio-rs/tracing)
 - [tracing-log 0.2.0](https://github.com/tokio-rs/tracing)
 - [tracing-serde 0.2.1](https://github.com/tokio-rs/tracing)
-- [tracing-subscriber 0.3.23](https://github.com/tokio-rs/tracing)
-- [tracing 0.1.44](https://github.com/tokio-rs/tracing)
+- [tracing-subscriber 0.3.24](https://github.com/tokio-rs/tracing)
+- [tracing 0.1.45](https://github.com/tokio-rs/tracing)
 
 ```
 Copyright (c) 2019 Tokio Contributors
@@ -3398,12 +3398,12 @@ Used by:
 - [anstyle-parse 1.0.1](https://github.com/rust-cli/anstyle.git)
 - [anstyle-query 1.1.6](https://github.com/rust-cli/anstyle.git)
 - [anstyle-wincon 3.0.12](https://github.com/rust-cli/anstyle.git)
-- [anstyle 1.0.14](https://github.com/rust-cli/anstyle.git)
+- [anstyle 1.0.15](https://github.com/rust-cli/anstyle.git)
 - [assert_cmd 2.2.2](https://github.com/assert-rs/assert_cmd.git)
-- [clap 4.6.7](https://github.com/clap-rs/clap)
-- [clap_builder 4.6.7](https://github.com/clap-rs/clap)
-- [clap_complete 4.6.11](https://github.com/clap-rs/clap)
-- [clap_derive 4.6.7](https://github.com/clap-rs/clap)
+- [clap 4.6.10](https://github.com/clap-rs/clap)
+- [clap_builder 4.6.10](https://github.com/clap-rs/clap)
+- [clap_complete 4.6.12](https://github.com/clap-rs/clap)
+- [clap_derive 4.6.9](https://github.com/clap-rs/clap)
 - [clap_lex 1.1.2](https://github.com/clap-rs/clap)
 - [colorchoice 1.0.6](https://github.com/rust-cli/anstyle.git)
 - [is_terminal_polyfill 1.70.2](https://github.com/polyfill-rs/is_terminal_polyfill)
@@ -3413,7 +3413,7 @@ Used by:
 - [predicates 3.1.4](https://github.com/assert-rs/predicates-rs)
 - [serde_spanned 1.1.3](https://github.com/toml-rs/toml)
 - [termtree 0.5.1](https://github.com/rust-cli/termtree)
-- [toml 1.2.1+spec-1.1.0](https://github.com/toml-rs/toml)
+- [toml 1.2.3+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_datetime 1.1.3+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_parser 1.1.7+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_writer 1.2.0+spec-1.1.0](https://github.com/toml-rs/toml)
@@ -3528,7 +3528,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## MIT License (MIT)
 
 Used by:
-- [ipnet 2.12.2](https://github.com/krisprice/ipnet)
+- [ipnet 2.12.3](https://github.com/krisprice/ipnet)
 
 ```
 Copyright 2017 Juniper Networks, Inc.
@@ -3580,7 +3580,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [if-addrs 0.15.0](https://github.com/messense/if-addrs)
+- [if-addrs 0.16.0](https://github.com/messense/if-addrs)
 
 ```
 Copyright 2018 MaidSafe.net limited.
@@ -3987,7 +3987,7 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [anyhow 1.0.104](https://github.com/dtolnay/anyhow)
+- [anyhow 1.0.105](https://github.com/dtolnay/anyhow)
 - [atomic-waker 1.1.2](https://github.com/smol-rs/atomic-waker)
 - [displaydoc 0.2.7](https://github.com/yaahc/displaydoc)
 - [dyn-clone 1.0.20](https://github.com/dtolnay/dyn-clone)
@@ -4228,11 +4228,11 @@ THE SOFTWARE.
 
 Used by:
 - [aho-corasick 1.1.5](https://github.com/BurntSushi/aho-corasick)
-- [globset 0.4.21](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
+- [globset 0.4.22](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - [jiff-core 1.1.1](https://github.com/BurntSushi/jiff)
 - [jiff 1.1.1](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.4](https://github.com/BurntSushi/memchr)
-- [walkdir 2.5.0](https://github.com/BurntSushi/walkdir)
+- [walkdir 2.5.1](https://github.com/BurntSushi/walkdir)
 
 ```
 The MIT License (MIT)
@@ -4417,7 +4417,7 @@ THE SOFTWARE.
 
 Used by:
 - [console 0.16.8](https://github.com/console-rs/console)
-- [dialoguer 0.12.0](https://github.com/console-rs/dialoguer)
+- [dialoguer 0.12.1](https://github.com/console-rs/dialoguer)
 
 ```
 The MIT License (MIT)

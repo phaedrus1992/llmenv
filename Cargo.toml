@@ -14,25 +14,25 @@ resolver = "2"
 [workspace.dependencies]
 # Time text for stored timestamps and ages (#3790).
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-anyhow = "=1.0.104"
-ipnet = "=2.12.2"
-if-addrs = "=0.15.0"
+anyhow = "=1.0.105"
+ipnet = "=2.12.3"
+if-addrs = "=0.16.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 serde_yaml = { package = "serde_yaml_ng", version = "=0.10.0" }
 # Codex's config is TOML (#233). A hand-rolled emitter would have to quote
 # table keys correctly, and MCP server names come from user config — a name
 # containing a dot would silently become nested tables.
-toml = "=1.2.1"
+toml = "=1.2.3"
 thiserror = "=2.0.21"
-tracing = "=0.1.44"
+tracing = "=0.1.45"
 proptest = "=1.12.0"
 pulldown-cmark = "=0.13.6"
 tempfile = "=3.27.0"
-globset = "=0.4.21"
-walkdir = "=2.5.0"
-sha2 = "=0.11.1"
-anstyle = "=1.0.14"
+globset = "=0.4.22"
+walkdir = "=2.5.1"
+sha2 = "=0.11.3"
+anstyle = "=1.0.15"
 url = "=2.5.9"
 tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "fs", "process", "io-util", "sync", "signal", "net", "time"] }
 # "stream" enables Response::bytes_stream(), used by the launch proxy (#1289)
@@ -53,7 +53,7 @@ hyper-util = { version = "=0.1.21", features = ["tokio"] }
 http-body-util = "=0.1.5"
 http = "=1.5.0"
 futures-util = "=0.3.34"
-regex = "=1.13.1"
+regex = "=1.13.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -92,17 +92,17 @@ llmenv-util = { path = "crates/llmenv-util", version = "4.0.0-alpha.1" }
 llmenv-scope = { path = "crates/llmenv-scope", version = "4.0.0-alpha.1" }
 llmenv-mcp = { path = "crates/llmenv-mcp", version = "4.0.0-alpha.1" }
 llmenv-task = { path = "crates/llmenv-task", version = "4.0.0-alpha.1" }
-clap = { version = "=4.6.7", features = ["derive"] }
-clap_complete = "=4.6.11"
+clap = { version = "=4.6.10", features = ["derive"] }
+clap_complete = "=4.6.12"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 serde_yaml = { package = "serde_yaml_ng", version = "=0.10.0" }
 toml = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { version = "=0.3.23", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }
 thiserror = "=2.0.21"
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 walkdir = { workspace = true }
 directories = "=6.0.0"
 sha2 = { workspace = true }
@@ -125,7 +125,7 @@ futures-util = { workspace = true }
 regex = { workspace = true }
 tempfile = "=3.27.0"
 pulldown-cmark = { workspace = true }
-dialoguer = "=0.12.0"
+dialoguer = "=0.12.1"
 zeroize = "=1.9.1"
 getrandom = "=0.4.3"
 hmac = "=0.13.0"
