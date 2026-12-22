@@ -922,13 +922,18 @@ A `low` memory takes about half that time.
 So with the default ages, prune deletes by age and importance.
 Give a memory that must stay the importance `high`.
 
-A topic belongs to a project when its name holds each part of the project name, as in ICM.
-A topic of a project with a longer name is left out: in the project `llmenv`, prune keeps `decisions-my-llmenv`.
-llmenv finds the longer names in the `context-` and `decisions-` topics.
+Prune finds the topics of a project by name, and its rule is stricter than the rule of ICM:
+
+- A topic that starts with `context-`, `decisions-`, `web-fetch-`, `errors-resolved-`, or `llmenv-consolidation-` must end with the exact project name.
+  In the project `llmenv`, prune keeps `decisions-my-llmenv`. In a project `web`, it keeps `web-fetch-llmenv`.
+- Any other topic must hold each part of the project name, and it must not hold the name of another project.
+  llmenv finds the names of the other projects in the topics of the first rule.
 
 The command uses the default ages when `prune_after` is not set.
 `auto_prune` does not: without the key it deletes nothing, and it prints one warning each day that names the key.
 When `auto_prune` deletes memories, it prints how many, and the command that brings them back.
+It starts no more calls after 10 seconds, because the shell prompt waits for it, and it prints what is left.
+`llmenv memory prune` has no time limit.
 An unknown key in `prune_after` is a config error, so a misspelled key cannot delete memories that you want to keep.
 Before v3.16.0, `auto_prune: true` read no memories from ICM 0.11 and deleted nothing.
 So an upgrade alone does not start to delete memories.

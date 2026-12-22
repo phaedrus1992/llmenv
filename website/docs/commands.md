@@ -438,14 +438,15 @@ Inspect and clean up the ICM memories of the active scope.
   Before the first delete it writes the memories to a file in `memory-backups/` in the state folder.
   When it cannot write that file, it deletes nothing.
   It reads each topic again before the deletes, and it keeps a memory that changed in the meantime.
-  It exits with an error when ICM did not delete a memory, and it stops after 3 failed calls in a row.
+  It exits with an error when ICM did not delete a memory, and it stops after 3 failed calls with no delete between them.
+  A timeout can hide a delete that ICM completed, so the output then says that the delete is not confirmed.
   `--dry-run` prints the topic, importance, age, weight, and first 80 characters of each memory that a real run deletes.
   The command refuses to run while the active `features.memory` entry sets `retention`.
   It needs icm 0.11.5 or later.
 - `memory consolidate <topic>` — merge the old memories of a large topic into a few summaries (added in v3.16.0).
   `llmenv doctor` names the topics that hold more than 100 memories.
   Without `--apply` it prints the summaries and changes nothing.
-  - It leaves alone each `critical` memory, and each memory from the last 14 days.
+  - It leaves alone each `critical` memory, and each memory that was written or changed in the last 14 days.
     It also leaves alone each memory with an excerpt of 2048 bytes or more.
   - It sorts the rest by age and splits them into chunks of 20. `--chunk-size` takes 2 to 100.
     It stops when fewer than two full chunks of memories are left after the ones that it leaves alone.
@@ -459,9 +460,13 @@ Inspect and clean up the ICM memories of the active scope.
 - `memory consolidate --restore <file>` — bring the memories of a backup file back (added in v3.16.0).
   It reads the backup files of `memory prune` and of `memory consolidate`.
   It first removes each summary that replaced the memories, when the summary still has the same id and text.
-  A memory that is still in the topic is not stored again.
+  A memory that is still in the topic is not stored again, and neither is one whose text another memory has.
+  Before it stores a memory, it saves the present memories of the topic to another file in `memory-backups/`.
   A restored memory gets a new id and a new date, and it loses its links to other memories.
   ICM can join it with a memory that is almost the same, and the output names each one.
+  A join replaces the excerpt of that memory. The output then names the file that holds the old excerpt.
+  With `auto_consolidate_enabled` in the ICM config of the server, ICM can roll up the whole topic after a store.
+  The restore stops for that topic and names the setting.
   When ICM returns a part of the topic only, the output says so. A memory can then be in the topic two times.
 
 llmenv never deletes a backup file. `llmenv clean` prints how many there are and their total size.

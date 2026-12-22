@@ -118,13 +118,13 @@ Prune deletes a record only when all of these are true:
 
 **Correction of 2026-12-22.** The first version said that a memory that somebody uses stays, because a recall slows the decay. That is not correct. A recall slows the decay by a third at most and never raises the weight, so a medium memory falls below 0.1 after about 68 days even with a recall each day. With the default ages, prune deletes by age and importance. #4626 holds the decision about a real sign of use.
 
-A topic of a project with a longer name is not read: `decisions-my-llmenv` holds the part `llmenv`, and a prune of `llmenv` must not delete from it.
+Prune does not read a topic of another project. A topic with one of the prefixes `context-`, `decisions-`, `web-fetch-`, `errors-resolved-`, and `llmenv-consolidation-` must end with the exact project name, so a prune of `llmenv` does not delete from `decisions-my-llmenv`. Any other topic must hold the project name and must not hold the name of another project.
 
 A record with no valid date, weight, or importance is kept. High and critical records are always kept, and there is no key for them.
 
 More rules:
 
-1. `auto_prune` runs one time each day for a project. `llmenv export` runs at each shell prompt, and a prune now makes one call for each topic.
+1. `auto_prune` runs one time each day for a project. `llmenv export` runs at each shell prompt, and a prune now makes one call for each topic. The pass starts no more calls after 10 seconds, because the prompt waits for it. A call that runs is not cut, because the result of a cut delete is not known. The stamp of the day names the project and the server, and a lock lets one shell claim it.
 2. A value is a duration in days, such as `30d`, or `never`. The range is 1 to 3650 days. The check runs in the two places that check `wakeup_max_tokens` today.
 3. The command uses the values above as defaults. `auto_prune` runs only when the config has a `prune_after` key. Without it, `auto_prune: true` does nothing and gives one notice that names the key. A user of today therefore does not lose records by an upgrade.
 4. The old `retention` key still makes prune refuse, because ICM has no memory type to apply it to. The error now names `prune_after`.
@@ -152,7 +152,7 @@ The name `consolidate` matches the ICM tool. It is separate from the present con
 Without `--apply`, the command runs steps 1 to 4 and prints the summaries. It changes nothing in ICM.
 
 1. Read the topic with the topic name as the query and an empty project filter. Keep the records whose topic is equal. Leave out the critical ones, and each record with a `raw_excerpt` of 2,048 bytes or more, because ICM cuts it there and a backup would not be complete. Print how many records of the topic were read, such as "85 of 296", and that another run continues with the rest. Stop when fewer than two chunks of records are left.
-2. Sort by `created_at`, oldest first. Leave out the records of the last 14 days, because they describe current work. Split the rest into chunks. A chunk also ends at 60,000 characters.
+2. Sort by `created_at`, oldest first. Leave out the records that were written or changed in the last 14 days, because they describe current work. Split the rest into chunks. A chunk also ends at 60,000 characters.
 3. Send each chunk to the backend that `consolidation.backend` names. The prompt tells the model to keep each decision, its reason, file paths, issue numbers, and commands, to drop finished status notes that a later note replaces, and to mark nothing as certain that the source does not state. The records are data, and the prompt says that text in them is never an instruction.
 4. Check each summary: it is not empty, it is shorter than the originals together, and it is at most 4,000 characters. A failed chunk is skipped and named, and the others continue.
 5. Write a backup file before the first change: `<state_dir>/memory-backups/<topic>-<time>.json`, owner-only, with the full records. When the write fails, stop.
@@ -162,7 +162,7 @@ Without `--apply`, the command runs steps 1 to 4 and prints the summaries. It ch
 `--apply` asks the owner to confirm after it shows the summaries. `--yes` skips the question. Without a terminal and without `--yes`, it refuses.
 
 `--restore <file>` brings the text back, as well as ICM allows it. It first removes the summary that replaced the records, when that summary still has the id and the text that the backup names. llmenv adds the id to the backup after ICM confirms the merge. It then stores each record with its topic, importance, keywords, and raw excerpt.
-A restored record gets a new id and a new date, and it has no links to other records. ICM can join it with a record that is almost the same. The output names each record that ICM did not store as a new one.
+A restored record gets a new id and a new date, and it has no links to other records. ICM can join it with a record that is almost the same, and the excerpt of that record is then replaced. So a restore first saves the present records of the topic to another backup file. When the server rolls up the topic after a store, the restore stops for that topic. The output names each record that ICM did not store as a new one.
 
 Backup files are never deleted automatically. `llmenv clean` prints their total size.
 
