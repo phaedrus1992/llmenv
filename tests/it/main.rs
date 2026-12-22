@@ -37,6 +37,7 @@ mod materialize;
 mod mcp_cleartext_public;
 mod mcp_config;
 mod mcp_proxy;
+mod memory_commands;
 mod merge;
 mod merge_proptest;
 mod native_passthrough;
