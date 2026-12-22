@@ -22,9 +22,10 @@ const FUTURE_MARGIN: Duration = Duration::from_secs(60 * 60);
 /// it is cut and cleaned.
 const SHOWN_VALUE_CHARS: usize = 40;
 
-/// Replace `value` with the time of the file at `path` when it is not RFC 3339, or when it is more
-/// than an hour ahead of the clock, and tell the agent once per process. `record` names the
-/// record, such as `task 'x'`, and `field` names the field. Returns true when the value was healed.
+/// Replace `value` with the time of the file at `path` when it is not a readable RFC 3339 time, or
+/// when it is more than an hour ahead of the clock, and tell the agent once per process. `record`
+/// names the record, such as `task 'x'`, and `field` names the field. Returns true when
+/// the value was healed.
 ///
 /// The file time is capped at the clock. A file whose time is ahead of the clock, or cannot be
 /// read, heals to the whole second of the clock, and the notice says so. The value in the file
@@ -206,8 +207,8 @@ enum Source {
     Clock,
 }
 
-/// Why `value` needs a heal: it is not a readable RFC 3339 time, or it is more than [`FUTURE_MARGIN`] ahead of
-/// `now`. A value that needs no heal gives `None`.
+/// Why `value` needs a heal: it is not a readable RFC 3339 time, or it is more than
+/// [`FUTURE_MARGIN`] ahead of `now`. A value that needs no heal gives `None`.
 fn problem(value: &str, now: SystemTime) -> Option<&'static str> {
     match super::parse_rfc3339(value) {
         Err(_) => Some("is not a readable RFC 3339 time"),
