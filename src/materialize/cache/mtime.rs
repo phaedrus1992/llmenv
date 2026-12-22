@@ -426,8 +426,8 @@ mod tests {
             set(&far, 2_000_000_000);
             let folder_link = tree.join("linked-folder");
             std::os::unix::fs::symlink(&outside, &folder_link).unwrap();
-            let epoch = filetime::FileTime::from_unix_time(0, 0);
-            filetime::set_symlink_file_times(&folder_link, epoch, epoch).unwrap();
+            let epoch = std::time::UNIX_EPOCH;
+            crate::test_times::set_link_mtime(&folder_link, epoch).unwrap();
             let mut expected = 0;
             for (i, (own, target)) in links.iter().enumerate() {
                 let target_path = outside.join(format!("t{i}"));
@@ -435,8 +435,8 @@ mod tests {
                 set(&target_path, *target);
                 let link = tree.join(format!("l{i}"));
                 std::os::unix::fs::symlink(&target_path, &link).unwrap();
-                let at = filetime::FileTime::from_unix_time(i64::try_from(*own).unwrap(), 0);
-                filetime::set_symlink_file_times(&link, at, at).unwrap();
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*own);
+                crate::test_times::set_link_mtime(&link, at).unwrap();
                 expected = expected.max(*own);
             }
 
