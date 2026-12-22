@@ -8,8 +8,6 @@ use crate::memory::recall_json::RecallRecord;
 const RECENT_DAYS: i64 = 14;
 /// A chunk also ends at this size, so that one prompt stays in the time limit of the model call.
 const CHUNK_CHARS: usize = 60_000;
-/// icm cuts a longer excerpt in a reply, so a backup of the record would not be complete.
-const EXCERPT_MAX_BYTES: usize = 2048;
 
 /// The records that a merge leaves alone, by reason.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -33,33 +31,20 @@ pub(super) fn chars(record: &RecallRecord) -> usize {
     record.summary.chars().count() + excerpt.chars().count()
 }
 
-fn has_long_excerpt(record: &RecallRecord) -> bool {
-    record.raw_excerpt_bytes.is_some()
-        || record
-            .raw_excerpt
-            .as_ref()
-            .is_some_and(|raw| raw.len() >= EXCERPT_MAX_BYTES)
-}
-
-/// Plan the merge of `records`. The plan has no chunk when fewer than two full chunks of records
-/// can be merged.
+/// Plan the merge of `records`. The plan has no chunk when fewer than two full chunks of old
+/// records are left after the ones that a merge leaves alone.
 pub(super) fn plan(records: Vec<RecallRecord>, chunk_size: usize, now: Timestamp) -> Plan {
     let mut plan = Plan::default();
-    let mut kept: Vec<RecallRecord> = Vec::new();
+    let mut dated: Vec<(Timestamp, RecallRecord)> = Vec::new();
     for record in records {
         if record.importance.trim() == "critical" {
             plan.left_out.critical += 1;
-        } else if has_long_excerpt(&record) {
-            plan.left_out.long_excerpt += 1;
-        } else {
-            kept.push(record);
+            continue;
         }
-    }
-    if kept.len() < chunk_size.saturating_mul(2) {
-        return plan;
-    }
-    let mut dated: Vec<(Timestamp, RecallRecord)> = Vec::new();
-    for record in kept {
+        if record.excerpt_is_cut() {
+            plan.left_out.long_excerpt += 1;
+            continue;
+        }
         let created = record
             .created_at
             .as_deref()
@@ -71,6 +56,9 @@ pub(super) fn plan(records: Vec<RecallRecord>, chunk_size: usize, now: Timestamp
             }
             Some(at) => dated.push((at, record)),
         }
+    }
+    if dated.len() < chunk_size.saturating_mul(2) {
+        return plan;
     }
     dated.sort_by_key(|(at, _)| *at);
     plan.chunks = split(dated.into_iter().map(|(_, r)| r), chunk_size);
@@ -173,6 +161,10 @@ mod tests {
         let records = |n: usize| (0..n).map(|i| record(i, 100)).collect::<Vec<_>>();
         assert!(plan(records(39), 20, now()).chunks.is_empty());
         assert_eq!(plan(records(40), 20, now()).chunks.len(), 2);
+        // Recent records do not count toward the minimum.
+        let mut mixed = records(2);
+        mixed.extend((10..60).map(|n| record(n, 1)));
+        assert!(plan(mixed, 20, now()).chunks.is_empty());
     }
 
     #[test]
@@ -209,8 +201,8 @@ mod tests {
                 }
             }
             let old = ages.iter().filter(|d| **d >= RECENT_DAYS).count();
-            if ages.len() >= 2 * chunk_size {
-                prop_assert_eq!(plan.left_out.recent, ages.len() - old);
+            prop_assert_eq!(plan.left_out.recent, ages.len() - old);
+            if old >= 2 * chunk_size {
                 prop_assert!(old - seen.len() <= 1, "only a last chunk of one is dropped");
             } else {
                 prop_assert!(seen.is_empty());

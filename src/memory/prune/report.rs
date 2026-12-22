@@ -2,7 +2,7 @@
 //! pass of `llmenv export` must keep stdout for the shell (#2947).
 
 use super::{Expired, PruneResult};
-use crate::memory::prune::rule::UNUSED_WEIGHT;
+use crate::memory::prune::rule::WEIGHT_LIMIT;
 
 /// The characters of a record that the dry run shows.
 const SHOWN_CHARS: usize = 80;
@@ -27,9 +27,11 @@ pub(super) fn text(result: &PruneResult) -> String {
     count(result.important, "Kept, high or critical importance");
     count(result.young, "Kept, newer than the prune_after age");
     count(
-        result.used,
-        &format!("Kept, still in use (weight {UNUSED_WEIGHT} or more)"),
+        result.weighty,
+        &format!("Kept, ICM weight {WEIGHT_LIMIT} or more"),
     );
+    count(result.long_excerpt, "Kept, an excerpt too long to back up");
+    count(result.deleted.changed, "Kept, changed during the run");
     count(
         result.unknown,
         "Kept, an importance that prune does not know",
@@ -42,20 +44,27 @@ pub(super) fn text(result: &PruneResult) -> String {
         lines.push(format!("  Would delete: {}", result.expired.len()));
         lines.extend(result.expired.iter().map(expired_line));
     } else {
-        lines.push(format!("  Deleted: {}", result.forgotten));
-        let failed = result.expired.len().saturating_sub(result.forgotten);
-        if failed > 0 {
-            lines.push(format!("  Not deleted, the call failed: {failed}"));
+        lines.push(format!("  Deleted: {}", result.deleted.forgotten));
+        lines.extend(result.deleted.errors.iter().map(|e| format!("  {e}")));
+        if result.deleted.failed > 0 {
+            lines.push(format!(
+                "  Not deleted, a call failed: {}",
+                result.deleted.failed
+            ));
         }
     }
     if let Some(path) = &result.backup {
         lines.push(format!("  Backup: {}", path.display()));
         lines.push(format!(
-            "  To bring the records back: llmenv memory consolidate --restore '{}'",
-            path.display()
+            "  To bring the records back: {}",
+            restore_command(path)
         ));
     }
     lines.join("\n")
+}
+
+fn restore_command(backup: &std::path::Path) -> String {
+    format!("llmenv memory consolidate --restore '{}'", backup.display())
 }
 
 /// One record that a real run deletes. A stored memory cannot put a control character on the
@@ -75,42 +84,73 @@ fn expired_line(expired: &Expired) -> String {
 }
 
 impl PruneResult {
-    /// The records that prune kept because it cannot place them, as a sentence, or `None`.
-    pub(crate) fn kept_unplaced(&self) -> Option<String> {
-        (self.unknown > 0).then(|| {
-            format!(
-                "{} record(s) that prune cannot place, with an importance it does not know. Fix: \
-                 check the icm version, or run `llmenv memory prune --dry-run` to see the counts",
-                self.unknown
-            )
-        })
+    /// What the user must learn about an automatic pass, one line for each fact.
+    pub(crate) fn notices(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let (1.., Some(backup)) = (self.deleted.forgotten, &self.backup) {
+            lines.push(format!(
+                "auto_prune deleted {} old memories. To bring them back: {}",
+                self.deleted.forgotten,
+                restore_command(backup)
+            ));
+        }
+        if self.deleted.failed > 0 {
+            lines.push(format!(
+                "warning: auto_prune did not delete {} memories: {}. Fix: check the memory server \
+                 with `llmenv doctor`",
+                self.deleted.failed,
+                self.deleted.errors.first().map_or("", String::as_str)
+            ));
+        }
+        let unplaced = self.unknown.saturating_add(self.no_data);
+        if unplaced > 0 {
+            lines.push(format!(
+                "warning: auto_prune kept {unplaced} memories with an importance, a date, or a \
+                 weight that it cannot read. Fix: check the icm version, or run `llmenv memory \
+                 prune --dry-run` to see the counts"
+            ));
+        }
+        lines
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::Deleted;
     use super::*;
     use crate::memory::recall_json::RecallRecord;
 
     #[test]
-    fn records_that_prune_cannot_place_are_named() {
-        assert_eq!(PruneResult::default().kept_unplaced(), None);
+    fn an_automatic_pass_tells_what_it_deleted_and_what_it_cannot_read() {
+        assert!(PruneResult::default().notices().is_empty());
         let result = PruneResult {
             unknown: 2,
+            no_data: 1,
+            deleted: Deleted {
+                forgotten: 4,
+                failed: 1,
+                errors: vec!["Cannot delete memory a: down".into()],
+                ..Deleted::default()
+            },
+            backup: Some("/s/b.json".into()),
             ..Default::default()
         };
-        let text = result.kept_unplaced().unwrap_or_default();
+        let lines = result.notices();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("deleted 4 old memories"), "{lines:?}");
+        assert!(lines[0].ends_with("--restore '/s/b.json'"), "{lines:?}");
         assert!(
-            text.starts_with("2 record(s) that prune cannot place"),
-            "{text}"
+            lines[1].contains("did not delete 1 memories: Cannot delete"),
+            "{lines:?}"
         );
+        assert!(lines[2].contains("kept 3 memories"), "{lines:?}");
     }
 
     #[test]
     fn a_dry_run_lists_each_record_on_one_safe_line() {
         let result = PruneResult {
             total: 3,
-            used: 2,
+            weighty: 2,
             dry_run: true,
             expired: vec![Expired {
                 record: RecallRecord {
@@ -133,10 +173,7 @@ mod tests {
         assert!(!line.contains('\u{1b}'), "{text}");
         assert!(line.len() < 130, "{text}");
         assert!(text.contains("Would delete: 1"), "{text}");
-        assert!(
-            text.contains("Kept, still in use (weight 0.1 or more): 2"),
-            "{text}"
-        );
+        assert!(text.contains("Kept, ICM weight 0.1 or more: 2"), "{text}");
     }
 
     #[test]
@@ -147,14 +184,18 @@ mod tests {
         };
         let result = PruneResult {
             total: 2,
-            forgotten: 1,
+            deleted: Deleted {
+                forgotten: 1,
+                failed: 1,
+                ..Deleted::default()
+            },
             expired: vec![expired(), expired()],
             backup: Some("/s/b.json".into()),
             ..Default::default()
         };
         let text = text(&result);
         assert!(text.contains("Deleted: 1"), "{text}");
-        assert!(text.contains("the call failed: 1"), "{text}");
+        assert!(text.contains("a call failed: 1"), "{text}");
         assert!(text.contains("--restore '/s/b.json'"), "{text}");
     }
 }

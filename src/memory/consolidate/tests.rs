@@ -177,3 +177,57 @@ async fn a_summary_cannot_send_a_terminal_escape() {
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("\nb"), "{text:?}");
 }
+
+// The model error can hold the raw output of a child process.
+#[tokio::test]
+async fn a_model_error_cannot_send_a_terminal_escape() {
+    let icm = icm_with(4).await;
+    let preview = prepare(&icm.client(), TOPIC, 2, async |_: String| {
+        anyhow::bail!("bad\u{1b}[2J")
+    })
+    .await
+    .unwrap();
+    assert_eq!(preview.failed.len(), 2);
+    assert!(!preview.text().contains('\u{1b}'), "{:?}", preview.text());
+}
+
+// The owner approves what the preview shows, so the stored text must be the shown text.
+#[tokio::test]
+async fn the_stored_summary_is_the_shown_summary() {
+    let icm = icm_with(4).await;
+    let client = icm.client();
+    let state = tempfile::tempdir().unwrap();
+    let preview = prepare(&client, TOPIC, 2, async |_: String| {
+        Ok("a\u{e0041}\u{200b}\r\nb\u{1b}[2J".to_string())
+    })
+    .await
+    .unwrap();
+    apply(&client, TOPIC, &preview, state.path()).await.unwrap();
+    assert_eq!(icm.summaries(), ["a\nb[2J", "a\nb[2J"]);
+}
+
+#[test]
+fn the_command_line_rejects_flags_that_do_not_fit() {
+    use clap::Parser as _;
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: ConsolidateArgs,
+    }
+    let parse = |line: &str| Cli::try_parse_from(format!("x {line}").split_whitespace());
+    let args = parse("topic").map(|c| c.args).unwrap();
+    assert_eq!((args.apply, args.yes, args.chunk_size), (false, false, 20));
+    assert!(parse("topic --apply --yes --chunk-size 2").is_ok());
+    let restore = parse("--restore /b.json").map(|c| c.args).unwrap();
+    assert_eq!(restore.topic, None);
+    for bad in [
+        "",
+        "topic --yes",
+        "topic --chunk-size 1",
+        "topic --chunk-size 101",
+        "topic --restore /b.json",
+        "--restore /b.json --apply",
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
+}

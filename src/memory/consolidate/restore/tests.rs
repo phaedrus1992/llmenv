@@ -1,0 +1,129 @@
+use super::*;
+use crate::memory::test_server::{FakeIcm, record};
+
+fn parsed(value: serde_json::Value) -> RecallRecord {
+    serde_json::from_value(value).unwrap()
+}
+
+fn merge(summary_id: Option<&str>) -> Merge {
+    Merge {
+        ids: vec!["a".into()],
+        summary: "merged".into(),
+        summary_id: summary_id.map(str::to_string),
+    }
+}
+
+/// A store that holds one record `s` with the text `summary`.
+async fn store_with(summary: &str) -> FakeIcm {
+    let mut s = record("s", "t", "high", 0);
+    s["summary"] = serde_json::json!(summary);
+    FakeIcm::start(vec![s]).await
+}
+
+fn backup_of_a(merges: Vec<Merge>) -> Backup {
+    Backup::new(vec![parsed(record("a", "t", "low", 100))], merges)
+}
+
+#[test]
+fn a_join_is_seen_in_both_reply_forms() {
+    let known: BTreeSet<String> = ["01A".to_string()].into();
+    for (reply, expected) in [
+        ("Stored memory: 01B (+2 links)", false),
+        ("ok:01B (+1 link)\nmore", false),
+        ("ok:01A", true),
+        ("Updated existing memory (similarity 0.97): 01Z", true),
+        ("done", false),
+    ] {
+        assert_eq!(joined(reply, &known), expected, "{reply}");
+    }
+}
+
+#[tokio::test]
+async fn records_that_were_deleted_are_stored_again() {
+    let mut full = record("a", "t", "low", 100);
+    full["raw_excerpt"] = serde_json::json!("raw");
+    let still = record("b", "t", "medium", 100);
+    let icm = FakeIcm::start(vec![still.clone()]).await;
+    let backup = Backup::new(vec![parsed(full), parsed(still)], Vec::new());
+    let out = restore(&icm.client(), &backup).await.unwrap();
+    assert_eq!((out.stored, out.failed), (1, 0));
+    assert_eq!(out.lines, ["[t] b: still in the store"]);
+    let calls = icm.calls("icm_memory_store");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["content"], "text of a");
+    assert_eq!(calls[0]["importance"], "low");
+    assert_eq!(calls[0]["keywords"], serde_json::json!(["k"]));
+    assert_eq!(calls[0]["raw_excerpt"], "raw");
+}
+
+#[tokio::test]
+async fn a_summary_is_removed_only_when_its_id_and_its_text_match() {
+    for (stored, id, removed) in [
+        ("merged", Some("s"), true),
+        ("merged, then edited", Some("s"), false),
+        // Another memory with the same text as the summary.
+        ("merged", Some("other"), false),
+        ("merged", None, false),
+    ] {
+        let icm = store_with(stored).await;
+        let out = restore(&icm.client(), &backup_of_a(vec![merge(id)]))
+            .await
+            .unwrap();
+        assert_eq!(
+            !icm.ids().contains(&"s".to_string()),
+            removed,
+            "{stored} {id:?}"
+        );
+        assert_eq!(out.stored, 1);
+        let named = out.lines.iter().any(|l| l.contains("the summary stays"));
+        assert_eq!(named, !removed && id.is_some(), "{:?}", out.lines);
+    }
+}
+
+#[tokio::test]
+async fn a_summary_that_somebody_made_critical_stays() {
+    let icm = store_with("merged").await;
+    icm.set("s", "importance", serde_json::json!("critical"));
+    let backup = backup_of_a(vec![merge(Some("s"))]);
+    restore(&icm.client(), &backup).await.unwrap();
+    assert!(icm.calls("icm_memory_forget").is_empty());
+}
+
+#[tokio::test]
+async fn a_joined_record_and_a_failed_store_are_named() {
+    let icm = store_with("text of a").await;
+    icm.hide("s");
+    let out = restore(&icm.client(), &backup_of_a(Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(out.stored, 0);
+    assert!(
+        out.lines[0].contains("icm returned 0 of 1 memories"),
+        "{:?}",
+        out.lines
+    );
+    assert!(out.lines[1].contains("icm joined it"), "{:?}", out.lines);
+    icm.fail("icm_memory_store");
+    let out = restore(&icm.client(), &backup_of_a(Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!((out.stored, out.failed), (0, 1));
+    assert!(out.lines[1].contains("cannot store it"), "{:?}", out.lines);
+}
+
+// The error text comes from the server, so it must not reach the terminal as it is.
+#[tokio::test]
+async fn a_topic_that_cannot_be_read_is_named_and_the_run_goes_on() {
+    let icm = store_with("x").await;
+    icm.fail("icm_memory_recall");
+    let out = restore(&icm.client(), &backup_of_a(Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!((out.stored, out.failed), (0, 1));
+    assert!(
+        out.lines[0].starts_with("[t] cannot read the topic"),
+        "{:?}",
+        out.lines
+    );
+    assert!(!out.lines[0].contains('\u{1b}'), "{:?}", out.lines);
+}

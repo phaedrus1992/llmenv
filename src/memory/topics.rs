@@ -17,7 +17,8 @@ const NO_TOPICS: &str = "No topics yet.";
 /// `crates/icm-mcp/src/tools.rs`).
 ///
 /// # Errors
-/// The reply does not start as icm writes it.
+/// The reply, or one line of it, is not as icm writes it. A line that is dropped would make a
+/// topic look absent.
 pub(crate) fn parse(reply: &str) -> anyhow::Result<Vec<TopicCount>> {
     let mut lines = reply.trim().lines();
     match lines.next() {
@@ -28,7 +29,23 @@ pub(crate) fn parse(reply: &str) -> anyhow::Result<Vec<TopicCount>> {
              Fix: run `llmenv doctor` to check the memory server and its version"
         ),
     }
-    Ok(lines.filter_map(topic_line).collect())
+    lines
+        .filter(|line| !line.trim().is_empty() && !is_group_line(line))
+        .map(|line| {
+            topic_line(line).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot read the line {:?} of the icm_memory_list_topics reply. Fix: check \
+                     the icm version, and report the line to llmenv",
+                    crate::util::strip_unsafe_chars(line)
+                )
+            })
+        })
+        .collect()
+}
+
+/// Whether `line` is the `[prefix] (<count> total):` line above the topics with a colon.
+fn is_group_line(line: &str) -> bool {
+    line.trim_start().starts_with('[') && line.ends_with(" total):")
 }
 
 fn topic_line(line: &str) -> Option<TopicCount> {
@@ -54,14 +71,47 @@ fn is_preference(topic: &str) -> bool {
 /// is a whole part of the topic name, in any letter case (`project_matches` in
 /// `crates/icm-core/src/wake_up.rs`). An empty project includes every topic.
 pub(crate) fn in_project(topic: &str, project: &str) -> bool {
-    let parts = |text: &str| -> Vec<String> {
-        text.split(['-', '.', '_', '/', ':'])
-            .filter(|s| !s.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let topic_parts = parts(topic);
-    is_preference(topic) || parts(project).iter().all(|p| topic_parts.contains(p))
+    is_preference(topic) || belongs_to(topic, project)
+}
+
+/// The parts of a name, as icm splits it.
+fn parts(text: &str) -> Vec<String> {
+    text.split(['-', '.', '_', '/', ':'])
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The topics of `all` that prune can read for `project`. icm gives `decisions-my-llmenv` to the
+/// project `llmenv` too, because it holds that part. A delete must not follow that rule, so a
+/// topic of a project with a longer name is left out. The `context-` and `decisions-` topics name
+/// the projects.
+pub(crate) fn own_topics(all: Vec<TopicCount>, project: &str) -> Vec<TopicCount> {
+    let own = parts(project);
+    let longer: Vec<String> = all
+        .iter()
+        .filter_map(|t| {
+            t.name
+                .strip_prefix("context-")
+                .or_else(|| t.name.strip_prefix("decisions-"))
+        })
+        .filter(|other| {
+            let other = parts(other);
+            other.len() > own.len() && own.iter().all(|p| other.contains(p))
+        })
+        .map(str::to_string)
+        .collect();
+    all.into_iter()
+        .filter(|t| in_project(&t.name, project))
+        // An empty project is every project, and none of them has a longer name.
+        .filter(|t| own.is_empty() || !longer.iter().any(|other| belongs_to(&t.name, other)))
+        .collect()
+}
+
+/// Whether each part of `project` is a part of `topic`.
+fn belongs_to(topic: &str, project: &str) -> bool {
+    let topic = parts(topic);
+    parts(project).iter().all(|p| topic.contains(p))
 }
 
 /// Whether prune must keep every record of `topic`, because other projects use it. `global` is the
@@ -129,6 +179,49 @@ mod tests {
         ] {
             assert_eq!(in_project(name, project), expected, "{name} in {project}");
         }
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_topic_is_an_error() {
+        let err = parse("Topics:\n  a: 1 memories\n  b: 2 entries\n").unwrap_err();
+        assert!(err.to_string().contains("b: 2 entries"), "{err}");
+        assert_eq!(parse("Topics:\n\n  a: 1 memories\n").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_delete_leaves_out_the_topics_of_a_project_with_a_longer_name() {
+        let all: Vec<TopicCount> = [
+            "context-llmenv",
+            "decisions-llmenv",
+            "web-fetch-llmenv",
+            "decisions-my-llmenv",
+            "web-fetch-my-llmenv",
+            "context-other",
+            "preferences",
+        ]
+        .iter()
+        .map(|n| topic(n, 1))
+        .collect();
+        let names = |project: &str| -> Vec<String> {
+            own_topics(all.clone(), project)
+                .into_iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        assert_eq!(
+            names("llmenv"),
+            [
+                "context-llmenv",
+                "decisions-llmenv",
+                "web-fetch-llmenv",
+                "preferences"
+            ]
+        );
+        assert_eq!(
+            names("my-llmenv"),
+            ["decisions-my-llmenv", "web-fetch-my-llmenv", "preferences"]
+        );
+        assert_eq!(names("").len(), all.len());
     }
 
     #[test]

@@ -115,13 +115,8 @@ pub(crate) fn auto_prune_if_enabled(
     let mode = super::prune::PruneMode::default();
     match super::prune::run_with(config, config_dir, active, &merged.memory, mode) {
         Ok(result) => {
-            tracing::info!(
-                "auto_prune: forgot {} record(s) ({} total evaluated)",
-                result.forgotten,
-                result.total
-            );
-            if let Some(kept) = result.kept_unplaced() {
-                eprintln!("warning: auto_prune kept {kept}");
+            for line in result.notices() {
+                eprintln!("{line}");
             }
         }
         // `tracing` warnings are off at the default log level, and the user must learn that

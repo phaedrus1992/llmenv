@@ -57,10 +57,10 @@ fn records() -> Vec<serde_json::Value> {
 async fn only_old_unused_records_of_the_project_are_deleted() {
     let case = Case::new(records()).await;
     let result = case.prune("p", false).await.unwrap();
-    assert_eq!(result.forgotten, 2);
+    assert_eq!(result.deleted.forgotten, 2);
     assert_eq!(result.total, 6);
     assert_eq!(result.protected_topics, 2);
-    assert_eq!((result.young, result.used, result.important), (2, 1, 1));
+    assert_eq!((result.young, result.weighty, result.important), (2, 1, 1));
     assert_eq!(
         case.icm.ids(),
         [
@@ -92,7 +92,7 @@ async fn a_dry_run_changes_nothing_and_writes_no_backup() {
     let case = Case::new(records()).await;
     let result = case.prune("p", true).await.unwrap();
     assert_eq!(result.expired.len(), 2);
-    assert_eq!(result.forgotten, 0);
+    assert_eq!(result.deleted.forgotten, 0);
     assert_eq!(case.icm.ids().len(), 9);
     assert!(case.icm.calls("icm_memory_forget").is_empty());
     assert_eq!(case.backups(), 0);
@@ -102,7 +102,7 @@ async fn a_dry_run_changes_nothing_and_writes_no_backup() {
 async fn nothing_to_delete_writes_no_backup() {
     let case = Case::new(vec![record("a", "context-p", "low", 1)]).await;
     let result = case.prune("p", false).await.unwrap();
-    assert_eq!(result.forgotten, 0);
+    assert_eq!(result.deleted.forgotten, 0);
     assert_eq!(case.backups(), 0);
 }
 
@@ -129,7 +129,63 @@ async fn a_failed_delete_is_counted() {
     let case = Case::new(records()).await;
     case.icm.fail("icm_memory_forget");
     let result = case.prune("p", false).await.unwrap();
-    assert_eq!((result.expired.len(), result.forgotten), (2, 0));
+    assert_eq!((result.expired.len(), result.deleted.forgotten), (2, 0));
+    assert_eq!((result.deleted.failed, result.deleted.errors.len()), (2, 2));
+}
+
+// Each failed call can take the whole timeout while the shell prompt waits.
+#[tokio::test]
+async fn repeated_failures_end_the_pass() {
+    let many = (0..10).map(|n| record(&format!("r{n}"), "context-p", "low", 40));
+    let case = Case::new(many.collect()).await;
+    case.icm.fail("icm_memory_forget");
+    let result = case.prune("p", false).await.unwrap();
+    assert_eq!(case.icm.calls("icm_memory_forget").len(), 3);
+    assert_eq!(result.deleted.failed, 10);
+}
+
+// icm joins a new memory with one that is almost the same, and keeps the old id.
+#[tokio::test]
+async fn a_record_that_changed_after_the_first_read_is_kept() {
+    let case = Case::new(records()).await;
+    let old: Vec<Expired> = crate::memory::read::read_topic(&case.icm.client(), "context-p")
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.id == "old-low" || r.id == "used")
+        .map(|record| Expired { record, days: 40 })
+        .collect();
+    case.icm
+        .set("old-low", "summary", serde_json::json!("joined text"));
+    let deleted = delete::delete(&case.icm.client(), &old).await;
+    assert_eq!(
+        (deleted.forgotten, deleted.changed, deleted.failed),
+        (1, 1, 0)
+    );
+    assert!(case.icm.ids().contains(&"old-low".to_string()));
+}
+
+#[tokio::test]
+async fn a_record_that_the_backup_cannot_hold_is_kept() {
+    let mut long = record("long", "context-p", "low", 400);
+    long["raw_excerpt"] = serde_json::json!("x".repeat(2048));
+    long["raw_excerpt_bytes"] = serde_json::json!(6000);
+    let case = Case::new(vec![long]).await;
+    let result = case.prune("p", false).await.unwrap();
+    assert_eq!(result.long_excerpt, 1);
+    assert_eq!(case.icm.ids(), ["long"]);
+}
+
+#[tokio::test]
+async fn the_topics_of_a_project_with_a_longer_name_are_kept() {
+    let case = Case::new(vec![
+        record("own", "context-p", "low", 400),
+        record("theirs", "context-my-p", "low", 400),
+        record("also-theirs", "web-fetch-my-p", "low", 400),
+    ])
+    .await;
+    case.prune("p", false).await.unwrap();
+    assert_eq!(case.icm.ids(), ["theirs", "also-theirs"]);
 }
 
 #[tokio::test]
@@ -137,7 +193,7 @@ async fn a_partial_read_is_named_and_the_rest_is_still_judged() {
     let case = Case::new(records()).await;
     case.icm.hide("new-low");
     let result = case.prune("p", false).await.unwrap();
-    assert_eq!(result.forgotten, 2);
+    assert_eq!(result.deleted.forgotten, 2);
     let note = result.unread_note.unwrap();
     assert!(note.starts_with("1 more memories in 1 topic(s)"), "{note}");
 }

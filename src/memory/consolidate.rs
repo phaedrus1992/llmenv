@@ -195,17 +195,35 @@ async fn apply(
     preview: &Preview,
     state_dir: &Path,
 ) -> anyhow::Result<()> {
-    let records = preview.chunks.iter().flat_map(|c| c.records.clone());
-    let merges = preview.chunks.iter().map(Chunk::merge).collect();
-    let path = Backup::new(records.collect(), merges).write(state_dir, topic)?;
+    let mut backup = Backup::new(
+        preview
+            .chunks
+            .iter()
+            .flat_map(|c| c.records.clone())
+            .collect(),
+        preview.chunks.iter().map(Chunk::merge).collect(),
+    );
+    let path = backup.write(state_dir, topic)?;
     println!("Backup: {}", path.display());
     let mut failed = preview.failed.len();
-    for chunk in &preview.chunks {
+    for (index, chunk) in preview.chunks.iter().enumerate() {
         match merge::replace(client, topic, chunk).await {
-            Ok(line) => println!("{line}"),
+            Ok(replaced) => {
+                println!("chunk {}: {}", chunk.number, replaced.line);
+                backup.merges[index].summary_id = replaced.summary_id;
+                // The records are already in the file. Without the id, a restore only leaves the
+                // summary in the topic.
+                if let Err(e) = backup.save(&path) {
+                    println!(
+                        "chunk {}: cannot add the id of the summary to the backup, so a restore \
+                         will not remove the summary: {e:#}",
+                        chunk.number
+                    );
+                }
+            }
             Err(e) => {
                 failed += 1;
-                println!("chunk {}: {e:#}", chunk.number);
+                println!("chunk {}: {}", chunk.number, super::safe_error(&e));
             }
         }
     }

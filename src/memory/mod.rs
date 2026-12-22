@@ -4,7 +4,7 @@
 //! - `stats`  — record counts by tag/bundle/type
 //! - `list`   — list stored memories for the active scope
 //! - `diff`   — show what changed since last session
-//! - `prune`  — delete old memories that nobody uses
+//! - `prune`  — delete old memories of low importance
 //! - `consolidate` — merge a large topic, or restore a backup
 
 pub(crate) mod auto_prune;
@@ -72,8 +72,13 @@ fn client_for(
         .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e:#}"))
 }
 
+/// The text of an error, safe for a terminal. The memory server and the model write a part of it.
+fn safe_error(e: &anyhow::Error) -> String {
+    crate::util::strip_unsafe_chars(&format!("{e:#}"))
+}
+
 /// Run `work` on its own runtime in another thread, and wait for it. A caller can already be inside
-/// a runtime, which cannot block on a second one.
+/// a runtime, which cannot block on a second one. The error of `work` is safe for a terminal.
 pub(crate) fn blocking<T, F>(work: impl FnOnce() -> F + Send) -> anyhow::Result<T>
 where
     T: Send,
@@ -88,6 +93,7 @@ where
         })
         .join()
         .map_err(|_| anyhow::anyhow!("a memory server call panicked"))?
+        .map_err(|e| anyhow::anyhow!(safe_error(&e)))
     })
 }
 
@@ -145,20 +151,18 @@ pub(crate) fn list() -> anyhow::Result<()> {
 pub(crate) fn diff() -> anyhow::Result<()> {
     let snapshot_path = crate::paths::state_dir()?.join(listing::DIFF_SNAPSHOT);
     let read = scope_records()?;
-    match listing::read_snapshot(&snapshot_path)? {
+    let previous = listing::read_snapshot(&snapshot_path)?;
+    match &previous {
         None => println!("No previous snapshot to diff against. Saved current state as baseline."),
-        Some(previous) => println!("{}", listing::render_diff(&previous, &read)),
+        Some(previous) => println!("{}", listing::render_diff(previous, &read)),
     }
-    listing::write_snapshot(&snapshot_path, &listing::comparable(&read))
+    let baseline = listing::next_baseline(previous.unwrap_or_default(), &read);
+    listing::write_snapshot(&snapshot_path, &baseline)
 }
 
-/// Run the `prune` subcommand: delete the old memories that nobody uses.
+/// Run the `prune` subcommand: delete the old memories of low importance.
 pub(crate) fn prune(mode: prune::PruneMode) -> anyhow::Result<()> {
-    let result = prune::run(mode)?;
-    if result.forgotten > 0 {
-        tracing::info!("memory prune: forgot {} record(s)", result.forgotten);
-    }
-    Ok(())
+    prune::run(mode)
 }
 
 #[cfg(test)]

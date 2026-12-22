@@ -1,8 +1,9 @@
-//! `llmenv memory prune`: deletes old memories that nobody uses (#3420).
+//! `llmenv memory prune`: deletes old memories of low importance (#3420).
 //!
 //! A record is deleted only when its importance is low or medium, it was last written before the
 //! `prune_after` age, its ICM weight is below the unused limit, and its topic is not shared by
-//! other projects. Prune writes the records to a backup file before the first delete.
+//! other projects. Prune writes the records to a backup file before the first delete, and it keeps
+//! a record that the backup cannot hold in full.
 //!
 //! An ICM record has no memory type, so the per-type durations of `memory.retention` cannot be
 //! applied. When `retention` is set, prune refuses to run (#2386).
@@ -15,8 +16,10 @@ use crate::memory::recall_json::RecallRecord;
 use crate::memory::scope::MemoryScope;
 use crate::memory::{read, topics};
 
+mod delete;
 mod report;
 mod rule;
+use delete::Deleted;
 use rule::{Rule, Verdict};
 
 /// Which records a prune pass reads, and whether it deletes them.
@@ -37,18 +40,18 @@ struct Expired {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct PruneResult {
     /// Records that the pass read.
-    pub(crate) total: usize,
+    total: usize,
     /// Topics that other projects use. The pass does not read them.
     protected_topics: usize,
     important: usize,
     young: usize,
-    used: usize,
+    weighty: usize,
+    long_excerpt: usize,
     unknown: usize,
     no_data: usize,
     /// Records that the pass deletes, or would delete in a dry run.
     expired: Vec<Expired>,
-    /// Records that ICM deleted.
-    pub(crate) forgotten: usize,
+    deleted: Deleted,
     dry_run: bool,
     /// How many records the recall left out, as a sentence.
     unread_note: Option<String>,
@@ -94,12 +97,12 @@ fn pass_project(mode: PruneMode, cwd: &Path) -> anyhow::Result<String> {
 /// Run the prune command, and print its summary.
 ///
 /// # Errors
-/// The config cannot be read, or the pass fails.
+/// The config cannot be read, the pass fails, or ICM did not delete a record.
 #[expect(
     clippy::print_stdout,
     reason = "the summary is the output of the prune command"
 )]
-pub(crate) fn run(mode: PruneMode) -> anyhow::Result<PruneResult> {
+pub(crate) fn run(mode: PruneMode) -> anyhow::Result<()> {
     let scope = MemoryScope::load()?;
     let result = run_with(
         &scope.config,
@@ -109,7 +112,13 @@ pub(crate) fn run(mode: PruneMode) -> anyhow::Result<PruneResult> {
         mode,
     )?;
     println!("{}", report::text(&result));
-    Ok(result)
+    anyhow::ensure!(
+        result.deleted.failed == 0,
+        "{} memories were not deleted. Fix: check the memory server with `llmenv doctor`, then \
+         run the command again",
+        result.deleted.failed
+    );
+    Ok(())
 }
 
 /// [`run`] for scopes and memory entries that the caller already resolved, so the caller's
@@ -153,10 +162,9 @@ pub(super) fn run_with(
 
 /// Read the topics of the pass, judge each record, and delete the expired ones.
 async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneResult> {
-    let (protected, own): (Vec<_>, Vec<_>) = read::list_topics(client)
-        .await?
+    let all = read::list_topics(client).await?;
+    let (protected, own): (Vec<_>, Vec<_>) = topics::own_topics(all, pass.project)
         .into_iter()
-        .filter(|t| topics::in_project(&t.name, pass.project))
         .partition(|t| topics::is_protected(&t.name, pass.global_topics));
     let read = read::read_topics(client, &own).await.map_err(|e| {
         anyhow::anyhow!("memory prune cannot read a topic: {e:#}. Nothing was deleted.")
@@ -172,7 +180,8 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
         match pass.rule.judge(&record) {
             Verdict::Important => result.important += 1,
             Verdict::Young => result.young += 1,
-            Verdict::Used => result.used += 1,
+            Verdict::Weighty => result.weighty += 1,
+            Verdict::LongExcerpt => result.long_excerpt += 1,
             Verdict::UnknownImportance => result.unknown += 1,
             Verdict::NoData => result.no_data += 1,
             Verdict::Expired { days } => result.expired.push(Expired { record, days }),
@@ -181,30 +190,9 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
     if !pass.dry_run && !result.expired.is_empty() {
         let records = result.expired.iter().map(|e| e.record.clone()).collect();
         result.backup = Some(Backup::new(records, Vec::new()).write(pass.state_dir, "prune")?);
-        result.forgotten = forget_all(client, &result.expired).await;
+        result.deleted = delete::delete(client, &result.expired).await;
     }
     Ok(result)
-}
-
-/// Delete each record, and give the count that ICM deleted. A failed delete is printed to stderr
-/// and the rest still run.
-#[expect(
-    clippy::print_stderr,
-    reason = "stdout belongs to the shell in an export"
-)]
-async fn forget_all(client: &McpHttpClient, expired: &[Expired]) -> usize {
-    let mut forgotten = 0;
-    for Expired { record, .. } in expired {
-        let args = serde_json::json!({ "id": record.id });
-        match client.call_tool("icm_memory_forget", args).await {
-            Ok(_) => forgotten += 1,
-            Err(e) => eprintln!(
-                "  Cannot delete memory {}: {e:#}",
-                crate::util::strip_unsafe_chars(&record.id)
-            ),
-        }
-    }
-    forgotten
 }
 
 #[cfg(test)]

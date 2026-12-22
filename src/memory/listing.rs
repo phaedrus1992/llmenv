@@ -34,23 +34,35 @@ fn count_note(count: usize, unread: Option<&str>) -> String {
     }
 }
 
-/// The records of the topics that were read in full. A diff of a topic that was read in part
-/// would show a record that the recall left out as removed (#3508).
-pub(crate) fn comparable(read: &TopicRead) -> Vec<SnapshotRecord> {
-    let partial = |topic: &str| read.partial.iter().any(|t| t.name == topic);
-    read.records
-        .iter()
-        .filter(|r| !partial(&r.topic))
-        .map(SnapshotRecord::from)
-        .collect()
+/// Whether the topic of `record` was read in part. A diff of such a topic would show a record that
+/// the recall left out as removed (#3508).
+fn read_in_part(record: &SnapshotRecord, read: &TopicRead) -> bool {
+    read.partial.iter().any(|t| t.name == record.topic)
+}
+
+/// The records of the topics that were read in full.
+fn comparable(read: &TopicRead) -> Vec<SnapshotRecord> {
+    let mut records: Vec<SnapshotRecord> = read.records.iter().map(Into::into).collect();
+    records.retain(|r| !read_in_part(r, read));
+    records
+}
+
+/// The records to save for the next diff. A topic that was read in part keeps its records of the
+/// last full read, so the next full read still finds what changed.
+pub(crate) fn next_baseline(
+    previous: Vec<SnapshotRecord>,
+    read: &TopicRead,
+) -> Vec<SnapshotRecord> {
+    let mut next = comparable(read);
+    next.extend(previous.into_iter().filter(|r| read_in_part(r, read)));
+    next
 }
 
 /// The text of `memory diff` for a saved baseline.
 pub(crate) fn render_diff(previous: &[SnapshotRecord], read: &TopicRead) -> String {
-    let partial = |topic: &str| read.partial.iter().any(|t| t.name == topic);
     let previous: Vec<SnapshotRecord> = previous
         .iter()
-        .filter(|r| !partial(&r.topic))
+        .filter(|r| !read_in_part(r, read))
         .cloned()
         .collect();
     let current = comparable(read);
@@ -251,7 +263,10 @@ mod tests {
         assert!(!text.contains("b2"), "{text}");
         assert!(text.contains("1 memories. Not compared"), "{text}");
         assert!(text.ends_with("whole topic: big."), "{text}");
-        assert_eq!(comparable(&now), [rec("a", "new")]);
+        let kept: Vec<SnapshotRecord> = previous[1..].to_vec();
+        let baseline = next_baseline(previous.to_vec(), &now);
+        assert_eq!(baseline[0], rec("a", "new"));
+        assert_eq!(baseline[1..], kept, "the part keeps its last full baseline");
     }
 
     #[test]

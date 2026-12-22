@@ -49,6 +49,33 @@ pub(crate) struct RecallRecord {
     pub raw_excerpt_bytes: Option<u64>,
 }
 
+/// The size in bytes at which icm cuts an excerpt in a reply (`MAX_RAW_IN_RECALL` in
+/// `crates/icm-mcp/src/tools.rs`).
+const EXCERPT_CUT_BYTES: usize = 2048;
+
+impl RecallRecord {
+    /// Whether the reply possibly holds only a part of the excerpt. A backup of the record is then
+    /// not complete, so nothing may delete it.
+    pub(crate) fn excerpt_is_cut(&self) -> bool {
+        self.raw_excerpt_bytes.is_some()
+            || self
+                .raw_excerpt
+                .as_ref()
+                .is_some_and(|raw| raw.len() >= EXCERPT_CUT_BYTES)
+    }
+
+    /// Whether `other` is the same record with the same content. The weight and the score change
+    /// without a write, so they do not count.
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.topic == other.topic
+            && self.summary == other.summary
+            && self.importance == other.importance
+            && self.raw_excerpt == other.raw_excerpt
+            && self.updated_at == other.updated_at
+    }
+}
+
 /// Read an optional field, and read a value of another type as absent. The hooks need only the
 /// text of a record, so a changed extra field must not make the whole reply unreadable.
 fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -124,7 +151,12 @@ fn record(index: usize, value: serde_json::Value) -> Result<RecallRecord, Recall
         reason,
         shape: shape(value),
     };
-    let parsed = RecallRecord::deserialize(&value).map_err(|e| bad(e.to_string(), &value))?;
+    let mut parsed = RecallRecord::deserialize(&value).map_err(|e| bad(e.to_string(), &value))?;
+    let excerpt = value.get("raw_excerpt").unwrap_or(&serde_json::Value::Null);
+    if parsed.raw_excerpt.is_none() && !excerpt.is_null() {
+        // An excerpt that this reader cannot read counts as cut, so the record is never deleted.
+        parsed.raw_excerpt_bytes.get_or_insert(0);
+    }
     if parsed.id.trim().is_empty() {
         return Err(bad("the id is blank".to_string(), &value));
     }

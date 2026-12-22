@@ -219,3 +219,32 @@ fn an_extra_field_of_another_type_reads_as_absent() {
     assert_eq!(records[0].raw_excerpt.as_deref(), Some("raw"));
     assert_eq!(records[0].raw_excerpt_bytes, None);
 }
+
+#[test]
+fn an_excerpt_that_is_cut_or_not_readable_is_known() {
+    let cut = |extra: &str| {
+        let body = format!(r#"[{{"id":"a","topic":"t","summary":"s","importance":"low"{extra}}}]"#);
+        parse(&body).unwrap()[0].excerpt_is_cut()
+    };
+    assert!(!cut(""));
+    assert!(!cut(r#","raw_excerpt":null"#));
+    assert!(!cut(&format!(r#","raw_excerpt":"{}""#, "x".repeat(2047))));
+    assert!(cut(&format!(r#","raw_excerpt":"{}""#, "x".repeat(2048))));
+    assert!(cut(r#","raw_excerpt":"x","raw_excerpt_bytes":9000"#));
+    assert!(cut(r#","raw_excerpt":{"text":"x"}"#));
+}
+
+#[test]
+fn a_weight_change_is_not_a_content_change_and_a_write_is() {
+    let old = RecallRecord {
+        id: "a".into(),
+        weight: Some(0.5),
+        updated_at: Some("2026-10-01T00:00:00Z".into()),
+        ..RecallRecord::default()
+    };
+    let mut now = old.clone();
+    now.weight = Some(0.4);
+    assert!(now.same_content(&old));
+    now.updated_at = Some("2026-10-02T00:00:00Z".into());
+    assert!(!now.same_content(&old));
+}

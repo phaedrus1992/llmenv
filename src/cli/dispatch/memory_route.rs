@@ -54,6 +54,15 @@ mod tests {
     static CALLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
+    /// Hold the turn of this test, with an empty call list.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        let guard = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        taken();
+        guard
+    }
+
     fn note(call: &str) {
         CALLS
             .lock()
@@ -97,10 +106,7 @@ mod tests {
     /// Each command runs its own action, and no other.
     #[test]
     fn each_command_runs_only_its_own_action() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        taken();
+        let _one = serial();
         let actions = fake();
         route(MemoryCommand::Stats, &actions).expect("stats");
         assert_eq!(taken(), ["stats"]);
@@ -122,10 +128,7 @@ mod tests {
     /// Each flag reaches the prune action in both states.
     #[test]
     fn prune_gets_its_flags_as_given() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        taken();
+        let _one = serial();
         let actions = fake();
         for (dry_run, all_projects) in [(true, false), (false, true)] {
             let command = MemoryCommand::Prune {
@@ -140,10 +143,7 @@ mod tests {
     /// An action error comes back unchanged, so the command exits with its message.
     #[test]
     fn an_action_error_is_returned_to_the_caller() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        taken();
+        let _one = serial();
         let err = route(MemoryCommand::Diff, &fake()).expect_err("diff fails");
         assert_eq!(err.to_string(), "diff failed");
         taken();

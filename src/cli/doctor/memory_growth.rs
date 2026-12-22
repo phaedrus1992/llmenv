@@ -12,7 +12,7 @@ use crate::memory::topics::TopicCount;
 const MAX_TRANSCRIPT_MESSAGES: u64 = 400_000;
 /// The cleanup job keeps 90 days at most. A week more allows for a few missed runs.
 const MAX_TRANSCRIPT_DAYS: i64 = 97;
-/// A topic above this size no longer fits in one recall.
+/// A topic above this size possibly does not fit in one recall.
 const MAX_TOPIC_MEMORIES: usize = 100;
 /// The number of large topics that the warning names.
 const NAMED_TOPICS: usize = 3;
@@ -62,8 +62,9 @@ fn transcript_checks(
     }];
     let oldest = stats["oldest"]
         .as_str()
+        .filter(|_| cleaned)
         .and_then(|text| text.parse::<jiff::Timestamp>().ok());
-    if let (true, Some(oldest)) = (cleaned, oldest) {
+    if let Some(oldest) = oldest {
         let days = now.duration_since(oldest).as_hours() / 24;
         if days > MAX_TRANSCRIPT_DAYS {
             checks.push((
@@ -110,8 +111,8 @@ fn topic_check(topics: anyhow::Result<Vec<TopicCount>>) -> (CheckLevel, String) 
     (
         CheckLevel::Warn,
         format!(
-            "{} topic(s) hold more than {MAX_TOPIC_MEMORIES} memories, so a recall cannot return \
-             the whole topic. The largest: {}. Fix: run `llmenv memory consolidate <topic>`.",
+            "{} topic(s) hold more than {MAX_TOPIC_MEMORIES} memories, so one recall \
+             possibly cannot return the whole topic. The largest: {}. Fix: run `llmenv memory consolidate <topic>`.",
             large.len(),
             names.join(", ")
         ),

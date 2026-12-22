@@ -20,6 +20,9 @@ const LABEL_MAX: usize = 80;
 pub(crate) struct Merge {
     pub ids: Vec<String>,
     pub summary: String,
+    /// The id of the stored summary. It is absent until icm confirms the merge.
+    #[serde(default)]
+    pub summary_id: Option<String>,
 }
 
 /// The content of one backup file.
@@ -49,20 +52,27 @@ impl Backup {
     pub(crate) fn write(&self, state_dir: &Path, label: &str) -> anyhow::Result<PathBuf> {
         let dir = state_dir.join(DIR);
         let path = dir.join(file_name(label, jiff::Timestamp::now()));
-        let write = || -> anyhow::Result<()> {
-            crate::paths::create_dir_owner_only(&dir)?;
-            let text = serde_json::to_vec_pretty(self)?;
-            crate::paths::write_owner_only_atomic(&path, &text)?;
-            Ok(())
-        };
-        write().with_context(|| {
-            format!(
-                "cannot write the memory backup {}. Nothing was changed. Fix: make the folder \
-                 writable, then run the command again",
-                path.display()
-            )
-        })?;
+        crate::paths::create_dir_owner_only(&dir)
+            .map_err(anyhow::Error::new)
+            .and_then(|()| self.save(&path))
+            .with_context(|| {
+                format!(
+                    "cannot write the memory backup {}. Nothing was changed. Fix: make the folder \
+                     writable, then run the command again",
+                    path.display()
+                )
+            })?;
         Ok(path)
+    }
+
+    /// Write the backup to `path`, and replace the file when it exists.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub(crate) fn save(&self, path: &Path) -> anyhow::Result<()> {
+        let text = serde_json::to_vec_pretty(self)?;
+        crate::paths::write_owner_only_atomic(path, &text)?;
+        Ok(())
     }
 
     /// Read a backup file.
@@ -146,6 +156,7 @@ pub(crate) fn usage_line(state_dir: &Path) -> Option<String> {
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn backup() -> Backup {
         let record = RecallRecord {
@@ -163,6 +174,7 @@ mod tests {
             vec![Merge {
                 ids: vec!["a".into()],
                 summary: "m".into(),
+                summary_id: Some("s".into()),
             }],
         )
     }
@@ -179,6 +191,58 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
+    }
+
+    fn arb_record() -> impl Strategy<Value = RecallRecord> {
+        (
+            "[a-zA-Z0-9]{1,12}",
+            "(?s).{0,12}",
+            "(?s).{0,40}",
+            "[a-z]{0,8}",
+            prop::collection::vec("(?s).{0,8}", 0..3),
+            prop::option::of("(?s).{0,40}"),
+            prop::option::of(any::<u64>()),
+        )
+            .prop_map(
+                |(id, topic, summary, importance, keywords, raw_excerpt, bytes)| RecallRecord {
+                    id,
+                    topic,
+                    summary,
+                    importance,
+                    keywords,
+                    raw_excerpt,
+                    raw_excerpt_bytes: bytes,
+                    ..RecallRecord::default()
+                },
+            )
+    }
+
+    proptest! {
+        // The backup is the only copy of a deleted record, so each field must read back.
+        #[test]
+        fn any_backup_reads_back_as_written(
+            records in prop::collection::vec(arb_record(), 0..5),
+            merges in prop::collection::vec(
+                (
+                    prop::collection::vec("[A-Z0-9]{1,6}", 0..4),
+                    "(?s).{0,40}",
+                    prop::option::of("[A-Z0-9]{1,6}"),
+                ),
+                0..3,
+            ),
+            label in "(?s).{0,100}",
+        ) {
+            let merges = merges
+                .into_iter()
+                .map(|(ids, summary, summary_id)| Merge { ids, summary, summary_id })
+                .collect();
+            let backup = Backup::new(records, merges);
+            let state = tempfile::tempdir().unwrap();
+            let path = backup.write(state.path(), &label).unwrap();
+            let dir = state.path().join(DIR);
+            prop_assert_eq!(path.parent(), Some(dir.as_path()));
+            prop_assert_eq!(Backup::read(&path).unwrap(), backup);
         }
     }
 

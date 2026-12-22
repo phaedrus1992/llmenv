@@ -2,6 +2,7 @@
 
 use crate::memory::consolidate::plan::chars;
 use crate::memory::recall_json::RecallRecord;
+use crate::util::strip_unsafe_chars;
 
 /// The longest summary that is accepted. A longer one is cut by the readers of a recall.
 const SUMMARY_MAX_CHARS: usize = 4_000;
@@ -45,12 +46,15 @@ pub(super) fn prompt(chunk: &[RecallRecord]) -> String {
     text
 }
 
-/// The summary in a model reply.
+/// The summary in a model reply, without the characters that a terminal does not show. A record
+/// can make the model repeat hidden text, and the owner must see all that is stored.
 ///
 /// # Errors
 /// The reply is empty, not shorter than the records together, or too long.
 pub(super) fn check(reply: &str, chunk: &[RecallRecord]) -> anyhow::Result<String> {
-    let summary = reply.trim();
+    let lines: Vec<String> = reply.lines().map(strip_unsafe_chars).collect();
+    let text = lines.join("\n");
+    let summary = text.trim();
     let length = summary.chars().count();
     let originals: usize = chunk.iter().map(chars).sum();
     anyhow::ensure!(length > 0, "the summary is empty");
@@ -69,6 +73,7 @@ pub(super) fn check(reply: &str, chunk: &[RecallRecord]) -> anyhow::Result<Strin
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn record(summary: &str) -> RecallRecord {
         RecallRecord {
@@ -106,5 +111,26 @@ mod tests {
         assert!(check("abc", &small).is_ok());
         let err = check("abcd", &small).unwrap_err().to_string();
         assert!(err.contains("together have only 4"), "{err}");
+    }
+
+    proptest! {
+        // The text of a record can never start a new line or end the list.
+        #[test]
+        fn each_record_reads_back_from_its_own_line(
+            texts in prop::collection::vec(("(?s).{0,60}", prop::option::of("(?s).{0,20}")), 1..6),
+        ) {
+            let chunk: Vec<RecallRecord> = texts
+                .iter()
+                .map(|(text, raw)| RecallRecord { raw_excerpt: raw.clone(), ..record(text) })
+                .collect();
+            let text = prompt(&chunk);
+            let lines: Vec<&str> = text[PROMPT.len()..].split_terminator('\n').collect();
+            prop_assert_eq!(lines.len(), chunk.len());
+            for (line, (text, raw)) in lines.iter().zip(&texts) {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                prop_assert_eq!(value["text"].as_str(), Some(text.as_str()));
+                prop_assert_eq!(value["excerpt"].as_str(), raw.as_deref());
+            }
+        }
     }
 }

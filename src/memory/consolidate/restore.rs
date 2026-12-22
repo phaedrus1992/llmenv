@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::hook_run::mcp_client::McpHttpClient;
-use crate::memory::backup::Backup;
-use crate::memory::read;
+use crate::memory::backup::{Backup, Merge};
 use crate::memory::recall_json::RecallRecord;
+use crate::memory::topics::TopicCount;
+use crate::memory::{read, safe_error};
 use crate::util::strip_unsafe_chars;
 
 /// What a restore did, as output lines and counts.
@@ -17,30 +18,79 @@ pub(super) struct Restored {
 }
 
 /// Bring the records of `backup` back. Each summary that replaced records is removed first, when
-/// it still has the text that llmenv wrote. A record that is still in the store is left alone.
+/// it still has the id and the text that the backup names. A record that is still in the store is
+/// left alone.
+///
+/// A topic that cannot be read is counted as failed, and the others continue, so the output names
+/// everything that the run changed.
 ///
 /// # Errors
-/// A topic cannot be read. The topics before it are already restored.
+/// The topics of the store cannot be listed. Nothing was changed.
 pub(super) async fn restore(client: &McpHttpClient, backup: &Backup) -> anyhow::Result<Restored> {
+    let counts = read::list_topics(client).await?;
     let mut by_topic: BTreeMap<&str, Vec<&RecallRecord>> = BTreeMap::new();
     for record in &backup.records {
         by_topic.entry(&record.topic).or_default().push(record);
     }
     let mut out = Restored::default();
     for (topic, records) in by_topic {
-        let current = read::read_topic(client, topic).await?;
-        let mut known: BTreeSet<String> = current.iter().map(|r| r.id.clone()).collect();
-        remove_summaries(client, backup, &records, &current, &mut out).await;
-        for record in records {
-            if known.contains(&record.id) {
-                out.lines
-                    .push(format!("{}: still in the store", name(record)));
-                continue;
+        match read::read_topic(client, topic).await {
+            Ok(current) => {
+                out.lines.extend(partial_note(topic, &counts, &current));
+                restore_topic(client, &backup.merges, &records, current, &mut out).await;
             }
-            store(client, record, &mut known, &mut out).await;
+            Err(e) => {
+                out.failed += records.len();
+                out.lines.push(format!(
+                    "[{}] cannot read the topic, so its records were not stored: {}",
+                    strip_unsafe_chars(topic),
+                    safe_error(&e)
+                ));
+            }
         }
     }
     Ok(out)
+}
+
+/// The line that says icm returned a part of the topic only. The checks below then miss a record
+/// that is in the store.
+fn partial_note(topic: &str, counts: &[TopicCount], current: &[RecallRecord]) -> Option<String> {
+    let count = counts.iter().find(|t| t.name == topic)?.count;
+    (count > current.len()).then(|| {
+        format!(
+            "[{}] icm returned {} of {count} memories. A record that it did not return can be in \
+             the topic two times after this run.",
+            strip_unsafe_chars(topic),
+            current.len()
+        )
+    })
+}
+
+async fn restore_topic(
+    client: &McpHttpClient,
+    merges: &[Merge],
+    records: &[&RecallRecord],
+    current: Vec<RecallRecord>,
+    out: &mut Restored,
+) {
+    let merges = merges
+        .iter()
+        .filter(|m| records.iter().any(|r| m.ids.contains(&r.id)));
+    for merge in merges {
+        remove_summary(client, merge, &current, out).await;
+    }
+    let mut known: BTreeSet<String> = current.iter().map(|r| r.id.clone()).collect();
+    for record in records {
+        if current
+            .iter()
+            .any(|now| now.id == record.id || now.summary == record.summary)
+        {
+            out.lines
+                .push(format!("{}: still in the store", name(record)));
+        } else {
+            store(client, record, &mut known, out).await;
+        }
+    }
 }
 
 fn name(record: &RecallRecord) -> String {
@@ -51,36 +101,41 @@ fn name(record: &RecallRecord) -> String {
     )
 }
 
-/// Delete the summaries that replaced `records`.
-async fn remove_summaries(
+/// Delete the summary of one merge.
+///
+/// The id and the text must both match. A delete in icm is permanent, and another memory can have
+/// the same text as the summary.
+async fn remove_summary(
     client: &McpHttpClient,
-    backup: &Backup,
-    records: &[&RecallRecord],
+    merge: &Merge,
     current: &[RecallRecord],
     out: &mut Restored,
 ) {
-    let merges = backup
-        .merges
+    // Without an id the merge did not run, or its result is not known.
+    let Some(id) = &merge.summary_id else { return };
+    let found = current
         .iter()
-        .filter(|m| records.iter().any(|r| m.ids.contains(&r.id)));
-    for merge in merges {
-        // A record of the backup can have the same text as the summary, and it must stay.
-        let summary = current
-            .iter()
-            .find(|r| r.summary == merge.summary && !merge.ids.contains(&r.id));
-        let Some(summary) = summary else { continue };
-        let args = serde_json::json!({ "id": summary.id });
-        match client.call_tool("icm_memory_forget", args).await {
-            Ok(_) => out
-                .lines
-                .push(format!("{}: removed the summary", name(summary))),
-            Err(e) => {
-                out.failed += 1;
-                out.lines.push(format!(
-                    "{}: cannot remove the summary: {e:#}",
-                    name(summary)
-                ));
-            }
+        .find(|r| r.id == *id && r.summary == merge.summary && r.importance != "critical");
+    let Some(summary) = found else {
+        out.lines.push(format!(
+            "{}: the summary stays, because its text changed, it was removed, or icm did not \
+             return it",
+            strip_unsafe_chars(id)
+        ));
+        return;
+    };
+    let args = serde_json::json!({ "id": id });
+    match client.call_tool("icm_memory_forget", args).await {
+        Ok(_) => out
+            .lines
+            .push(format!("{}: removed the summary", name(summary))),
+        Err(e) => {
+            out.failed += 1;
+            out.lines.push(format!(
+                "{}: cannot remove the summary: {}",
+                name(summary),
+                safe_error(&e)
+            ));
         }
     }
 }
@@ -105,13 +160,15 @@ async fn store(
         Ok(reply) => reply,
         Err(e) => {
             out.failed += 1;
-            out.lines
-                .push(format!("{}: cannot store it: {e:#}", name(record)));
+            out.lines.push(format!(
+                "{}: cannot store it: {}",
+                name(record),
+                safe_error(&e)
+            ));
             return;
         }
     };
-    // icm joins a record with one that is almost the same, and answers with the id of that one.
-    if known.iter().any(|id| reply.contains(id.as_str())) {
+    if joined(&reply, known) {
         out.lines.push(format!(
             "{}: icm joined it with a memory that is almost the same",
             name(record)
@@ -120,12 +177,13 @@ async fn store(
     }
     out.stored += 1;
     known.extend(stored_id(&reply));
-    if record.raw_excerpt_bytes.is_some() {
-        out.lines.push(format!(
-            "{}: stored, but the backup holds only the first part of its excerpt",
-            name(record)
-        ));
-    }
+}
+
+/// Whether icm joined the record with another one. It says so, except in compact mode, where only
+/// the id of the other record shows it.
+fn joined(reply: &str, known: &BTreeSet<String>) -> bool {
+    reply.starts_with("Updated existing memory")
+        || stored_id(reply).is_some_and(|id| known.contains(&id))
 }
 
 /// The id in a store reply: `Stored memory: <id>`, or `ok:<id>` from a server in compact mode.
@@ -136,73 +194,4 @@ fn stored_id(reply: &str) -> Option<String> {
 
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
-mod tests {
-    use super::*;
-    use crate::memory::backup::Merge;
-    use crate::memory::test_server::{FakeIcm, record};
-
-    fn parsed(value: serde_json::Value) -> RecallRecord {
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn the_id_is_read_from_both_reply_forms() {
-        assert_eq!(stored_id("Stored memory: 01A (+2 links)").unwrap(), "01A");
-        assert_eq!(stored_id("ok:01A (+1 link)\nmore").unwrap(), "01A");
-        assert_eq!(stored_id("done"), None);
-    }
-
-    #[tokio::test]
-    async fn records_that_were_deleted_are_stored_again() {
-        let mut full = record("a", "t", "low", 100);
-        full["raw_excerpt"] = serde_json::json!("raw");
-        full["raw_excerpt_bytes"] = serde_json::json!(5000);
-        let still = record("b", "t", "medium", 100);
-        let icm = FakeIcm::start(vec![still.clone()]).await;
-        let backup = Backup::new(vec![parsed(full), parsed(still)], Vec::new());
-        let out = restore(&icm.client(), &backup).await.unwrap();
-        assert_eq!((out.stored, out.failed), (1, 0));
-        let text = out.lines.join("\n");
-        assert!(
-            text.contains("[t] a: stored, but the backup holds"),
-            "{text}"
-        );
-        assert!(text.contains("[t] b: still in the store"), "{text}");
-        let calls = icm.calls("icm_memory_store");
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0]["content"], "text of a");
-        assert_eq!(calls[0]["importance"], "low");
-        assert_eq!(calls[0]["keywords"], serde_json::json!(["k"]));
-        assert_eq!(calls[0]["raw_excerpt"], "raw");
-    }
-
-    #[tokio::test]
-    async fn a_summary_with_changed_text_stays() {
-        let mut summary = record("s", "t", "high", 0);
-        summary["summary"] = serde_json::json!("merged, then edited");
-        let icm = FakeIcm::start(vec![summary]).await;
-        let merge = Merge {
-            ids: vec!["a".into()],
-            summary: "merged".into(),
-        };
-        let backup = Backup::new(vec![parsed(record("a", "t", "low", 100))], vec![merge]);
-        let out = restore(&icm.client(), &backup).await.unwrap();
-        assert_eq!(out.stored, 1);
-        assert_eq!(icm.ids(), ["s", "new-1"]);
-    }
-
-    #[tokio::test]
-    async fn a_joined_record_and_a_failed_store_are_named() {
-        let mut same = record("s", "t", "high", 0);
-        same["summary"] = serde_json::json!("text of a");
-        let icm = FakeIcm::start(vec![same]).await;
-        let backup = Backup::new(vec![parsed(record("a", "t", "low", 100))], Vec::new());
-        let out = restore(&icm.client(), &backup).await.unwrap();
-        assert_eq!(out.stored, 0);
-        assert!(out.lines[0].contains("icm joined it"), "{:?}", out.lines);
-        icm.fail("icm_memory_store");
-        let out = restore(&icm.client(), &backup).await.unwrap();
-        assert_eq!((out.stored, out.failed), (0, 1));
-        assert!(out.lines[0].contains("cannot store it"), "{:?}", out.lines);
-    }
-}
+mod tests;

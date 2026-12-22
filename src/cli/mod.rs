@@ -861,7 +861,7 @@ enum MemoryCommand {
     List,
     /// Show what changed since the last session.
     Diff,
-    /// Delete old memories of the current project that nobody uses.
+    /// Delete old memories of low importance in the current project.
     ///
     /// Deletes a low- or medium-importance memory that is older than `prune_after` and that ICM
     /// gives a weight below 0.1. Keeps the topics that every project uses. Writes a backup file
