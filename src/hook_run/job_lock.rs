@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 use crate::hook_run::checkpoint::{JobKind, now_secs};
 
 mod attempts;
+mod finished;
 use attempts::give_back_attempt;
 pub(crate) use attempts::give_back_resume_attempt;
+use finished::finished;
 
 /// The lock file of the job whose checkpoint is `checkpoint_path`.
 pub(crate) fn beside(checkpoint_path: &Path) -> PathBuf {
@@ -177,7 +179,7 @@ pub(crate) fn run_locked<T>(
         }
         return Ok(None);
     };
-    if let Some(path) = checkpoint.filter(|path| !path.exists()) {
+    if let Some(path) = checkpoint.filter(|path| finished(path)) {
         tracing::info!(
             lock = %lock.display(),
             "the {} job already finished, so this job stops",
@@ -211,7 +213,7 @@ pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Resul
         note_busy(&lock, kind);
         return Ok(None);
     };
-    if checkpoint.exists() {
+    if !finished(checkpoint) {
         return Ok(Some(held));
     }
     // The checkpoint is gone, and the lock above made its file again.
@@ -224,7 +226,7 @@ pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Resul
 /// is released. A file that cannot be removed is logged, and the prune removes it later.
 pub(crate) fn remove_if_finished(checkpoint: &Path) {
     let lock = beside(checkpoint);
-    if !checkpoint.exists()
+    if finished(checkpoint)
         && let Err(e) = std::fs::remove_file(&lock)
         && e.kind() != std::io::ErrorKind::NotFound
     {
