@@ -39,7 +39,7 @@ pub(crate) fn parse_rfc3339(text: &str) -> anyhow::Result<SystemTime> {
 /// bad value fails at the read and not in the order (#3856).
 ///
 /// # Errors
-/// Errors if `text` is not RFC 3339.
+/// Errors if `text` is not RFC 3339, or if the system clock cannot hold the instant.
 pub(crate) fn validate_stored(text: &str) -> anyhow::Result<()> {
     parse_rfc3339(text).map(|_| ())
 }

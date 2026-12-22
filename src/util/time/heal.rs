@@ -206,11 +206,11 @@ enum Source {
     Clock,
 }
 
-/// Why `value` needs a heal: it is not RFC 3339, or it is more than [`FUTURE_MARGIN`] ahead of
+/// Why `value` needs a heal: it is not a readable RFC 3339 time, or it is more than [`FUTURE_MARGIN`] ahead of
 /// `now`. A value that needs no heal gives `None`.
 fn problem(value: &str, now: SystemTime) -> Option<&'static str> {
     match super::parse_rfc3339(value) {
-        Err(_) => Some("is not RFC 3339"),
+        Err(_) => Some("is not a readable RFC 3339 time"),
         Ok(at) => at
             .duration_since(now)
             .is_ok_and(|ahead| ahead > FUTURE_MARGIN)
@@ -279,7 +279,11 @@ mod tests {
         assert_eq!(ours.len(), 1, "{notices}");
         assert!(ours[0].contains("created_at"), "{}", ours[0]);
         assert!(ours[0].contains("\"yesterday\""), "{}", ours[0]);
-        assert!(ours[0].contains("is not RFC 3339"), "{}", ours[0]);
+        assert!(
+            ours[0].contains("is not a readable RFC 3339 time"),
+            "{}",
+            ours[0]
+        );
         assert!(ours[0].contains(&value), "the new value: {}", ours[0]);
         assert!(ours[0].contains("Fix:"), "{}", ours[0]);
     }
