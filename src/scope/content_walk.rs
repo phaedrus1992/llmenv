@@ -13,6 +13,15 @@ fn unread_reason(path: Option<&std::path::Path>, cause: String) -> String {
     }
 }
 
+/// The depth of the folder that the walk could not read. An error with no path has the depth of the
+/// entries that are missing, and those are one level below the folder.
+fn failed_depth(path: Option<&std::path::Path>, depth: usize) -> usize {
+    match path {
+        Some(_) => depth,
+        None => depth.saturating_sub(1),
+    }
+}
+
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
 /// below the root skips one entry, so it is a warning (#3070).
 fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
@@ -110,8 +119,9 @@ pub(crate) fn matches_content_all<'a>(
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }
+                let failed_at = failed_depth(e.path(), e.depth());
                 shallowest_failure =
-                    Some(shallowest_failure.map_or(e.depth(), |d| d.min(e.depth())));
+                    Some(shallowest_failure.map_or(failed_at, |d| d.min(failed_at)));
                 continue;
             }
         };
@@ -296,6 +306,14 @@ mod tests {
             notices.contains("content-walk-gone-3070") && notices.contains("Fix:"),
             "{notices}"
         );
+    }
+
+    #[test]
+    fn an_error_with_no_path_is_about_the_folder_one_level_up() {
+        let named = std::path::Path::new("/tree/a");
+        assert_eq!(failed_depth(Some(named), 1), 1);
+        assert_eq!(failed_depth(None, 1), 0);
+        assert_eq!(failed_depth(None, 0), 0);
     }
 
     #[test]
