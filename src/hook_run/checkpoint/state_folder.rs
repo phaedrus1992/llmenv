@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 /// # Errors
 /// The working folder cannot be read, so the path cannot be made absolute.
 fn absolute(dir: &Path) -> anyhow::Result<PathBuf> {
+    if dir.as_os_str().is_empty() {
+        anyhow::bail!(
+            "the state folder is an empty path. Fix: set LLMENV_STATE_DIR to an absolute path, or \
+             unset it."
+        );
+    }
     std::path::absolute(dir).map_err(|e| {
         anyhow::anyhow!(
             "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
@@ -45,11 +51,18 @@ pub(crate) fn pin(cmd: &mut std::process::Command) {
 }
 
 fn pin_to(cmd: &mut std::process::Command, dir: anyhow::Result<PathBuf>) {
-    let set = cmd
-        .get_envs()
-        .find(|(name, _)| *name == "LLMENV_STATE_DIR")
-        .and_then(|(_, value)| value.map(PathBuf::from));
-    let dir = set.map_or(dir, Ok);
+    let dir = match cmd.get_envs().find(|(name, _)| *name == "LLMENV_STATE_DIR") {
+        // The caller removed the variable on purpose, so the child uses its default folder.
+        Some((_, None)) => return,
+        // A value that the caller set follows the rules of `paths::state_dir`: an empty value is
+        // not set, and a leading `~` is the home folder.
+        Some((_, Some(value))) if !value.is_empty() => value
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("LLMENV_STATE_DIR is not valid UTF-8"))
+            .and_then(crate::paths::expand_tilde)
+            .map(PathBuf::from),
+        _ => dir,
+    };
     if let Some(dir) = spawner_dir(dir, "a detached job may use another state folder") {
         cmd.env("LLMENV_STATE_DIR", dir);
     }
@@ -150,6 +163,42 @@ mod tests {
             "{notices}"
         );
         crate::agent_notice::forget_containing(cause);
+    }
+
+    #[test]
+    fn a_variable_that_the_caller_removed_stays_removed() {
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env_remove("LLMENV_STATE_DIR");
+
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        assert_eq!(pinned(&cmd), None);
+    }
+
+    #[test]
+    fn a_folder_with_a_leading_tilde_that_the_caller_set_is_the_home_folder() {
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env("LLMENV_STATE_DIR", "~/llmenv-state-4557");
+
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        let folder = pinned(&cmd).unwrap();
+        assert!(
+            folder.is_absolute() && !folder.to_string_lossy().contains('~'),
+            "{folder:?}"
+        );
+        assert!(folder.ends_with("llmenv-state-4557"), "{folder:?}");
+    }
+
+    #[test]
+    fn an_empty_path_gives_an_error_that_says_so() {
+        let error = absolute(Path::new("")).unwrap_err().to_string();
+
+        assert!(
+            error.contains("the state folder is an empty path"),
+            "{error}"
+        );
+        assert!(error.contains("Fix:"), "{error}");
     }
 
     #[test]
