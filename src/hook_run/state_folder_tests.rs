@@ -45,3 +45,16 @@ fn each_detached_command_carries_the_absolute_state_folder() {
         assert!(folder.is_absolute(), "{}", folder.display());
     }
 }
+
+#[test]
+fn the_index_job_wrapper_carries_the_absolute_state_folder() {
+    let path = std::path::Path::new("/s/checkpoints/x.json");
+    let wrapped =
+        super::cbm_index_cmd::index_job_command(Some(path), Some("/bin/llmenv".into()), || {
+            Command::new("indexer")
+        });
+
+    let folder = state_folder(&wrapped).expect("the child gets the state folder");
+
+    assert!(folder.is_absolute(), "{}", folder.display());
+}

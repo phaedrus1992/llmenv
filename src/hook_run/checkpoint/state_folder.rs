@@ -29,24 +29,28 @@ pub(crate) fn absolute_state_dir() -> anyhow::Result<PathBuf> {
 
 /// The state folder that the spawner writes checkpoints into. The child checks its `--checkpoint`
 /// path against the absolute folder, so the spawner writes the path in that form. `None` when the
-/// folder is not known, and the loss is named in a notice.
-pub(super) fn spawner_dir(dir: anyhow::Result<PathBuf>) -> Option<PathBuf> {
+/// folder is not known, and `skipped` names the loss in a notice.
+pub(super) fn spawner_dir(dir: anyhow::Result<PathBuf>, skipped: &str) -> Option<PathBuf> {
     dir.and_then(|dir| absolute(&dir))
-        .inspect_err(|e| {
-            crate::agent_notice::no_state_folder("a detached job runs with no checkpoint", e);
-        })
+        .inspect_err(|e| crate::agent_notice::no_state_folder(skipped, e))
         .ok()
 }
 
 /// Give a detached `llmenv` child the absolute state folder in `LLMENV_STATE_DIR`. The child
 /// reads the variable after it moves into the working folder of its project, so a relative value
-/// would name another folder there. The notice of `spawner_dir` names a folder that cannot be found.
+/// would name another folder there. A value that the caller already set on the command stays, and
+/// is made absolute. A folder that cannot be found or made absolute gives a notice.
 pub(crate) fn pin(cmd: &mut std::process::Command) {
     pin_to(cmd, crate::paths::state_dir());
 }
 
 fn pin_to(cmd: &mut std::process::Command, dir: anyhow::Result<PathBuf>) {
-    if let Some(dir) = spawner_dir(dir) {
+    let set = cmd
+        .get_envs()
+        .find(|(name, _)| *name == "LLMENV_STATE_DIR")
+        .and_then(|(_, value)| value.map(PathBuf::from));
+    let dir = set.map_or(dir, Ok);
+    if let Some(dir) = spawner_dir(dir, "a detached job may use another state folder") {
         cmd.env("LLMENV_STATE_DIR", dir);
     }
 }
@@ -58,7 +62,7 @@ mod tests {
 
     #[test]
     fn a_relative_state_folder_gives_an_absolute_spawner_folder() {
-        let dir = spawner_dir(Ok(PathBuf::from("relative-state"))).unwrap();
+        let dir = spawner_dir(Ok(PathBuf::from("relative-state")), "a test").unwrap();
         assert!(dir.is_absolute(), "{}", dir.display());
         assert_eq!(dir, std::env::current_dir().unwrap().join("relative-state"));
     }
@@ -67,7 +71,7 @@ mod tests {
     fn an_absolute_state_folder_stays_as_it_is() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(
-            spawner_dir(Ok(tmp.path().to_path_buf())),
+            spawner_dir(Ok(tmp.path().to_path_buf()), "a test"),
             Some(tmp.path().to_path_buf())
         );
     }
@@ -76,7 +80,13 @@ mod tests {
     fn an_unknown_state_folder_gives_no_spawner_folder_and_a_notice() {
         let cause = "no HOME for the test of the spawner folder";
 
-        assert_eq!(spawner_dir(Err(anyhow::anyhow!(cause))), None);
+        assert_eq!(
+            spawner_dir(
+                Err(anyhow::anyhow!(cause)),
+                "a detached job runs with no checkpoint"
+            ),
+            None
+        );
 
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert!(
@@ -100,6 +110,46 @@ mod tests {
             pinned(&cmd),
             Some(std::env::current_dir().unwrap().join("relative-state"))
         );
+    }
+
+    #[test]
+    fn a_state_folder_that_the_caller_set_on_the_command_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env("LLMENV_STATE_DIR", tmp.path());
+
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        assert_eq!(pinned(&cmd), Some(tmp.path().to_path_buf()));
+    }
+
+    #[test]
+    fn a_relative_folder_that_the_caller_set_becomes_absolute() {
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env("LLMENV_STATE_DIR", "isolated-state");
+
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        assert_eq!(
+            pinned(&cmd),
+            Some(std::env::current_dir().unwrap().join("isolated-state"))
+        );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_found_gives_the_notice_of_the_pin() {
+        let cause = "no HOME for the test of the pin";
+        let mut cmd = std::process::Command::new("llmenv");
+
+        pin_to(&mut cmd, Err(anyhow::anyhow!(cause)));
+
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("a detached job may use another state folder")
+                && notices.contains(cause),
+            "{notices}"
+        );
+        crate::agent_notice::forget_containing(cause);
     }
 
     #[test]

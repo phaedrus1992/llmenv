@@ -381,7 +381,10 @@ pub(crate) fn spawner_state_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    state_folder::spawner_dir(crate::paths::state_dir())
+    state_folder::spawner_dir(
+        crate::paths::state_dir(),
+        "a detached job runs with no checkpoint",
+    )
 }
 
 /// Write the checkpoint of a job that is about to spawn, and return its path. `None` when there
