@@ -209,9 +209,9 @@ enum Source {
 /// Why `value` needs a heal: it is not RFC 3339, or it is more than [`FUTURE_MARGIN`] ahead of
 /// `now`. A value that needs no heal gives `None`.
 fn problem(value: &str, now: SystemTime) -> Option<&'static str> {
-    match value.parse::<Timestamp>() {
+    match super::parse_rfc3339(value) {
         Err(_) => Some("is not RFC 3339"),
-        Ok(ts) => SystemTime::from(ts)
+        Ok(at) => at
             .duration_since(now)
             .is_ok_and(|ahead| ahead > FUTURE_MARGIN)
             .then_some("is more than an hour ahead of the clock"),
@@ -265,7 +265,7 @@ mod tests {
         assert!(healed);
         let parsed: Timestamp = value.parse().unwrap();
         let age = SystemTime::now()
-            .duration_since(SystemTime::from(parsed))
+            .duration_since(SystemTime::try_from(parsed).unwrap())
             .unwrap();
         assert!(
             age >= Duration::from_secs(3590) && age <= Duration::from_secs(3700),
@@ -320,7 +320,10 @@ mod tests {
             &path
         ));
         let healed: Timestamp = far.parse().unwrap();
-        assert!(SystemTime::from(healed) <= SystemTime::now(), "{far}");
+        assert!(
+            SystemTime::try_from(healed).unwrap() <= SystemTime::now(),
+            "{far}"
+        );
 
         let mut near = ahead(60);
         let before = near.clone();
@@ -347,7 +350,7 @@ mod tests {
             .unwrap();
         let (text, source) = file_time(&path, now);
         let parsed: Timestamp = text.parse().unwrap();
-        assert!(SystemTime::from(parsed) <= now, "{text}");
+        assert!(SystemTime::try_from(parsed).unwrap() <= now, "{text}");
         assert!(matches!(source, Source::Clock));
     }
 
@@ -358,7 +361,7 @@ mod tests {
         let parsed: Timestamp = text.parse().unwrap();
         assert_eq!(parsed.subsec_nanosecond(), 0, "{text}");
         let gap = now
-            .duration_since(SystemTime::from(parsed))
+            .duration_since(SystemTime::try_from(parsed).unwrap())
             .unwrap_or_default();
         assert!(gap < Duration::from_secs(5), "{text}");
         assert!(matches!(source, Source::Clock));
