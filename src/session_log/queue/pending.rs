@@ -89,7 +89,7 @@ pub(super) fn event_millis(checkpoint: &Checkpoint) -> Option<i128> {
         .map(|ts| i128::from(ts.as_millisecond()))
 }
 
-/// Whether the path is confirmed absent. A stat error is not a confirmed absence.
+/// Whether the path is confirmed absent. A stat error is not a confirmed absence, and is logged.
 pub(super) fn is_absent(path: &Path) -> bool {
-    matches!(path.try_exists(), Ok(false))
+    crate::hook_run::job_lock::finished(path)
 }

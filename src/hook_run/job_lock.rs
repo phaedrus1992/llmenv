@@ -16,7 +16,7 @@ mod attempts;
 mod finished;
 use attempts::give_back_attempt;
 pub(crate) use attempts::give_back_resume_attempt;
-use finished::finished;
+pub(crate) use finished::finished;
 
 /// The lock file of the job whose checkpoint is `checkpoint_path`.
 pub(crate) fn beside(checkpoint_path: &Path) -> PathBuf {

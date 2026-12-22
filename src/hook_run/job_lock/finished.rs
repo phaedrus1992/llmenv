@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// Whether the job of `checkpoint` is finished: its checkpoint is confirmed absent. A stat error
 /// is not a confirmed absence, so the job counts as unfinished and keeps its lock.
-pub(super) fn finished(checkpoint: &Path) -> bool {
+pub(crate) fn finished(checkpoint: &Path) -> bool {
     match checkpoint.try_exists() {
         Ok(exists) => !exists,
         Err(e) => {
