@@ -37,6 +37,7 @@ pub(super) fn route(command: MemoryCommand, actions: &MemoryActions) -> anyhow::
         } => (actions.prune)(PruneMode {
             dry_run,
             all_projects,
+            time_limit: None,
         }),
         MemoryCommand::Consolidate(args) => (actions.consolidate)(&args),
     }

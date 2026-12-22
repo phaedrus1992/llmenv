@@ -99,6 +99,11 @@ impl Backup {
     }
 }
 
+/// The command that brings the records of the backup file `path` back.
+pub(crate) fn restore_command(path: &Path) -> String {
+    format!("llmenv memory consolidate --restore '{}'", path.display())
+}
+
 fn file_name(label: &str, now: jiff::Timestamp) -> String {
     let label: String = label
         .chars()

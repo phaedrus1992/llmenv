@@ -76,18 +76,25 @@ pub(crate) fn render_diff(previous: &[SnapshotRecord], read: &TopicRead) -> Stri
         )
     };
     out.push_str(&count_note(current.len(), None));
-    if !read.partial.is_empty() {
-        let names: Vec<String> = read
-            .partial
-            .iter()
-            .map(|t| crate::util::strip_unsafe_chars(&t.name))
-            .collect();
-        out.push_str(&format!(
-            " Not compared, because one icm recall cannot return the whole topic: {}.",
-            names.join(", ")
-        ));
-    }
+    out.push_str(&not_compared(read));
     out
+}
+
+/// The sentence that names the topics that were read in part, or an empty text. The baseline does
+/// not hold them.
+pub(crate) fn not_compared(read: &TopicRead) -> String {
+    if read.partial.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = read
+        .partial
+        .iter()
+        .map(|t| crate::util::strip_unsafe_chars(&t.name))
+        .collect();
+    format!(
+        " Not compared, because one icm recall cannot return the whole topic: {}.",
+        names.join(", ")
+    )
 }
 
 /// One record as `memory diff` stores and compares it. Other recall fields, such as the score,
@@ -221,6 +228,7 @@ mod tests {
                     count: *count,
                 })
                 .collect(),
+            late_topics: 0,
         }
     }
 

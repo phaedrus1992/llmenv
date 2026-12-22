@@ -45,16 +45,17 @@ pub(super) fn plan(records: Vec<RecallRecord>, chunk_size: usize, now: Timestamp
             plan.left_out.long_excerpt += 1;
             continue;
         }
-        let created = record
-            .created_at
-            .as_deref()
-            .and_then(|text| text.parse::<Timestamp>().ok());
-        match created {
-            None => plan.left_out.undated += 1,
-            Some(at) if now.duration_since(at) < SignedDuration::from_hours(RECENT_DAYS * 24) => {
-                plan.left_out.recent += 1;
-            }
-            Some(at) => dated.push((at, record)),
+        let time = |text: &Option<String>| text.as_deref()?.parse::<Timestamp>().ok();
+        let Some(created) = time(&record.created_at) else {
+            plan.left_out.undated += 1;
+            continue;
+        };
+        // icm joins new text into an old record, and only `updated_at` shows it.
+        let written = time(&record.updated_at).map_or(created, |at| at.max(created));
+        if now.duration_since(written) < SignedDuration::from_hours(RECENT_DAYS * 24) {
+            plan.left_out.recent += 1;
+        } else {
+            dated.push((created, record));
         }
     }
     if dated.len() < chunk_size.saturating_mul(2) {
@@ -127,6 +128,16 @@ mod tests {
         ];
         let plan = plan(records, 2, now());
         assert_eq!(ids(&plan), [vec!["2", "4"], vec!["1", "5"]]);
+        assert_eq!(plan.left_out.recent, 1);
+    }
+
+    #[test]
+    fn an_old_record_with_new_text_stays() {
+        let mut records: Vec<_> = (0..4).map(|n| record(n, 100)).collect();
+        records[1].updated_at = record(0, 1).created_at;
+        records.push(record(9, 90));
+        let plan = plan(records, 2, now());
+        assert_eq!(ids(&plan), [vec!["0", "2"], vec!["3", "9"]]);
         assert_eq!(plan.left_out.recent, 1);
     }
 

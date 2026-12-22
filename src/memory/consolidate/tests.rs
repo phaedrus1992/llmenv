@@ -62,7 +62,8 @@ async fn an_applied_merge_can_be_restored() {
     apply(&client, TOPIC, &preview, state.path()).await.unwrap();
     assert_eq!(icm.summaries(), ["one", "two"]);
 
-    let out = restore::restore(&client, &the_backup(state.path()))
+    let later = tempfile::tempdir().unwrap();
+    let out = restore::restore(&client, &the_backup(state.path()), later.path())
         .await
         .unwrap();
     assert_eq!((out.stored, out.failed), (4, 0));
@@ -70,7 +71,7 @@ async fn an_applied_merge_can_be_restored() {
     after.sort();
     assert_eq!(after, before);
 
-    let again = restore::restore(&client, &the_backup(state.path()))
+    let again = restore::restore(&client, &the_backup(state.path()), later.path())
         .await
         .unwrap();
     assert_eq!(again.stored, 0, "a second restore adds no copy");

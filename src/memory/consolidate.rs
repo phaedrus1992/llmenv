@@ -2,7 +2,7 @@
 //! (#4410). Only the owner starts it. The consolidation at session end is a separate feature: it
 //! adds rules and deletes nothing.
 
-use std::io::{IsTerminal as _, Write as _};
+use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use crate::hook_run::mcp_client::McpHttpClient;
@@ -50,7 +50,7 @@ pub(crate) fn run(args: &ConsolidateArgs) -> anyhow::Result<()> {
     let topic = args.topic.as_deref().unwrap_or_default();
     // Checked before the model runs, because the summaries cost time and money.
     anyhow::ensure!(
-        !args.apply || args.yes || std::io::stdin().is_terminal(),
+        !args.apply || args.yes || can_ask(),
         "memory consolidate --apply asks before it replaces records, and this is not a terminal. \
          Nothing was changed. Fix: give --yes, or run it in a terminal"
     );
@@ -179,13 +179,18 @@ impl Preview {
     }
 }
 
-/// Ask the owner on the terminal. Only `y` or `yes` is a yes.
+/// The prompt reads stdin and writes to stderr.
+fn can_ask() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Ask the owner on the terminal. The default is no.
 fn confirm(records: usize) -> anyhow::Result<bool> {
-    eprint!("Replace {records} records with these summaries? [y/N] ");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    dialoguer::Confirm::new()
+        .with_prompt(format!("Replace {records} records with these summaries?"))
+        .default(false)
+        .interact()
+        .map_err(|e| anyhow::anyhow!("cannot read the answer: {e}. Nothing was changed"))
 }
 
 /// Write the backup, then replace the records of each chunk.
@@ -210,6 +215,13 @@ async fn apply(
         match merge::replace(client, topic, chunk).await {
             Ok(replaced) => {
                 println!("chunk {}: {}", chunk.number, replaced.line);
+                if replaced.summary_id.is_none() {
+                    println!(
+                        "chunk {}: the reply has no id of the summary, so a restore will not \
+                         remove the summary",
+                        chunk.number
+                    );
+                }
                 backup.merges[index].summary_id = replaced.summary_id;
                 // The records are already in the file. Without the id, a restore only leaves the
                 // summary in the topic.
@@ -228,8 +240,8 @@ async fn apply(
         }
     }
     println!(
-        "To bring the records back: llmenv memory consolidate --restore '{}'",
-        path.display()
+        "To bring the records back: {}",
+        crate::memory::backup::restore_command(&path)
     );
     anyhow::ensure!(failed == 0, "{failed} chunk(s) have no confirmed merge");
     Ok(())
@@ -238,7 +250,8 @@ async fn apply(
 fn run_restore(path: &Path) -> anyhow::Result<()> {
     let backup = Backup::read(path)?;
     let client = MemoryScope::load()?.client()?;
-    let out = super::blocking(|| restore::restore(&client, &backup))?;
+    let state_dir = crate::paths::state_dir()?;
+    let out = super::blocking(|| restore::restore(&client, &backup, &state_dir))?;
     for line in &out.lines {
         println!("{line}");
     }
@@ -249,8 +262,8 @@ fn run_restore(path: &Path) -> anyhow::Result<()> {
     );
     anyhow::ensure!(
         out.failed == 0,
-        "{} call(s) failed. Fix: check the memory server with `llmenv doctor`, then run the same \
-         command again",
+        "{} change(s) were not made or not confirmed. Fix: read the reasons above, then run the \
+         same command again",
         out.failed
     );
     Ok(())

@@ -1,4 +1,4 @@
-//! Limits the `auto_prune` pass to one run each day for a project.
+//! Limits the `auto_prune` pass to one run each day for a project on one memory server.
 //!
 //! `llmenv export` runs at each shell prompt, and a prune reads every topic of the project, so a
 //! pass at each prompt would slow the shell.
@@ -7,22 +7,36 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
+use crate::hook_run::session_state::try_lock_state_file;
+
 /// The folder of the stamp files, in the state folder.
 const DIR: &str = "auto-prune";
+/// The lock that is held while a stamp is read and written.
+const LOCK: &str = "claim";
 const DAY_SECS: i64 = 24 * 60 * 60;
 
-fn stamp_path(state_dir: &Path, project: &str) -> PathBuf {
-    let id = crate::hook_run::idempotency::request_id(&[project]);
+fn stamp_path(state_dir: &Path, project: &str, server: &str) -> PathBuf {
+    let id = crate::hook_run::idempotency::request_id(&[project, server]);
     state_dir.join(DIR).join(id)
 }
 
 /// Whether a pass is due for `project` at `now` (Unix seconds). When it is, the time is saved
 /// first, so a server that fails is tried again on the next day and not at the next prompt.
+/// Two shells can start at the same moment, so only the one that gets the lock can claim.
 ///
 /// # Errors
-/// The stamp file cannot be read or written.
-pub(super) fn claim(state_dir: &Path, project: &str, now: i64) -> anyhow::Result<bool> {
-    let path = stamp_path(state_dir, project);
+/// The stamp file or the lock file cannot be read or written.
+pub(super) fn claim(
+    state_dir: &Path,
+    project: &str,
+    server: &str,
+    now: i64,
+) -> anyhow::Result<bool> {
+    let lock = try_lock_state_file(&state_dir.join(DIR), LOCK, "auto_prune");
+    let Some(_lock) = lock.map_err(anyhow::Error::msg)? else {
+        return Ok(false);
+    };
+    let path = stamp_path(state_dir, project, server);
     let last = match crate::paths::bounded::state_text_io(&path) {
         // A stamp that is not a number counts as absent, and the write below repairs it.
         Ok(text) => text.trim().parse::<i64>().ok(),
@@ -50,28 +64,42 @@ mod tests {
     #[test]
     fn a_project_is_due_one_time_each_day() {
         let state = tempfile::tempdir().unwrap();
-        let due = |project: &str, now: i64| claim(state.path(), project, now).unwrap();
+        let due = |project: &str, now: i64| claim(state.path(), project, "s", now).unwrap();
         assert!(due("p", NOW));
         assert!(!due("p", NOW + 1));
         assert!(!due("p", NOW + DAY_SECS - 1));
         assert!(due("q", NOW + 1), "another project has its own stamp");
         assert!(due("p", NOW + DAY_SECS + 1));
         assert!(!due("p", NOW + DAY_SECS + 2));
+        assert!(
+            claim(state.path(), "p", "other", NOW + DAY_SECS + 2).unwrap(),
+            "another server has its own stamp"
+        );
+    }
+
+    #[test]
+    fn a_claim_that_another_shell_makes_now_is_not_made_two_times() {
+        let state = tempfile::tempdir().unwrap();
+        let held = try_lock_state_file(&state.path().join(DIR), LOCK, "test").unwrap();
+        assert!(held.is_some());
+        assert!(!claim(state.path(), "p", "s", NOW).unwrap());
+        drop(held);
+        assert!(claim(state.path(), "p", "s", NOW).unwrap());
     }
 
     #[test]
     fn a_damaged_stamp_is_repaired() {
         let state = tempfile::tempdir().unwrap();
-        assert!(claim(state.path(), "p", NOW).unwrap());
-        std::fs::write(stamp_path(state.path(), "p"), "x").unwrap();
-        assert!(claim(state.path(), "p", NOW).unwrap());
-        assert!(!claim(state.path(), "p", NOW).unwrap());
+        assert!(claim(state.path(), "p", "s", NOW).unwrap());
+        std::fs::write(stamp_path(state.path(), "p", "s"), "x").unwrap();
+        assert!(claim(state.path(), "p", "s", NOW).unwrap());
+        assert!(!claim(state.path(), "p", "s", NOW).unwrap());
     }
 
     #[test]
     fn a_stamp_that_cannot_be_written_is_an_error() {
         let state = tempfile::tempdir().unwrap();
         std::fs::write(state.path().join(DIR), "a file, not a folder").unwrap();
-        assert!(claim(state.path(), "p", NOW).is_err());
+        assert!(claim(state.path(), "p", "s", NOW).is_err());
     }
 }

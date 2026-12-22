@@ -1,6 +1,8 @@
 //! `llmenv memory consolidate --restore`: stores the records of a backup file again.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::memory::backup::{Backup, Merge};
@@ -14,19 +16,65 @@ use crate::util::strip_unsafe_chars;
 pub(super) struct Restored {
     pub lines: Vec<String>,
     pub stored: usize,
+    /// Records that were not stored, and summaries that were not removed, because a call failed.
     pub failed: usize,
+}
+
+/// A topic as it was before the restore changed it.
+struct Before {
+    records: Vec<RecallRecord>,
+    /// The file that holds `records`. A join in icm replaces the excerpt of the newer memory.
+    saved: Option<PathBuf>,
+}
+
+impl Before {
+    /// Read the topic, and save its records when the restore will store one into it.
+    async fn read(
+        client: &McpHttpClient,
+        topic: &str,
+        restored: &[&RecallRecord],
+        state_dir: &Path,
+    ) -> anyhow::Result<Self> {
+        let records = read::read_topic(client, topic).await?;
+        let stores = restored.iter().any(|r| find(&records, r).is_none());
+        let saved = if stores && !records.is_empty() {
+            let backup = Backup::new(records.clone(), Vec::new());
+            Some(backup.write(state_dir, &format!("before-restore-{topic}"))?)
+        } else {
+            None
+        };
+        Ok(Self { records, saved })
+    }
+
+    fn saved_path(&self) -> String {
+        self.saved
+            .as_ref()
+            .map_or_else(|| "no file".to_string(), |path| path.display().to_string())
+    }
+}
+
+/// The current record that makes a store of `record` unnecessary: the same id, or the same text.
+fn find<'a>(current: &'a [RecallRecord], record: &RecallRecord) -> Option<&'a RecallRecord> {
+    current
+        .iter()
+        .find(|now| now.id == record.id)
+        .or_else(|| current.iter().find(|now| now.summary == record.summary))
 }
 
 /// Bring the records of `backup` back. Each summary that replaced records is removed first, when
 /// it still has the id and the text that the backup names. A record that is still in the store is
 /// left alone.
 ///
-/// A topic that cannot be read is counted as failed, and the others continue, so the output names
-/// everything that the run changed.
+/// A topic that cannot be read or saved is counted as failed, and the others continue, so the
+/// output names everything that the run changed.
 ///
 /// # Errors
 /// The topics of the store cannot be listed. Nothing was changed.
-pub(super) async fn restore(client: &McpHttpClient, backup: &Backup) -> anyhow::Result<Restored> {
+pub(super) async fn restore(
+    client: &McpHttpClient,
+    backup: &Backup,
+    state_dir: &Path,
+) -> anyhow::Result<Restored> {
     let counts = read::list_topics(client).await?;
     let mut by_topic: BTreeMap<&str, Vec<&RecallRecord>> = BTreeMap::new();
     for record in &backup.records {
@@ -34,15 +82,23 @@ pub(super) async fn restore(client: &McpHttpClient, backup: &Backup) -> anyhow::
     }
     let mut out = Restored::default();
     for (topic, records) in by_topic {
-        match read::read_topic(client, topic).await {
-            Ok(current) => {
-                out.lines.extend(partial_note(topic, &counts, &current));
-                restore_topic(client, &backup.merges, &records, current, &mut out).await;
+        match Before::read(client, topic, &records, state_dir).await {
+            Ok(before) => {
+                out.lines
+                    .extend(partial_note(topic, &counts, &before.records));
+                if let Some(path) = &before.saved {
+                    out.lines.push(format!(
+                        "[{}] saved the present memories of the topic to {}",
+                        strip_unsafe_chars(topic),
+                        path.display()
+                    ));
+                }
+                restore_topic(client, &backup.merges, &records, &before, &mut out).await;
             }
             Err(e) => {
                 out.failed += records.len();
                 out.lines.push(format!(
-                    "[{}] cannot read the topic, so its records were not stored: {}",
+                    "[{}] cannot read or save the topic, so its records were not stored: {}",
                     strip_unsafe_chars(topic),
                     safe_error(&e)
                 ));
@@ -70,25 +126,35 @@ async fn restore_topic(
     client: &McpHttpClient,
     merges: &[Merge],
     records: &[&RecallRecord],
-    current: Vec<RecallRecord>,
+    before: &Before,
     out: &mut Restored,
 ) {
     let merges = merges
         .iter()
         .filter(|m| records.iter().any(|r| m.ids.contains(&r.id)));
     for merge in merges {
-        remove_summary(client, merge, &current, out).await;
+        remove_summary(client, merge, &before.records, out).await;
     }
-    let mut known: BTreeSet<String> = current.iter().map(|r| r.id.clone()).collect();
-    for record in records {
-        if current
-            .iter()
-            .any(|now| now.id == record.id || now.summary == record.summary)
-        {
-            out.lines
-                .push(format!("{}: still in the store", name(record)));
-        } else {
-            store(client, record, &mut known, out).await;
+    let mut known: BTreeSet<String> = before.records.iter().map(|r| r.id.clone()).collect();
+    for (index, record) in records.iter().enumerate() {
+        match find(&before.records, record) {
+            Some(now) if now.id == record.id => out
+                .lines
+                .push(format!("{}: still in the store", name(record))),
+            Some(now) => out.lines.push(format!(
+                "{}: not stored, because memory {} has the same text",
+                name(record),
+                strip_unsafe_chars(&now.id)
+            )),
+            None => {
+                if store(client, record, before, &mut known, out)
+                    .await
+                    .is_break()
+                {
+                    out.failed += records.len() - index - 1;
+                    return;
+                }
+            }
         }
     }
 }
@@ -112,14 +178,28 @@ async fn remove_summary(
     out: &mut Restored,
 ) {
     // Without an id the merge did not run, or its result is not known.
-    let Some(id) = &merge.summary_id else { return };
-    let found = current
-        .iter()
-        .find(|r| r.id == *id && r.summary == merge.summary && r.importance != "critical");
+    let Some(id) = &merge.summary_id else {
+        let same = current.iter().filter(|r| r.summary == merge.summary);
+        out.lines.extend(same.map(|r| {
+            format!(
+                "{}: possibly the summary of this merge. It stays, because icm did not confirm \
+                 the merge",
+                name(r)
+            )
+        }));
+        return;
+    };
+    // icm stores a summary with no excerpt, so an excerpt shows that another memory joined it.
+    let found = current.iter().find(|r| {
+        r.id == *id
+            && r.summary == merge.summary
+            && r.raw_excerpt.is_none()
+            && r.importance != "critical"
+    });
     let Some(summary) = found else {
         out.lines.push(format!(
-            "{}: the summary stays, because its text changed, it was removed, or icm did not \
-             return it",
+            "{}: the summary stays, because it changed, it is critical now, it was removed, or \
+             icm did not return it",
             strip_unsafe_chars(id)
         ));
         return;
@@ -132,7 +212,7 @@ async fn remove_summary(
         Err(e) => {
             out.failed += 1;
             out.lines.push(format!(
-                "{}: cannot remove the summary: {}",
+                "{}: icm did not confirm the delete of the summary: {}",
                 name(summary),
                 safe_error(&e)
             ));
@@ -140,13 +220,15 @@ async fn remove_summary(
     }
 }
 
-/// Store one record as a new one. `known` holds the ids that the topic had before.
+/// Store one record as a new one. `known` holds the ids that the topic has. It gives a break when
+/// the server rolls up the topic, because each further store can then remove records.
 async fn store(
     client: &McpHttpClient,
     record: &RecallRecord,
+    before: &Before,
     known: &mut BTreeSet<String>,
     out: &mut Restored,
-) {
+) -> ControlFlow<()> {
     let mut args = serde_json::json!({
         "topic": record.topic,
         "content": record.summary,
@@ -161,22 +243,62 @@ async fn store(
         Err(e) => {
             out.failed += 1;
             out.lines.push(format!(
-                "{}: cannot store it: {}",
+                "{}: icm did not confirm the store: {}",
                 name(record),
                 safe_error(&e)
             ));
-            return;
+            return ControlFlow::Continue(());
         }
     };
-    if joined(&reply, known) {
+    if rolled_up(&reply) {
+        out.failed += 1;
         out.lines.push(format!(
-            "{}: icm joined it with a memory that is almost the same",
-            name(record)
+            "{}: the memory server rolls up the topic into one memory after a store, so the run \
+             stops for this topic. The memories that the topic had: {}. Fix: set \
+             `auto_consolidate_enabled` to false in the icm config of the server, then run the \
+             same command again",
+            name(record),
+            before.saved_path()
         ));
-        return;
+        return ControlFlow::Break(());
     }
-    out.stored += 1;
-    known.extend(stored_id(&reply));
+    if joined(&reply, known) {
+        out.lines.push(joined_line(record, &reply, before));
+    } else {
+        out.stored += 1;
+        known.extend(stored_id(&reply));
+    }
+    ControlFlow::Continue(())
+}
+
+/// The line for a record that icm joined with another memory. The join replaces the excerpt of
+/// that memory with the excerpt of the record.
+fn joined_line(record: &RecallRecord, reply: &str, before: &Before) -> String {
+    let id = stored_id(reply);
+    let lost = before.records.iter().any(|now| {
+        Some(&now.id) == id.as_ref()
+            && record.raw_excerpt.is_some()
+            && now.raw_excerpt.is_some()
+            && now.raw_excerpt != record.raw_excerpt
+    });
+    let mut line = format!(
+        "{}: icm joined it with memory {}, which is almost the same",
+        name(record),
+        strip_unsafe_chars(id.as_deref().unwrap_or("(no id)"))
+    );
+    if lost {
+        line.push_str(&format!(
+            ". The excerpt of that memory was replaced. The old one is in {}",
+            before.saved_path()
+        ));
+    }
+    line
+}
+
+/// Whether the store made icm merge the whole topic, or put it in the queue for that
+/// (`try_auto_consolidate` in `crates/icm-mcp/src/tools.rs`).
+fn rolled_up(reply: &str) -> bool {
+    reply.contains("Auto-consolidated topic '") || reply.contains("' queued for consolidation (")
 }
 
 /// Whether icm joined the record with another one. It says so, except in compact mode, where only

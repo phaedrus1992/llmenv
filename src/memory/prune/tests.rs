@@ -18,6 +18,15 @@ impl Case {
     }
 
     async fn prune(&self, project: &str, dry_run: bool) -> anyhow::Result<PruneResult> {
+        self.prune_until(project, dry_run, StopTime::never()).await
+    }
+
+    async fn prune_until(
+        &self,
+        project: &str,
+        dry_run: bool,
+        stop: StopTime,
+    ) -> anyhow::Result<PruneResult> {
         let global = ["team-p".to_string()];
         let pass = Pass {
             project,
@@ -28,6 +37,7 @@ impl Case {
             },
             dry_run,
             state_dir: self.state.path(),
+            stop,
         };
         prune(&self.icm.client(), &pass).await
     }
@@ -144,6 +154,25 @@ async fn repeated_failures_end_the_pass() {
     assert_eq!(result.deleted.failed, 10);
 }
 
+#[tokio::test]
+async fn a_pass_after_its_stop_time_reads_and_deletes_nothing() {
+    let over = || StopTime::after(std::time::Duration::ZERO);
+    let case = Case::new(records()).await;
+    let result = case.prune_until("p", false, over()).await.unwrap();
+    assert_eq!((result.late_topics, result.total), (2, 0));
+    assert_eq!(result.backup, None);
+
+    let read = crate::memory::read::read_topic(&case.icm.client(), "context-p").await;
+    let old: Vec<Expired> = read
+        .unwrap()
+        .into_iter()
+        .map(|record| Expired { record, days: 40 })
+        .collect();
+    let deleted = delete::delete(&case.icm.client(), &old, over()).await;
+    assert_eq!((deleted.late, deleted.failed), (old.len(), 0));
+    assert!(case.icm.calls("icm_memory_forget").is_empty());
+}
+
 // icm joins a new memory with one that is almost the same, and keeps the old id.
 #[tokio::test]
 async fn a_record_that_changed_after_the_first_read_is_kept() {
@@ -157,7 +186,7 @@ async fn a_record_that_changed_after_the_first_read_is_kept() {
         .collect();
     case.icm
         .set("old-low", "summary", serde_json::json!("joined text"));
-    let deleted = delete::delete(&case.icm.client(), &old).await;
+    let deleted = delete::delete(&case.icm.client(), &old, StopTime::never()).await;
     assert_eq!(
         (deleted.forgotten, deleted.changed, deleted.failed),
         (1, 1, 0)

@@ -43,6 +43,8 @@ struct Store {
     calls: Vec<(String, Value)>,
     /// Tools that answer with an error.
     failing: Vec<String>,
+    /// A line that each store reply ends with.
+    store_note: String,
     next_id: usize,
 }
 
@@ -115,16 +117,19 @@ impl Store {
         // icm joins a new memory with one that is almost the same.
         if let Some(same) = self
             .records
-            .iter()
+            .iter_mut()
             .find(|r| r["topic"] == topic && r["summary"] == content)
         {
+            if args["raw_excerpt"].is_string() {
+                same["raw_excerpt"] = args["raw_excerpt"].clone();
+            }
             return format!(
                 "Updated existing memory (similarity 0.99): {}",
                 text(same, "id")
             );
         }
         let id = self.add(&topic, &content, &text(args, "importance"));
-        format!("Stored memory: {id}")
+        format!("Stored memory: {id}{}", self.store_note)
     }
 
     fn consolidate(&mut self, args: &Value) -> Result<String, String> {
@@ -213,6 +218,11 @@ impl FakeIcm {
     /// Make each call of `tool` answer with an error.
     pub(crate) fn fail(&self, tool: &str) {
         lock(&self.store).failing.push(tool.to_string());
+    }
+
+    /// End each store reply with `note`.
+    pub(crate) fn note_each_store(&self, note: &str) {
+        lock(&self.store).store_note = format!("\n{note}");
     }
 
     /// Change one field of a stored record.

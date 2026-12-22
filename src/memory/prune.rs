@@ -9,9 +9,11 @@
 //! applied. When `retention` is set, prune refuses to run (#2386).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::memory::backup::Backup;
+use crate::memory::read::StopTime;
 use crate::memory::recall_json::RecallRecord;
 use crate::memory::scope::MemoryScope;
 use crate::memory::{read, topics};
@@ -27,6 +29,8 @@ use rule::{Rule, Verdict};
 pub(crate) struct PruneMode {
     pub dry_run: bool,
     pub all_projects: bool,
+    /// The time after which the pass starts no more calls, or `None` for no limit.
+    pub time_limit: Option<Duration>,
 }
 
 /// A record that prune deletes.
@@ -49,6 +53,8 @@ pub(crate) struct PruneResult {
     long_excerpt: usize,
     unknown: usize,
     no_data: usize,
+    /// Topics that the pass did not read before its stop time.
+    late_topics: usize,
     /// Records that the pass deletes, or would delete in a dry run.
     expired: Vec<Expired>,
     deleted: Deleted,
@@ -66,6 +72,7 @@ struct Pass<'a> {
     rule: Rule,
     dry_run: bool,
     state_dir: &'a Path,
+    stop: StopTime,
 }
 
 /// Refuse to prune when the memory entry sets `retention`.
@@ -85,13 +92,8 @@ fn pass_project(mode: PruneMode, cwd: &Path) -> anyhow::Result<String> {
     if mode.all_projects {
         return Ok(String::new());
     }
-    let project = super::project::session_project(cwd)?;
-    anyhow::ensure!(
-        project.chars().any(char::is_alphanumeric),
-        "memory prune cannot use the project name {project:?} of this folder. Nothing was deleted. \
-         Fix: run it inside a project folder, or give --all-projects"
-    );
-    Ok(project)
+    super::named_project(cwd)
+        .map_err(|e| anyhow::anyhow!("{e:#}, or give --all-projects. Nothing was deleted"))
 }
 
 /// Run the prune command, and print its summary.
@@ -114,7 +116,7 @@ pub(crate) fn run(mode: PruneMode) -> anyhow::Result<()> {
     println!("{}", report::text(&result));
     anyhow::ensure!(
         result.deleted.failed == 0,
-        "{} memories were not deleted. Fix: check the memory server with `llmenv doctor`, then \
+        "{} memories have no confirmed delete. Fix: check the memory server with `llmenv doctor`, then \
          run the command again",
         result.deleted.failed
     );
@@ -156,6 +158,9 @@ pub(super) fn run_with(
         },
         dry_run: mode.dry_run,
         state_dir: &state_dir,
+        stop: mode
+            .time_limit
+            .map_or_else(StopTime::never, StopTime::after),
     };
     super::blocking(|| prune(&client, &pass))
 }
@@ -166,14 +171,17 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
     let (protected, own): (Vec<_>, Vec<_>) = topics::own_topics(all, pass.project)
         .into_iter()
         .partition(|t| topics::is_protected(&t.name, pass.global_topics));
-    let read = read::read_topics(client, &own).await.map_err(|e| {
-        anyhow::anyhow!("memory prune cannot read a topic: {e:#}. Nothing was deleted.")
-    })?;
+    let read = read::read_topics_until(client, &own, pass.stop)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!("memory prune cannot read a topic: {e:#}. Nothing was deleted.")
+        })?;
     let mut result = PruneResult {
         total: read.records.len(),
         protected_topics: protected.len(),
         dry_run: pass.dry_run,
         unread_note: read.unread_note(),
+        late_topics: read.late_topics,
         ..PruneResult::default()
     };
     for record in read.records {
@@ -189,8 +197,15 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
     }
     if !pass.dry_run && !result.expired.is_empty() {
         let records = result.expired.iter().map(|e| e.record.clone()).collect();
-        result.backup = Some(Backup::new(records, Vec::new()).write(pass.state_dir, "prune")?);
-        result.deleted = delete::delete(client, &result.expired).await;
+        let path = Backup::new(records, Vec::new()).write(pass.state_dir, "prune")?;
+        // Printed before the first delete, so a user who stops the run knows the file.
+        eprintln!(
+            "llmenv: memory prune deletes {} old memories. To bring them back: {}",
+            result.expired.len(),
+            crate::memory::backup::restore_command(&path)
+        );
+        result.backup = Some(path);
+        result.deleted = delete::delete(client, &result.expired, pass.stop).await;
     }
     Ok(result)
 }

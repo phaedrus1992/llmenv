@@ -43,15 +43,9 @@ pub(crate) fn is_no_backend(err: &anyhow::Error) -> bool {
 }
 
 fn connect_with_timeout(timeout: Duration) -> anyhow::Result<McpHttpClient> {
-    let config_path = crate::paths::config_path()?;
-    let config = crate::config::Config::load(&config_path)?;
-    let config_dir = config_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
+    let (config, config_dir, active) = scope::current()?;
     // `into_url` fails only for an inactive endpoint, so every error here is "no backend".
-    let url = crate::hook_run::memory_url(&config, config_dir, &active)?
+    let url = crate::hook_run::memory_url(&config, &config_dir, &active)?
         .into_url()
         .map_err(|e| NoBackendForScope(format!("{e:#}")))?;
     McpHttpClient::new(url, timeout)
@@ -73,7 +67,7 @@ fn client_for(
 }
 
 /// The text of an error, safe for a terminal. The memory server and the model write a part of it.
-fn safe_error(e: &anyhow::Error) -> String {
+pub(crate) fn safe_error(e: &anyhow::Error) -> String {
     crate::util::strip_unsafe_chars(&format!("{e:#}"))
 }
 
@@ -129,6 +123,18 @@ async fn project_records(client: &McpHttpClient, project: &str) -> anyhow::Resul
     read::read_topics(client, &topics).await
 }
 
+/// The project of `cwd`. A name with no letter and no digit has no part that a topic can hold, and
+/// icm then matches every topic, so it is an error.
+fn named_project(cwd: &std::path::Path) -> anyhow::Result<String> {
+    let project = project::session_project(cwd)?;
+    anyhow::ensure!(
+        project.chars().any(char::is_alphanumeric),
+        "llmenv cannot use the project name {project:?} of this folder. Fix: run the command \
+         inside a project folder"
+    );
+    Ok(project)
+}
+
 /// The records of the project that the working directory belongs to.
 ///
 /// # Errors
@@ -136,7 +142,7 @@ async fn project_records(client: &McpHttpClient, project: &str) -> anyhow::Resul
 /// projects' memories, so the command stops instead (#2688).
 fn scope_records() -> anyhow::Result<read::TopicRead> {
     let client = connect()?;
-    let project = project::session_project(&std::env::current_dir()?)?;
+    let project = named_project(&std::env::current_dir()?)?;
     blocking(|| project_records(&client, &project))
         .map_err(|e| anyhow::anyhow!("cannot read the memories of {project}: {e:#}"))
 }
@@ -153,7 +159,10 @@ pub(crate) fn diff() -> anyhow::Result<()> {
     let read = scope_records()?;
     let previous = listing::read_snapshot(&snapshot_path)?;
     match &previous {
-        None => println!("No previous snapshot to diff against. Saved current state as baseline."),
+        None => println!(
+            "No previous snapshot to diff against. Saved current state as baseline.{}",
+            listing::not_compared(&read)
+        ),
         Some(previous) => println!("{}", listing::render_diff(previous, &read)),
     }
     let baseline = listing::next_baseline(previous.unwrap_or_default(), &read);

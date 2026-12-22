@@ -2,6 +2,7 @@
 //! pass of `llmenv export` must keep stdout for the shell (#2947).
 
 use super::{Expired, PruneResult};
+use crate::memory::backup::restore_command;
 use crate::memory::prune::rule::WEIGHT_LIMIT;
 
 /// The characters of a record that the dry run shows.
@@ -31,7 +32,10 @@ pub(super) fn text(result: &PruneResult) -> String {
         &format!("Kept, ICM weight {WEIGHT_LIMIT} or more"),
     );
     count(result.long_excerpt, "Kept, an excerpt too long to back up");
-    count(result.deleted.changed, "Kept, changed during the run");
+    count(
+        result.deleted.changed,
+        "Not deleted, changed during the run or not returned again",
+    );
     count(
         result.unknown,
         "Kept, an importance that prune does not know",
@@ -48,7 +52,7 @@ pub(super) fn text(result: &PruneResult) -> String {
         lines.extend(result.deleted.errors.iter().map(|e| format!("  {e}")));
         if result.deleted.failed > 0 {
             lines.push(format!(
-                "  Not deleted, a call failed: {}",
+                "  No confirmed delete, because a call failed: {}",
                 result.deleted.failed
             ));
         }
@@ -61,10 +65,6 @@ pub(super) fn text(result: &PruneResult) -> String {
         ));
     }
     lines.join("\n")
-}
-
-fn restore_command(backup: &std::path::Path) -> String {
-    format!("llmenv memory consolidate --restore '{}'", backup.display())
 }
 
 /// One record that a real run deletes. A stored memory cannot put a control character on the
@@ -87,7 +87,7 @@ impl PruneResult {
     /// What the user must learn about an automatic pass, one line for each fact.
     pub(crate) fn notices(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        if let (1.., Some(backup)) = (self.deleted.forgotten, &self.backup) {
+        if let Some(backup) = &self.backup {
             lines.push(format!(
                 "auto_prune deleted {} old memories. To bring them back: {}",
                 self.deleted.forgotten,
@@ -96,10 +96,17 @@ impl PruneResult {
         }
         if self.deleted.failed > 0 {
             lines.push(format!(
-                "warning: auto_prune did not delete {} memories: {}. Fix: check the memory server \
-                 with `llmenv doctor`",
+                "warning: auto_prune has no confirmed delete for {} memories: {}. Fix: check the \
+                 memory server with `llmenv doctor`",
                 self.deleted.failed,
                 self.deleted.errors.first().map_or("", String::as_str)
+            ));
+        }
+        if self.late_topics > 0 || self.deleted.late > 0 {
+            lines.push(format!(
+                "warning: auto_prune stopped at its time limit, before it read {} topics and \
+                 deleted {} memories. Fix: run `llmenv memory prune`, which has no time limit",
+                self.late_topics, self.deleted.late
             ));
         }
         let unplaced = self.unknown.saturating_add(self.no_data);
@@ -129,21 +136,42 @@ mod tests {
             deleted: Deleted {
                 forgotten: 4,
                 failed: 1,
-                errors: vec!["Cannot delete memory a: down".into()],
+                late: 5,
+                errors: vec!["icm did not confirm the delete of memory a: down".into()],
+                ..Deleted::default()
+            },
+            late_topics: 7,
+            backup: Some("/s/b.json".into()),
+            ..Default::default()
+        };
+        let lines = result.notices();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].contains("deleted 4 old memories"), "{lines:?}");
+        assert!(lines[0].ends_with("--restore '/s/b.json'"), "{lines:?}");
+        assert!(
+            lines[1].contains("no confirmed delete for 1 memories: icm did not"),
+            "{lines:?}"
+        );
+        assert!(
+            lines[2].contains("read 7 topics and deleted 5 memories"),
+            "{lines:?}"
+        );
+        assert!(lines[3].contains("kept 3 memories"), "{lines:?}");
+    }
+
+    // A timeout can hide a delete that icm completed, so the backup matters with no count too.
+    #[test]
+    fn a_pass_with_no_confirmed_delete_still_names_the_backup() {
+        let result = PruneResult {
+            deleted: Deleted {
+                failed: 3,
                 ..Deleted::default()
             },
             backup: Some("/s/b.json".into()),
             ..Default::default()
         };
         let lines = result.notices();
-        assert_eq!(lines.len(), 3, "{lines:?}");
-        assert!(lines[0].contains("deleted 4 old memories"), "{lines:?}");
         assert!(lines[0].ends_with("--restore '/s/b.json'"), "{lines:?}");
-        assert!(
-            lines[1].contains("did not delete 1 memories: Cannot delete"),
-            "{lines:?}"
-        );
-        assert!(lines[2].contains("kept 3 memories"), "{lines:?}");
     }
 
     #[test]

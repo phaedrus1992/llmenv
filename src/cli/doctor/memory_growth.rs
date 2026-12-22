@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::{CheckLevel, print_check};
 use crate::hook_run::mcp_client::McpHttpClient;
+use crate::memory::safe_error;
 use crate::memory::topics::TopicCount;
 
 /// ICM writes a transcript slower with each row, and the writes time out near 500,000 messages
@@ -33,8 +34,9 @@ fn transcript_checks(
         Ok(reply) => reply,
         Err(e) => {
             return warn(format!(
-                "cannot read the transcript statistics: {e:#}. The transcript store is possibly \
-                 too large. Fix: check the memory server, then delete old transcripts ({DOCS})."
+                "cannot read the transcript statistics: {}. The transcript store is possibly too \
+                 large. Fix: check the memory server, then delete old transcripts ({DOCS}).",
+                safe_error(&e)
             ));
         }
     };
@@ -87,7 +89,10 @@ fn topic_check(topics: anyhow::Result<Vec<TopicCount>>) -> (CheckLevel, String) 
         Err(e) => {
             return (
                 CheckLevel::Warn,
-                format!("cannot read the memory topics: {e:#}. Fix: check the memory server."),
+                format!(
+                    "cannot read the memory topics: {}. Fix: check the memory server.",
+                    safe_error(&e)
+                ),
             );
         }
     };
@@ -208,6 +213,20 @@ mod tests {
             let checks = transcript_checks(bad, true, now());
             assert_eq!(checks[0].0, CheckLevel::Warn);
             assert!(checks[0].1.contains("Fix:"), "{checks:?}");
+        }
+    }
+
+    // The server writes a part of the error text.
+    #[test]
+    fn an_error_cannot_send_a_terminal_escape() {
+        let bad = || anyhow::anyhow!("down\u{1b}[2J");
+        let (_, topics) = topic_check(Err(bad()));
+        let transcripts = transcript_checks(Err(bad()), true, now());
+        for text in [&topics, &transcripts[0].1] {
+            assert!(
+                text.contains("down") && !text.contains('\u{1b}'),
+                "{text:?}"
+            );
         }
     }
 

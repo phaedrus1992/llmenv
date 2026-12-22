@@ -5,9 +5,30 @@
 //! compares the number of records with the count that icm gives for the topic.
 //! rtk-ai/icm has no list call yet; #4622 tracks it.
 
+use std::time::{Duration, Instant};
+
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::memory::recall_json::{self, RecallRecord};
 use crate::memory::topics::{self, TopicCount};
+
+/// The time after which a pass starts no more calls. A call that runs is never cut, because its
+/// result would not be known.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StopTime(Option<Instant>);
+
+impl StopTime {
+    pub(crate) fn never() -> Self {
+        Self(None)
+    }
+
+    pub(crate) fn after(limit: Duration) -> Self {
+        Self(Instant::now().checked_add(limit))
+    }
+
+    pub(crate) fn is_over(self) -> bool {
+        self.0.is_some_and(|at| Instant::now() >= at)
+    }
+}
 
 /// The records of some topics, and what the recall left out.
 #[derive(Debug, Default)]
@@ -15,6 +36,8 @@ pub(crate) struct TopicRead {
     pub records: Vec<RecallRecord>,
     /// The topics that were read in part, with the number of records that were not read.
     pub partial: Vec<TopicCount>,
+    /// The number of topics that were not read before the stop time.
+    pub late_topics: usize,
 }
 
 impl TopicRead {
@@ -86,8 +109,24 @@ pub(crate) async fn read_topics(
     client: &McpHttpClient,
     topics: &[TopicCount],
 ) -> anyhow::Result<TopicRead> {
+    read_topics_until(client, topics, StopTime::never()).await
+}
+
+/// [`read_topics`], which starts no read after `stop`.
+///
+/// # Errors
+/// As for [`read_topics`].
+pub(crate) async fn read_topics_until(
+    client: &McpHttpClient,
+    topics: &[TopicCount],
+    stop: StopTime,
+) -> anyhow::Result<TopicRead> {
     let mut read = TopicRead::default();
-    for topic in topics {
+    for (index, topic) in topics.iter().enumerate() {
+        if stop.is_over() {
+            read.late_topics = topics.len() - index;
+            break;
+        }
         let records = read_topic(client, &topic.name).await?;
         let missing = topic.count.saturating_sub(records.len());
         if missing > 0 {

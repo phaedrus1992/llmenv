@@ -113,6 +113,7 @@ pub(super) async fn replace(
 #[cfg(test)]
 mod tests {
     use super::summary_id;
+    use proptest::prelude::*;
 
     #[test]
     fn the_summary_id_is_read_from_the_reply() {
@@ -122,5 +123,24 @@ mod tests {
         assert_eq!(summary_id(&more).as_deref(), Some("01MA"));
         assert_eq!(summary_id("Consolidated"), None);
         assert_eq!(summary_id("summary id )"), None);
+    }
+
+    proptest! {
+        #[test]
+        fn each_id_reads_back(id in "[A-Za-z0-9-]{1,40}", topic in "\\PC{0,40}", n in 0usize..500) {
+            let reply = format!(
+                "Consolidated topic: {topic} ({n} memories replaced, summary id {id}"
+            );
+            for end in [")", "; 3 other memories left in place)"] {
+                prop_assert_eq!(summary_id(&format!("{reply}{end}")), Some(id.clone()));
+            }
+        }
+
+        #[test]
+        fn any_reply_gives_a_plain_id_or_none(reply in "\\PC{0,300}") {
+            if let Some(id) = summary_id(&reply) {
+                prop_assert!(!id.is_empty() && reply.contains(&id));
+            }
+        }
     }
 }
