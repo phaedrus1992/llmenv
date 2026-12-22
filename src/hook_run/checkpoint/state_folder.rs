@@ -73,8 +73,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_state_folder_gives_no_spawner_folder() {
-        assert_eq!(spawner_dir(Err(anyhow::anyhow!("no HOME"))), None);
+    fn an_unknown_state_folder_gives_no_spawner_folder_and_a_notice() {
+        let cause = "no HOME for the test of the spawner folder";
+
+        assert_eq!(spawner_dir(Err(anyhow::anyhow!(cause))), None);
+
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(
+            notices.contains("a detached job runs with no checkpoint") && notices.contains(cause),
+            "{notices}"
+        );
+        crate::agent_notice::forget_containing(cause);
     }
 
     fn pinned(cmd: &std::process::Command) -> Option<PathBuf> {

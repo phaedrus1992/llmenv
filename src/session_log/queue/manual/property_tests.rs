@@ -3,6 +3,7 @@ use serde_json::json;
 
 use crate::hook_run::checkpoint::{self, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
+use crate::session_log::Failure;
 
 use super::super::drain_reporting;
 use super::super::pending::pending_counted;
@@ -23,6 +24,10 @@ enum Fate {
     LastAttempt,
     /// The job file holds bad content, so the drain removes it and the record is lost.
     Corrupt,
+    /// The file is a damaged job of another kind, so the drain leaves it alone.
+    Foreign,
+    /// The file cannot be read now, so it stays queued and is counted.
+    Kept,
 }
 
 fn fate() -> impl Strategy<Value = Fate> {
@@ -32,6 +37,8 @@ fn fate() -> impl Strategy<Value = Fate> {
         Just(Fate::Unrunnable),
         Just(Fate::LastAttempt),
         Just(Fate::Corrupt),
+        Just(Fate::Foreign),
+        Just(Fate::Kept),
     ]
 }
 
@@ -48,10 +55,10 @@ proptest::proptest! {
 
     /// Every job that a drain meets lands in one count.
     #[test]
-    fn every_job_is_counted_once(good in 0usize..5, unreadable in 0usize..3, held in 0usize..3) {
+    fn every_job_is_counted_once(good in 0usize..5, no_payload in 0usize..3, held in 0usize..3) {
         let dir = tempfile::tempdir().unwrap();
         let jobs = queue_many(dir.path(), good + held);
-        for i in 0..unreadable {
+        for i in 0..no_payload {
             // A payload that cannot be read is removed with no write.
             checkpoint::begin(
                 Some(dir.path()),
@@ -85,7 +92,7 @@ proptest::proptest! {
 
         proptest::prop_assert_eq!(done.recorded, good);
         proptest::prop_assert_eq!(calls, good);
-        proptest::prop_assert_eq!(done.removed, unreadable);
+        proptest::prop_assert_eq!(done.removed, no_payload);
         proptest::prop_assert_eq!(done.held, held);
         proptest::prop_assert_eq!(done.stuck, 0);
         proptest::prop_assert_eq!(queued(dir.path()), held);
@@ -98,12 +105,13 @@ proptest::proptest! {
     fn a_mixed_queue_is_counted_without_a_gap(
         fates in proptest::collection::vec(fate(), 0..7),
         refuse_at in proptest::option::of(0usize..7),
+        breaker_at in proptest::option::of(0usize..7),
         lock_folder in proptest::bool::ANY,
     ) {
         let dir = tempfile::tempdir().unwrap();
         let jobs = queue_many(dir.path(), fates.len());
         let mut locks = Vec::new();
-        for (job, fate) in jobs.iter().zip(&fates) {
+        for (i, (job, fate)) in jobs.iter().zip(&fates).enumerate() {
             match fate {
                 Fate::Records => {}
                 Fate::Held => locks.push(
@@ -116,6 +124,12 @@ proptest::proptest! {
                     checkpoint::update(job, |j| j.attempts = MAX_ATTEMPTS).unwrap();
                 }
                 Fate::Corrupt => std::fs::write(job, "not json").unwrap(),
+                Fate::Foreign => {
+                    let other = job.with_file_name(format!("consolidation-{i}.json"));
+                    std::fs::rename(job, &other).unwrap();
+                    std::fs::write(&other, r#"{"kind":"consolid"#).unwrap();
+                }
+                Fate::Kept => mode(job, 0o000),
             }
         }
         let mut calls = 0;
@@ -135,12 +149,21 @@ proptest::proptest! {
                 if refuse_at == Some(calls - 1) {
                     return Err(failed("the server is down"));
                 }
+                if breaker_at == Some(calls - 1) {
+                    return Err(Failure {
+                        notice: "n",
+                        error: anyhow::Error::new(crate::hook_run::recall_breaker::Skipped),
+                    });
+                }
                 accepted += 1;
                 Ok(())
             },
             &mut || {},
             &mut |_recorded| {},
         );
+        // The last read sees the folder as the drain left it, so a file that cannot be removed
+        // is counted as stuck.
+        let scan = pending_counted(dir.path()).unwrap();
         folder_mode(dir.path(), 0o700);
         let completed = result.is_ok();
         let done = match result {
@@ -148,11 +171,13 @@ proptest::proptest! {
             Err(stopped) => stopped.done,
         };
 
-        // The last read also removes an unreadable file that the locked folder kept.
-        let scan = pending_counted(dir.path()).unwrap();
         let left = scan.jobs.len();
         let lost = done.unreadable + scan.removed;
-        proptest::prop_assert_eq!(fates.len(), done.recorded + done.removed + lost + left);
+        let foreign = fates.iter().filter(|f| matches!(f, Fate::Foreign)).count();
+        proptest::prop_assert_eq!(
+            fates.len(),
+            done.recorded + done.removed + lost + left + foreign + scan.kept + scan.stuck
+        );
         // Every record that the server accepted counts as recorded, or as stuck when its file stays.
         proptest::prop_assert_eq!(accepted, done.recorded + done.stuck);
         proptest::prop_assert!(done.held + done.stuck + done.unremovable <= left);
@@ -161,10 +186,18 @@ proptest::proptest! {
         if completed {
             let files = Files { lost, stuck: scan.stuck, kept: scan.kept };
             let work_left = left > 0 || lost > 0 || scan.stuck > 0 || scan.kept > 0;
-            proptest::prop_assert_eq!(leftover(&done, files, left).is_some(), work_left);
+            let error = leftover(&done, files, left);
+            proptest::prop_assert_eq!(error.is_some(), work_left);
+            let text = error.map(|e| format!("{e:#}")).unwrap_or_default();
+            // Each count that is not 0 is named in the error.
+            proptest::prop_assert_eq!(text.contains("lost"), lost > 0, "{}", text);
+            proptest::prop_assert_eq!(text.contains("cannot be read"), scan.kept > 0, "{}", text);
+            let unremovable = super::leftover::unremovable(&done, files);
+            proptest::prop_assert_eq!(text.contains("cannot be removed"), unremovable > 0, "{}", text);
+            proptest::prop_assert_eq!(text.contains("paused"), done.paused, "{}", text);
         }
         // With no refused record and a folder that allows removals, each fate has one outcome.
-        if refuse_at.is_none() && !lock_folder {
+        if refuse_at.is_none() && breaker_at.is_none() && !lock_folder {
             let count = |wanted: fn(&Fate) -> bool| fates.iter().filter(|f| wanted(f)).count();
             proptest::prop_assert_eq!(done.recorded, count(|f| matches!(f, Fate::Records)));
             proptest::prop_assert_eq!(
@@ -174,20 +207,37 @@ proptest::proptest! {
             proptest::prop_assert_eq!(done.held, count(|f| matches!(f, Fate::Held)));
             proptest::prop_assert_eq!(lost, count(|f| matches!(f, Fate::Corrupt)));
             proptest::prop_assert_eq!(left, count(|f| matches!(f, Fate::Held)));
+            proptest::prop_assert_eq!(scan.kept, count(|f| matches!(f, Fate::Kept)));
+            proptest::prop_assert_eq!(scan.stuck, 0);
         }
     }
 
     /// A drain stops at the cap, and pauses after every record but the one that reaches the cap.
     #[test]
-    fn the_cap_and_the_pauses_keep_their_bounds(count in 0usize..8, max in 1usize..10) {
+    fn the_cap_and_the_pauses_keep_their_bounds(
+        count in 0usize..8,
+        max in 1usize..10,
+        lock_folder in proptest::bool::ANY,
+    ) {
         let dir = tempfile::tempdir().unwrap();
-        queue_many(dir.path(), count);
+        let jobs = queue_many(dir.path(), count);
+        // The lock file of a job is made at its first lock, and a folder that refuses removals
+        // refuses new files too. Make them before the drain.
+        for job in &jobs {
+            drop(job_lock::take_unfinished(job, JobKind::SessionLogRecord).unwrap());
+        }
         let mut pauses = 0;
 
         let done = drain_reporting(
             dir.path(),
             max,
-            &mut |_checkpoint, _payload| Ok(()),
+            &mut |_checkpoint, _payload| {
+                if lock_folder {
+                    // A record whose job file cannot be removed is a write too.
+                    folder_mode(dir.path(), 0o500);
+                }
+                Ok(())
+            },
             &mut || pauses += 1,
             &mut |_recorded| {},
         )
@@ -195,8 +245,9 @@ proptest::proptest! {
         .unwrap();
 
         let expected = count.min(max);
-        proptest::prop_assert_eq!(done.recorded, expected);
-        proptest::prop_assert_eq!(queued(dir.path()), count - expected);
+        proptest::prop_assert_eq!(done.written(), expected);
+        proptest::prop_assert_eq!(queued(dir.path()), count - expected + done.stuck);
+        folder_mode(dir.path(), 0o700);
         let reached_cap = expected == max;
         proptest::prop_assert_eq!(pauses, expected - usize::from(reached_cap));
     }
@@ -220,7 +271,7 @@ proptest::proptest! {
 }
 
 #[test]
-fn a_queue_is_listed_a_few_times_and_not_once_for_each_job() {
+fn a_queue_of_120_jobs_is_listed_twice() {
     let dir = tempfile::tempdir().unwrap();
     queue_many(dir.path(), 120);
 

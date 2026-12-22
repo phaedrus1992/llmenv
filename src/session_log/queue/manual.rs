@@ -242,6 +242,8 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod accounting_tests;
 #[cfg(test)]
+mod final_read_tests;
+#[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod foreign_kind_tests;
 mod leftover;
