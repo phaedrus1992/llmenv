@@ -1,4 +1,4 @@
-//! The text of the first error in a chain.
+//! The text of the deepest error in a chain.
 
 use std::error::Error;
 

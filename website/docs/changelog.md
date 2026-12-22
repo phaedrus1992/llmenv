@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- No longer blame the top folder when a content scope walk or a size estimate fails in a folder that the error does not name. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4594]
 - Name macOS Local Network privacy when a memory server connect fails with `No route to host`, and add a `Local Network:` check to `llmenv doctor`. A failed transcript start waits 10 minutes before the next try, so the Stop hook no longer reports it every turn. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#no-route-to-host-from-the-memory-server-on-macos). [fix:hook] [#4456]
 - End a queued transcript record that a slow memory server held for more than 1 day: it counts one failed attempt in each hour and ends after 3. `llmenv doctor` shows a waiting record as info and marks a job with no attempts left as failed. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#background-work-that-did-not-finish). [fix:hook] [#4446]
 - Redact known secret forms before the session log write, in tool input and output, prompts, notifications, assistant messages, and trace-level hook output. Redaction is best-effort. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#secret-redaction). [fix:hook] [#4296]

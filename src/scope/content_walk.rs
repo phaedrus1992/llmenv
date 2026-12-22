@@ -4,6 +4,15 @@ use super::unread_notice::{NAMED_FOLDERS, UnreadFolder};
 use crate::config::ContentScope;
 use crate::util::root_cause::root_cause;
 
+/// Why the walk could not read a folder. walkdir gives no path when a folder listing stops part of
+/// the way through, so the text then says that the folder is not known.
+fn unread_reason(path: Option<&std::path::Path>, cause: String) -> String {
+    match path {
+        Some(_) => cause,
+        None => format!("a folder listing at or below it stopped: {cause}"),
+    }
+}
+
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
 /// below the root skips one entry, so it is a warning (#3070).
 fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
@@ -97,11 +106,7 @@ pub(crate) fn matches_content_all<'a>(
                 if unread.len() < NAMED_FOLDERS {
                     unread.push(UnreadFolder {
                         path: e.path().unwrap_or(cwd).to_path_buf(),
-                        // walkdir gives no path when a folder listing fails part of the way through.
-                        reason: match e.path() {
-                            Some(_) => root_cause(&e),
-                            None => format!("a folder below it: {}", root_cause(&e)),
-                        },
+                        reason: unread_reason(e.path(), root_cause(&e)),
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }
@@ -293,6 +298,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_reason_with_no_path_says_that_the_folder_is_not_known() {
+        let cause = || "Input/output error".to_owned();
+        let named = std::path::Path::new("/tree/a");
+        assert_eq!(unread_reason(Some(named), cause()), "Input/output error");
+        assert_eq!(
+            unread_reason(None, cause()),
+            "a folder listing at or below it stopped: Input/output error"
+        );
+    }
+
     // #3330: an unreadable subdirectory leaves an unmatched scope unknown. A scope that matched
     // stays matched.
     #[cfg(unix)]
@@ -312,13 +328,13 @@ mod tests {
         let found = found.expect("the walk ran");
         // Restore the mode so the temp dir can be removed.
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("fixture");
+        if std::fs::read_dir(&locked).is_ok() && found.unknown.is_empty() {
+            return; // running as root: the mode does not block the read
+        }
         assert!(
             logs.contains("Permission denied") && logs.contains("locked"),
             "{logs}"
         );
-        if std::fs::read_dir(&locked).is_ok() && found.unknown.is_empty() {
-            return; // running as root: the mode does not block the read
-        }
         assert_eq!(found.matched, BTreeSet::from(["rs"]));
         assert_eq!(found.unknown, BTreeSet::from(["md"]));
         // #4254: the notice can name the folder and the error.

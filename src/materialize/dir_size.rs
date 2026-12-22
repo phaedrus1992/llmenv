@@ -80,11 +80,7 @@ fn skip_entry(err: &walkdir::Error, root: &Path) -> anyhow::Result<()> {
         );
     }
     if !is_not_found(err) {
-        // walkdir gives no path when a folder listing fails part of the way through.
-        let entry = err.path().map_or_else(
-            || format!("an entry below {}", root.display()),
-            |path| path.display().to_string(),
-        );
+        let entry = entry_name(err.path(), root);
         let line = format!(
             "cannot read {entry}: {}; that entry is left out of the size estimate",
             root_cause(err)
@@ -105,6 +101,15 @@ thread_local! {
     /// True once this run has logged the first cause of an entry that was left out. A run is one
     /// process, and the status line renders on one thread.
     static FIRST_CAUSE_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The entry that an error is about. walkdir gives no path when a folder listing stops part of the
+/// way through.
+fn entry_name(path: Option<&Path>, root: &Path) -> String {
+    path.map_or_else(
+        || format!("an entry below {}", root.display()),
+        |path| path.display().to_string(),
+    )
 }
 
 fn is_not_found(err: &walkdir::Error) -> bool {
@@ -215,6 +220,13 @@ mod tests {
                 "the entry and the cause are named: {logs}"
             );
         }
+    }
+
+    #[test]
+    fn an_entry_with_no_path_is_not_reported_as_the_root() {
+        let root = Path::new("/tree");
+        assert_eq!(entry_name(Some(Path::new("/tree/a")), root), "/tree/a");
+        assert_eq!(entry_name(None, root), "an entry below /tree");
     }
 
     #[test]
