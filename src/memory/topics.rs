@@ -82,36 +82,58 @@ fn parts(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The topics of `all` that prune can read for `project`. icm gives `decisions-my-llmenv` to the
-/// project `llmenv` too, because it holds that part. A delete must not follow that rule, so a
-/// topic of a project with a longer name is left out. The `context-` and `decisions-` topics name
-/// the projects.
+/// The topic names that end with a whole project name.
+const PROJECT_TOPICS: [&str; 5] = [
+    "context-",
+    "decisions-",
+    "web-fetch-",
+    "errors-resolved-",
+    "llmenv-consolidation-",
+];
+
+/// The project that the name of `topic` states, or `None` for a name of another form.
+fn stated_project(topic: &str) -> Option<Vec<String>> {
+    let lower = topic.to_lowercase();
+    PROJECT_TOPICS
+        .iter()
+        .find_map(|prefix| lower.strip_prefix(prefix))
+        .map(parts)
+}
+
+/// The topics of `all` that prune can read for `project`, and the shared ones. icm gives
+/// `decisions-my-llmenv` to the project `llmenv`, and `web-fetch-other` to a project `web`, because
+/// they hold those parts. A delete must not follow that rule. So a topic that states a project must
+/// state this one, and another topic must not hold the name of a second project.
 pub(crate) fn own_topics(all: Vec<TopicCount>, project: &str) -> Vec<TopicCount> {
     let own = parts(project);
-    let longer: Vec<String> = all
+    if own.is_empty() {
+        return all;
+    }
+    let others: Vec<Vec<String>> = all
         .iter()
-        .filter_map(|t| {
-            t.name
-                .strip_prefix("context-")
-                .or_else(|| t.name.strip_prefix("decisions-"))
-        })
-        .filter(|other| {
-            let other = parts(other);
-            other.len() > own.len() && own.iter().all(|p| other.contains(p))
-        })
-        .map(str::to_string)
+        .filter_map(|t| stated_project(&t.name))
+        .filter(|other| !holds(&own, other))
         .collect();
+    let is_own = |topic: &str| match stated_project(topic) {
+        Some(stated) => stated == own,
+        None => {
+            let topic = parts(topic);
+            holds(&topic, &own) && !others.iter().any(|other| holds(&topic, other))
+        }
+    };
     all.into_iter()
-        .filter(|t| in_project(&t.name, project))
-        // An empty project is every project, and none of them has a longer name.
-        .filter(|t| own.is_empty() || !longer.iter().any(|other| belongs_to(&t.name, other)))
+        .filter(|t| is_preference(&t.name) || is_own(&t.name))
         .collect()
 }
 
 /// Whether each part of `project` is a part of `topic`.
 fn belongs_to(topic: &str, project: &str) -> bool {
-    let topic = parts(topic);
-    parts(project).iter().all(|p| topic.contains(p))
+    holds(&parts(topic), &parts(project))
+}
+
+/// Whether `name` holds each part of `project`.
+fn holds(name: &[String], project: &[String]) -> bool {
+    project.iter().all(|p| name.contains(p))
 }
 
 /// Whether prune must keep every record of `topic`, because other projects use it. `global` is the
@@ -222,6 +244,33 @@ mod tests {
             ["decisions-my-llmenv", "web-fetch-my-llmenv", "preferences"]
         );
         assert_eq!(names("").len(), all.len());
+    }
+
+    // A project name can also be a common part of a topic name.
+    #[test]
+    fn a_delete_leaves_out_the_topics_of_other_projects() {
+        let all = [
+            "context-other",
+            "decisions-other",
+            "web-fetch-other",
+            "web-fetch-my-llmenv",
+            "errors-resolved-other",
+            "llmenv-consolidation-other",
+            "llmenv-notes-other",
+            "web-notes",
+            "Context-Web",
+            "llmenv-notes",
+        ];
+        let own = |project: &str| -> Vec<String> {
+            let all = all.iter().map(|n| topic(n, 1)).collect();
+            let own = own_topics(all, project).into_iter();
+            own.map(|t| t.name).collect()
+        };
+        assert_eq!(own("web"), ["web-notes", "Context-Web"]);
+        assert_eq!(own("llmenv"), ["llmenv-notes"]);
+        for project in ["context", "decisions", "fetch", "errors", "consolidation"] {
+            assert!(own(project).is_empty(), "{project}: {:?}", own(project));
+        }
     }
 
     #[test]
