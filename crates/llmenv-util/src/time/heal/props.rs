@@ -48,7 +48,7 @@ proptest! {
 
         let parsed: Timestamp = text.parse().unwrap();
         prop_assert_eq!(parsed.subsec_nanosecond(), 0);
-        prop_assert!(SystemTime::from(parsed) <= now);
+        prop_assert!(SystemTime::try_from(parsed).unwrap() <= now);
         prop_assert_eq!(matches!(source, Source::File), modified <= now);
     }
 
