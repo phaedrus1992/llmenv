@@ -32,8 +32,7 @@ fn prunes_only_stale_json_files() {
     std::fs::write(&non_json, "not json").expect("test");
 
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    let old_ft = filetime::FileTime::from_system_time(old);
-    filetime::set_file_mtime(&stale, old_ft).expect("test");
+    crate::test_times::set_mtime(&stale, old).expect("test");
 
     prune_stale_json_files_with(dir.path(), 7, AgeSource::MtimeOnly);
 
@@ -67,7 +66,7 @@ fn a_lock_whose_age_cannot_be_read_is_kept() {
     let lock = locks.join("old.lock");
     std::fs::write(&lock, "").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&lock, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&lock, old).expect("test");
     // Read without search permission: the folder lists, but a stat of its entries fails.
     std::fs::set_permissions(&locks, std::fs::Permissions::from_mode(0o444)).expect("test");
 
@@ -94,7 +93,7 @@ proptest::proptest! {
         let file = dir.path().join("state.json");
         std::fs::write(&file, "{}").unwrap();
         let old = SystemTime::now() - Duration::from_secs(offset_secs);
-        filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&file, old).unwrap();
 
         let or_ctime = file_age(&file, AgeSource::MtimeOrCtime).unwrap();
         let mtime_only = file_age(&file, AgeSource::MtimeOnly).unwrap();
@@ -109,7 +108,7 @@ fn a_future_mtime_is_logged_as_clock_skew_and_kept() {
     let file = dir.path().join("future.json");
     std::fs::write(&file, "{}").expect("test");
     let future = SystemTime::now() + Duration::from_secs(86_400);
-    filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(future)).expect("test");
+    crate::test_times::set_mtime(&file, future).expect("test");
 
     let mut age = None;
     let logs = crate::test_log_capture::capture_logs(|| {
@@ -128,7 +127,7 @@ fn a_failed_prune_is_an_agent_notice() {
     let stale = dir.path().join("stale.json");
     std::fs::write(&stale, "{}").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&stale, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&stale, old).expect("test");
     // A read-only folder refuses the unlink.
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).expect("test");
 
@@ -154,7 +153,7 @@ fn several_failed_prunes_give_one_notice_with_the_count() {
     for n in 0..4 {
         let stale = dir.path().join(format!("prune-4226-{n}.json"));
         std::fs::write(&stale, "{}").expect("test");
-        filetime::set_file_mtime(&stale, filetime::FileTime::from_system_time(old)).expect("test");
+        crate::test_times::set_mtime(&stale, old).expect("test");
     }
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).expect("test");
 
@@ -180,7 +179,7 @@ fn a_fresh_link_to_an_old_file_is_kept() {
     let target = elsewhere.path().join("target.json");
     std::fs::write(&target, "{}").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&target, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&target, old).expect("test");
     let link = dir.path().join("link.json");
     std::os::unix::fs::symlink(&target, &link).expect("test");
 
@@ -201,9 +200,8 @@ fn an_old_link_to_a_fresh_file_is_pruned_as_a_link() {
     std::fs::write(&target, "{}").expect("test");
     let link = dir.path().join("link.json");
     std::os::unix::fs::symlink(&target, &link).expect("test");
-    let old =
-        filetime::FileTime::from_system_time(SystemTime::now() - Duration::from_secs(10 * 86_400));
-    filetime::set_symlink_file_times(&link, old, old).expect("test");
+    let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
+    crate::test_times::set_link_mtime(&link, old).expect("test");
 
     prune_stale_json_files_with(dir.path(), 7, AgeSource::MtimeOnly);
 
@@ -221,7 +219,7 @@ fn a_fresh_lock_link_to_an_old_lock_is_kept() {
     let target = dir.path().join("old.lock");
     std::fs::write(&target, "").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&target, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&target, old).expect("test");
     let link = dir.path().join("link.lock");
     std::os::unix::fs::symlink(&target, &link).expect("test");
 
@@ -241,9 +239,8 @@ fn an_old_lock_link_to_a_fresh_lock_is_pruned_as_a_link() {
     std::fs::write(&target, "").expect("test");
     let link = dir.path().join("link.lock");
     std::os::unix::fs::symlink(&target, &link).expect("test");
-    let old =
-        filetime::FileTime::from_system_time(SystemTime::now() - Duration::from_secs(10 * 86_400));
-    filetime::set_symlink_file_times(&link, old, old).expect("test");
+    let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
+    crate::test_times::set_link_mtime(&link, old).expect("test");
 
     prune_orphan_locks_with(dir.path(), 7, AgeSource::MtimeOnly);
 
@@ -311,7 +308,7 @@ fn a_lock_stays_when_its_json_is_a_dangling_link() {
     let lock = dir.path().join("s.lock");
     std::fs::write(&lock, "").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&lock, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&lock, old).expect("test");
     std::os::unix::fs::symlink(dir.path().join("gone.json"), dir.path().join("s.json"))
         .expect("test");
 
@@ -341,7 +338,7 @@ fn a_state_file_restored_with_an_old_mtime_is_kept_by_the_change_time_rule() {
     let restored = dir.path().join("restored.json");
     std::fs::write(&restored, "{}").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&restored, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&restored, old).expect("test");
 
     prune_stale_json_files_with(dir.path(), 7, AgeSource::MtimeOrCtime);
 
@@ -357,7 +354,7 @@ fn a_lock_restored_with_an_old_mtime_is_kept_by_the_change_time_rule() {
     let restored = dir.path().join("restored.lock");
     std::fs::write(&restored, "").expect("test");
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&restored, filetime::FileTime::from_system_time(old)).expect("test");
+    crate::test_times::set_mtime(&restored, old).expect("test");
 
     prune_orphan_locks_with(dir.path(), 7, AgeSource::MtimeOrCtime);
 
@@ -421,7 +418,7 @@ fn a_far_future_mtime_ages_from_the_change_time() {
         (&far, now + Duration::from_secs(365 * 86_400)),
         (&near, later + Duration::from_secs(86_400)),
     ] {
-        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(stamp)).expect("test");
+        crate::test_times::set_mtime(path, stamp).expect("test");
     }
 
     let far_age = file_age_at(&far, AgeSource::MtimeOrCtime, later)

@@ -24,7 +24,9 @@ pub fn format_reset_clock(
     style: ClockStyle,
     with_weekday: bool,
 ) -> Option<String> {
-    let zoned = Timestamp::from_second(resets_at).ok()?.to_zoned(tz.clone());
+    let zoned = Timestamp::from_second(resets_at)
+        .ok()?
+        .to_zoned_datetime(tz.clone());
     let clock = match style {
         ClockStyle::TwentyFourHour => zoned.strftime("%H:%M").to_string(),
         ClockStyle::TwelveHour => zoned.strftime("%-I:%M%P").to_string(),

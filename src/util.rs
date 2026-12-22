@@ -1,6 +1,7 @@
 pub(crate) use llmenv_util::normalize_yaml;
 pub(crate) mod patch_paths;
 pub(crate) mod semver;
+pub(crate) use llmenv_util::root_cause;
 pub(crate) use llmenv_util::time;
 pub(crate) use llmenv_util::ttl;
 pub use llmenv_util::{

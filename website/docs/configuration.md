@@ -219,6 +219,7 @@ Each scope has an `id` (used in diagnostics and `LLMENV_ACTIVE_SCOPES`), a
   error of each, and the number of the others. When the error is "Operation not permitted", it says
   that a sandbox rule or a system protection may have refused the read, and not a file permission.
   The warning shows once a day for each distinct text, so a new set of folders shows it again.
+  (changed in v3.16.0) When the error does not name the folder, the warning says "a folder listing at or below it stopped".
 
 > There is no `scope.project` block. Project scopes come from `.llmenv.yaml`
 > markers, not `config.yaml`.

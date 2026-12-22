@@ -6,6 +6,7 @@ pub mod hash;
 pub mod mcp_trace;
 pub mod proc_start;
 pub mod process;
+pub mod root_cause;
 pub mod shell;
 pub mod time;
 pub mod trace;

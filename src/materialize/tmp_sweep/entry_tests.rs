@@ -61,7 +61,7 @@ proptest::proptest! {
             let file = dir.path().join(format!("entry-{i}.tmp"));
             std::fs::write(&file, "x").unwrap();
             let mtime = now - Duration::from_secs(age_days * 86_400);
-            filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(mtime)).unwrap();
+            crate::test_times::set_mtime(&file, mtime).unwrap();
         }
         let rule = AgeRule {
             older_than: Duration::from_secs(7 * 86_400),
@@ -98,7 +98,7 @@ proptest::proptest! {
             std::fs::create_dir(&entry).unwrap();
             std::fs::write(&child, b"x").unwrap();
             let mtime = now - DAY * u32::try_from(*age_days).unwrap();
-            filetime::set_file_mtime(&child, filetime::FileTime::from_system_time(mtime)).unwrap();
+            crate::test_times::set_mtime(&child, mtime).unwrap();
             match used {
                 Some(true) => in_use.push(child),
                 Some(false) => in_use.push(entry.to_path_buf()),

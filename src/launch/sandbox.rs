@@ -1176,7 +1176,7 @@ mod tests {
             .join(format!("llmenv-sandbox-{}-0.env", std::process::id()));
         std::fs::write(&path, b"x").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&path, old).unwrap();
 
         sweep_stale(dir.path(), std::time::Duration::from_secs(3600));
 
@@ -1193,7 +1193,7 @@ mod tests {
         let path = dir.path().join("not-llmenvs-file.txt");
         std::fs::write(&path, b"x").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&path, old).unwrap();
 
         sweep_stale(dir.path(), std::time::Duration::from_secs(3600));
 
@@ -1208,7 +1208,7 @@ mod tests {
         std::fs::write(&stale, b"x").unwrap();
         std::fs::write(&fresh, b"y").unwrap();
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
-        filetime::set_file_mtime(&stale, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&stale, old).unwrap();
 
         sweep_stale(dir.path(), std::time::Duration::from_secs(3600));
 
