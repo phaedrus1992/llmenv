@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use super::corrupt::{CorruptJobs, is_corrupt, is_other_kind, read_error};
+use super::corrupt::{CorruptJobs, FileFate};
 use super::pending::is_absent;
 use super::{
     JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
@@ -32,6 +32,8 @@ pub(super) struct Drained {
     pub(super) unreadable: usize,
     /// Job files that the run could not remove after it found their content bad.
     pub(super) unreadable_stuck: usize,
+    /// Job files that the run could not read, and left in the queue.
+    pub(super) unreadable_kept: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
     /// How many times the run listed the queue folder. Only a test reads it.
@@ -153,7 +155,7 @@ impl Run<'_> {
             Ok(checkpoint) => checkpoint,
             // Another process finished the job after the listing.
             Err(_) if is_absent(&path) => return Ok(Step::Next),
-            Err(e) => return self.unreadable(&path, &e),
+            Err(e) => return Ok(self.unreadable(&path, &e)),
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
@@ -176,22 +178,19 @@ impl Run<'_> {
     }
 
     /// A job file that the run cannot load. A file with bad content is removed, with a notice. A
-    /// failed read ends the run and leaves the file queued, because the next run can read it. A
-    /// file that cannot be removed is counted by the read of the queue after the run.
-    fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Result<Step, Failure> {
-        tracing::error!(file = %path.display(), error = %format!("{error:#}"), "a queued job cannot be read");
-        if !is_corrupt(error) {
-            return Err(state_failure(read_error(path, error)));
+    /// failed read leaves the file queued and counted, and the run goes on with the jobs behind
+    /// it, as the listing does. A file that cannot be removed is also counted by the read of the
+    /// queue after the run.
+    fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Step {
+        let reason = format!("{error:#}");
+        tracing::error!(file = %path.display(), %reason, "a queued job cannot be read");
+        match self.corrupt.settle(path, &reason) {
+            FileFate::Removed => self.done.unreadable += 1,
+            FileFate::Stuck => self.done.unreadable_stuck += 1,
+            FileFate::Kept => self.done.unreadable_kept += 1,
+            FileFate::Untouched => {}
         }
-        if is_other_kind(path) {
-            return Ok(Step::Next);
-        }
-        if self.corrupt.drop_file(path, &format!("{error:#}")) {
-            self.done.unreadable += 1;
-        } else {
-            self.done.unreadable_stuck += 1;
-        }
-        Ok(Step::Next)
+        Step::Next
     }
 
     /// Count a job that the run removed with no write, or could not remove.

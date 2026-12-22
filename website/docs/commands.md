@@ -631,10 +631,9 @@ It then prints a line for each case that applies:
 - The jobs that stay queued, with the reason: the write breaker is open (see [MCP](mcp.md#write-breaker)), a running
   record process holds the job, or an event arrived after the last read of the queue.
 
-The command stops when a record fails, when it cannot read or write its state folder, or when a job file that it already
-listed fails to read for a passing reason.
-A job file that fails to read stays in the queue, and the next run reads it again.
-It prints `Stopped on an error. Records still queued: N.` after the counts above.
+The command stops when a record fails, or when it cannot read or write its state folder.
+A job file that fails to read for a passing reason stays in the queue, and the next run reads it again.
+When a stop happens, the command prints `Stopped on an error. Records still queued: N.` after the counts above.
 The record stays queued, with every record behind it.
 A record that fails for the third time is removed with a notice, and the drain goes on with the next record.
 A failure from a slow server does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).

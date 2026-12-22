@@ -137,15 +137,16 @@ fn conclude(
         Err(e) => {
             let files = Files {
                 stuck: first.stuck + ran.unreadable_stuck,
+                kept: first.kept + ran.unreadable_kept,
                 ..first
             };
             (None, files, Some(e))
         }
     };
+    files.lost += ran.unreadable;
     match result {
         Err(stopped) => {
             let done = &stopped.done;
-            files.lost += done.unreadable;
             summarize(report, done, files, None);
             let still = left.map_or_else(
                 || " The queue count is not available. The llmenv log names the cause.".to_string(),
@@ -160,7 +161,6 @@ fn conclude(
             })
         }
         Ok(done) => {
-            files.lost += done.unreadable;
             summarize(report, &done, files, left);
             let Some(left) = left else {
                 report.line("The queue count is not available. The llmenv log names the cause.");

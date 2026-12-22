@@ -54,6 +54,19 @@ pub(super) struct CorruptJobs {
     pub(super) files_kept: usize,
 }
 
+/// What `CorruptJobs::settle` did with a job file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileFate {
+    /// The content is bad, and the file is removed.
+    Removed,
+    /// The content is bad, and the file cannot be removed.
+    Stuck,
+    /// The file cannot be read now, and stays queued.
+    Kept,
+    /// The file is of another kind, is gone, or reads now.
+    Untouched,
+}
+
 impl CorruptJobs {
     pub(super) fn new() -> Self {
         Self {
@@ -66,21 +79,26 @@ impl CorruptJobs {
         }
     }
 
-    /// Remove a job file that the listing could not read, when its content is bad. A read that
-    /// failed for another reason leaves the file queued and counted, and the pass goes on, so one
-    /// file that never reads does not block the jobs behind it.
-    pub(super) fn settle(&mut self, path: &Path, reason: &str) {
+    /// Remove a job file that could not be read, when its content is bad. A read that failed for
+    /// another reason leaves the file queued and counted, and the pass goes on, so one file that
+    /// never reads does not block the jobs behind it.
+    pub(super) fn settle(&mut self, path: &Path, reason: &str) -> FileFate {
         match checkpoint::load(path) {
             // A checkpoint of another job kind is not a lost record of this queue.
             Err(e) if is_corrupt(&e) && is_other_kind(path) => {
                 tracing::debug!(file = %path.display(), "a checkpoint of another job kind stays");
+                FileFate::Untouched
             }
             Err(e) if is_corrupt(&e) => {
                 // The counts and the notice of this value record whether the file is gone.
-                let _removed = self.drop_file(path, reason);
+                if self.drop_file(path, reason) {
+                    FileFate::Removed
+                } else {
+                    FileFate::Stuck
+                }
             }
             // Another process removed the file after the listing.
-            Err(_) if is_absent(path) => {}
+            Err(_) if is_absent(path) => FileFate::Untouched,
             Err(e) => {
                 self.files_kept += 1;
                 let example = path.display().to_string();
@@ -88,9 +106,10 @@ impl CorruptJobs {
                     format!("the queued session log job {example} cannot be read now: {e:#}"),
                     example,
                 );
+                FileFate::Kept
             }
             // The file reads now, so the next pass lists it as a job.
-            Ok(_) => {}
+            Ok(_) => FileFate::Untouched,
         }
     }
 
@@ -145,13 +164,4 @@ pub(super) fn is_other_kind(path: &Path) -> bool {
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|name| name.starts_with(&prefix))
-}
-
-/// The error for a job file that cannot be read, with the fix. The file stays queued.
-pub(super) fn read_error(path: &Path, error: &anyhow::Error) -> anyhow::Error {
-    anyhow::anyhow!(
-        "cannot read the queued job {}: {error:#}. The job stays queued. Fix: run `llmenv doctor` \
-         to check the state folder, then run the drain again.",
-        path.display()
-    )
 }

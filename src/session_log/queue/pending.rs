@@ -47,7 +47,10 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.
             Entry::Unreadable(path, _reason) if is_absent(&path) => {}
-            Entry::Unreadable(path, reason) => corrupt.settle(&path, &reason),
+            Entry::Unreadable(path, reason) => {
+                // The counts of `corrupt` hold the fate of the file.
+                corrupt.settle(&path, &reason);
+            }
         }
     }
     let (removed, stuck, kept) = (

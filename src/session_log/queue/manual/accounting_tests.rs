@@ -48,14 +48,15 @@ fn a_stat_error_is_not_a_confirmed_absence() {
 }
 
 #[test]
-fn a_job_file_that_cannot_be_read_during_the_run_stays_queued() {
+fn a_job_file_that_cannot_be_read_during_the_run_stays_queued_and_the_run_goes_on() {
     let dir = tempfile::tempdir().unwrap();
-    let jobs = queue_many(dir.path(), 2);
+    let jobs = queue_many(dir.path(), 3);
     let mut calls = 0;
+    let mut out = Vec::new();
 
     let result = run_on_demand_with(
         dir.path(),
-        &mut Vec::new(),
+        &mut out,
         &mut |_checkpoint, _payload| {
             calls += 1;
             if calls == 1 {
@@ -69,8 +70,11 @@ fn a_job_file_that_cannot_be_read_during_the_run_stays_queued() {
     mode(&jobs[1], 0o600);
 
     let error = format!("{:#}", result.unwrap_err());
-    assert!(error.contains("cannot read the queued job"), "{error}");
+    assert!(error.contains("1 job file cannot be read"), "{error}");
     assert!(kept, "the job file stays in the queue");
+    assert_eq!(calls, 2, "the job behind the unreadable file is recorded");
+    let out = text(out);
+    assert!(out.contains("Records written: 2"), "{out}");
 }
 
 #[test]
