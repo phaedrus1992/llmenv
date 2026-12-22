@@ -2,6 +2,7 @@
 //! memory store. `memory consolidate --restore` reads them.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub(crate) struct Merge {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Backup {
     version: u32,
+    /// The address of the memory server that held the records, without credentials. The scope
+    /// picks the server, so a restore from another folder can reach another one.
+    #[serde(default)]
+    pub server: Option<String>,
     pub records: Vec<RecallRecord>,
     /// The planned merges. Empty for a prune, which replaces nothing.
     #[serde(default)]
@@ -36,9 +41,10 @@ pub(crate) struct Backup {
 }
 
 impl Backup {
-    pub(crate) fn new(records: Vec<RecallRecord>, merges: Vec<Merge>) -> Self {
+    pub(crate) fn new(server: String, records: Vec<RecallRecord>, merges: Vec<Merge>) -> Self {
         Self {
             version: VERSION,
+            server: Some(server),
             records,
             merges,
         }
@@ -51,7 +57,10 @@ impl Backup {
     /// The folder or the file cannot be written.
     pub(crate) fn write(&self, state_dir: &Path, label: &str) -> anyhow::Result<PathBuf> {
         let dir = state_dir.join(DIR);
-        let path = dir.join(file_name(label, jiff::Timestamp::now()));
+        // Two shells can prune at the same moment, and a second file must not replace the first.
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let unique = (std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let path = dir.join(file_name(label, jiff::Timestamp::now(), unique));
         crate::paths::create_dir_owner_only(&dir)
             .map_err(anyhow::Error::new)
             .and_then(|()| self.save(&path))
@@ -101,10 +110,11 @@ impl Backup {
 
 /// The command that brings the records of the backup file `path` back.
 pub(crate) fn restore_command(path: &Path) -> String {
-    format!("llmenv memory consolidate --restore '{}'", path.display())
+    let quoted = path.display().to_string().replace('\'', r"'\''");
+    format!("llmenv memory consolidate --restore '{quoted}'")
 }
 
-fn file_name(label: &str, now: jiff::Timestamp) -> String {
+fn file_name(label: &str, now: jiff::Timestamp, (process, count): (u32, u32)) -> String {
     let label: String = label
         .chars()
         .take(LABEL_MAX)
@@ -116,7 +126,10 @@ fn file_name(label: &str, now: jiff::Timestamp) -> String {
             }
         })
         .collect();
-    format!("{label}-{}.json", now.strftime("%Y%m%dT%H%M%S%3fZ"))
+    format!(
+        "{label}-{}-{process}-{count}.json",
+        now.strftime("%Y%m%dT%H%M%S%3fZ")
+    )
 }
 
 /// The number of backup files and their total size in bytes.
@@ -175,6 +188,7 @@ mod tests {
             ..RecallRecord::default()
         };
         Backup::new(
+            "http://icm/".into(),
             vec![record],
             vec![Merge {
                 ids: vec!["a".into()],
@@ -242,7 +256,7 @@ mod tests {
                 .into_iter()
                 .map(|(ids, summary, summary_id)| Merge { ids, summary, summary_id })
                 .collect();
-            let backup = Backup::new(records, merges);
+            let backup = Backup::new("http://icm/".into(), records, merges);
             let state = tempfile::tempdir().unwrap();
             let path = backup.write(state.path(), &label).unwrap();
             let dir = state.path().join(DIR);

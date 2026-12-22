@@ -36,6 +36,9 @@ pub(crate) struct ConsolidateArgs {
     /// Store the records of a backup file again, and remove the summaries that replaced them
     #[arg(long, value_name = "FILE", conflicts_with_all = ["topic", "apply", "yes", "chunk_size"])]
     pub restore: Option<PathBuf>,
+    /// Restore into the active memory server, also when the backup is from another address
+    #[arg(long, requires = "restore", conflicts_with = "topic")]
+    pub other_server: bool,
 }
 
 /// Run the command.
@@ -45,7 +48,7 @@ pub(crate) struct ConsolidateArgs {
 /// be written, or a chunk was not merged.
 pub(crate) fn run(args: &ConsolidateArgs) -> anyhow::Result<()> {
     if let Some(path) = &args.restore {
-        return run_restore(path);
+        return run_restore(path, args.other_server);
     }
     let topic = args.topic.as_deref().unwrap_or_default();
     // Checked before the model runs, because the summaries cost time and money.
@@ -201,6 +204,7 @@ async fn apply(
     state_dir: &Path,
 ) -> anyhow::Result<()> {
     let mut backup = Backup::new(
+        client.display_url(),
         preview
             .chunks
             .iter()
@@ -247,9 +251,27 @@ async fn apply(
     Ok(())
 }
 
-fn run_restore(path: &Path) -> anyhow::Result<()> {
+/// Refuse a restore into another server than the one that held the records. A scope for work and
+/// one for home can have their own servers.
+fn ensure_same_server(from: Option<&str>, active: &str) -> anyhow::Result<()> {
+    if let Some(from) = from.filter(|from| *from != active) {
+        anyhow::bail!(
+            "the backup is from the memory server {}, and the active one is {active}. Nothing was \
+             changed. Fix: run the command in a folder that uses the first server, or give \
+             --other-server",
+            strip_unsafe_chars(from)
+        );
+    }
+    Ok(())
+}
+
+fn run_restore(path: &Path, other_server: bool) -> anyhow::Result<()> {
     let backup = Backup::read(path)?;
     let client = MemoryScope::load()?.client()?;
+    if !other_server {
+        ensure_same_server(backup.server.as_deref(), &client.display_url())?;
+    }
+    println!("Memory server: {}", client.display_url());
     let state_dir = crate::paths::state_dir()?;
     let out = super::blocking(|| restore::restore(&client, &backup, &state_dir))?;
     for line in &out.lines {

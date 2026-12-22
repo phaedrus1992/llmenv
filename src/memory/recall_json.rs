@@ -157,6 +157,13 @@ fn record(index: usize, value: serde_json::Value) -> Result<RecallRecord, Recall
         // An excerpt that this reader cannot read counts as cut, so the record is never deleted.
         parsed.raw_excerpt_bytes.get_or_insert(0);
     }
+    if value
+        .get("raw_excerpt_bytes")
+        .is_some_and(|size| !size.is_null())
+    {
+        // icm sends the size only for an excerpt that it cut, so a size of another type counts too.
+        parsed.raw_excerpt_bytes.get_or_insert(0);
+    }
     if parsed.id.trim().is_empty() {
         return Err(bad("the id is blank".to_string(), &value));
     }

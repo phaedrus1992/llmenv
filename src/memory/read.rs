@@ -179,6 +179,21 @@ mod tests {
         assert_eq!(records[0].id, "a1");
     }
 
+    #[tokio::test]
+    async fn a_read_goes_on_until_the_stop_time() {
+        assert!(!StopTime::never().is_over());
+        assert!(!StopTime::after(Duration::from_secs(600)).is_over());
+        assert!(StopTime::after(Duration::ZERO).is_over());
+        let icm = FakeIcm::start(vec![record("a1", "context-p", "low", 1)]).await;
+        let client = icm.client();
+        let topics = list_topics(&client).await.unwrap();
+        for (limit, read, late) in [(600, 1, 0), (0, 0, 1)] {
+            let stop = StopTime::after(Duration::from_secs(limit));
+            let out = read_topics_until(&client, &topics, stop).await.unwrap();
+            assert_eq!((out.records.len(), out.late_topics), (read, late));
+        }
+    }
+
     #[test]
     fn a_full_read_has_no_note() {
         assert_eq!(TopicRead::default().unread_note(), None);

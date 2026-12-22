@@ -88,11 +88,16 @@ impl PruneResult {
     pub(crate) fn notices(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(backup) = &self.backup {
+            let kept = match self.deleted.changed {
+                0 => String::new(),
+                n => format!(", and kept {n} that changed or that icm did not return again"),
+            };
             lines.push(format!(
-                "auto_prune deleted {} old memories. To bring them back: {}",
+                "auto_prune deleted {} old memories{kept}. To bring them back: {}",
                 self.deleted.forgotten,
                 restore_command(backup)
             ));
+            lines.extend(self.unread_note.clone());
         }
         if self.deleted.failed > 0 {
             lines.push(format!(
@@ -135,10 +140,10 @@ mod tests {
             no_data: 1,
             deleted: Deleted {
                 forgotten: 4,
+                changed: 2,
                 failed: 1,
                 late: 5,
                 errors: vec!["icm did not confirm the delete of memory a: down".into()],
-                ..Deleted::default()
             },
             late_topics: 7,
             backup: Some("/s/b.json".into()),
@@ -146,7 +151,8 @@ mod tests {
         };
         let lines = result.notices();
         assert_eq!(lines.len(), 4, "{lines:?}");
-        assert!(lines[0].contains("deleted 4 old memories"), "{lines:?}");
+        let first = "auto_prune deleted 4 old memories, and kept 2 that changed";
+        assert!(lines[0].starts_with(first), "{lines:?}");
         assert!(lines[0].ends_with("--restore '/s/b.json'"), "{lines:?}");
         assert!(
             lines[1].contains("no confirmed delete for 1 memories: icm did not"),
@@ -168,9 +174,11 @@ mod tests {
                 ..Deleted::default()
             },
             backup: Some("/s/b.json".into()),
+            unread_note: Some("5 more memories were not read".into()),
             ..Default::default()
         };
         let lines = result.notices();
+        assert_eq!(lines[1], "5 more memories were not read");
         assert!(lines[0].ends_with("--restore '/s/b.json'"), "{lines:?}");
     }
 

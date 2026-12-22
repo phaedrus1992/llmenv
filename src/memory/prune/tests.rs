@@ -18,14 +18,15 @@ impl Case {
     }
 
     async fn prune(&self, project: &str, dry_run: bool) -> anyhow::Result<PruneResult> {
-        self.prune_until(project, dry_run, StopTime::never()).await
+        let never = (StopTime::never(), StopTime::never());
+        self.prune_until(project, dry_run, never).await
     }
 
     async fn prune_until(
         &self,
         project: &str,
         dry_run: bool,
-        stop: StopTime,
+        stop: (StopTime, StopTime),
     ) -> anyhow::Result<PruneResult> {
         let global = ["team-p".to_string()];
         let pass = Pass {
@@ -37,7 +38,8 @@ impl Case {
             },
             dry_run,
             state_dir: self.state.path(),
-            stop,
+            stop_reads: stop.0,
+            stop: stop.1,
         };
         prune(&self.icm.client(), &pass).await
     }
@@ -84,6 +86,7 @@ async fn only_old_unused_records_of_the_project_are_deleted() {
         ]
     );
     let backup = Backup::read(&result.backup.unwrap()).unwrap();
+    assert_eq!(backup.server, Some(case.icm.client().display_url()));
     let saved: Vec<&str> = backup.records.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(saved, ["old-low", "old-medium"]);
 }
@@ -158,9 +161,15 @@ async fn repeated_failures_end_the_pass() {
 async fn a_pass_after_its_stop_time_reads_and_deletes_nothing() {
     let over = || StopTime::after(std::time::Duration::ZERO);
     let case = Case::new(records()).await;
-    let result = case.prune_until("p", false, over()).await.unwrap();
+    let stop = (over(), over());
+    let result = case.prune_until("p", false, stop).await.unwrap();
     assert_eq!((result.late_topics, result.total), (2, 0));
-    assert_eq!(result.backup, None);
+
+    // The reads took the whole time, so a backup file would hold no deleted record.
+    let stop = (StopTime::never(), over());
+    let result = case.prune_until("p", false, stop).await.unwrap();
+    assert_eq!((result.expired.len(), result.deleted.late), (2, 2));
+    assert_eq!((result.backup, case.backups()), (None, 0));
 
     let read = crate::memory::read::read_topic(&case.icm.client(), "context-p").await;
     let old: Vec<Expired> = read

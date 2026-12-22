@@ -1,6 +1,6 @@
 //! `llmenv memory consolidate --restore`: stores the records of a backup file again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,9 @@ pub(super) struct Restored {
     pub failed: usize,
 }
 
+/// The excerpt of each memory that the topic has, by id.
+type Excerpts = BTreeMap<String, Option<String>>;
+
 /// A topic as it was before the restore changed it.
 struct Before {
     records: Vec<RecallRecord>,
@@ -33,12 +36,17 @@ impl Before {
         client: &McpHttpClient,
         topic: &str,
         restored: &[&RecallRecord],
+        merges: &[&Merge],
         state_dir: &Path,
     ) -> anyhow::Result<Self> {
         let records = read::read_topic(client, topic).await?;
-        let stores = restored.iter().any(|r| find(&records, r).is_none());
+        // The restore removes these summaries, so they do not stand for a record.
+        let summaries: Vec<String> = merges.iter().filter_map(|m| m.summary_id.clone()).collect();
+        let stores = restored
+            .iter()
+            .any(|r| find(&records, &summaries, r).is_none());
         let saved = if stores && !records.is_empty() {
-            let backup = Backup::new(records.clone(), Vec::new());
+            let backup = Backup::new(client.display_url(), records.clone(), Vec::new());
             Some(backup.write(state_dir, &format!("before-restore-{topic}"))?)
         } else {
             None
@@ -54,11 +62,18 @@ impl Before {
 }
 
 /// The current record that makes a store of `record` unnecessary: the same id, or the same text.
-fn find<'a>(current: &'a [RecallRecord], record: &RecallRecord) -> Option<&'a RecallRecord> {
+/// `removed` holds the ids that the restore deletes. A model can give the text of one record as the
+/// summary, and that record must come back when the summary goes.
+fn find<'a>(
+    current: &'a [RecallRecord],
+    removed: &[String],
+    record: &RecallRecord,
+) -> Option<&'a RecallRecord> {
+    let mut current = current.iter().filter(|now| !removed.contains(&now.id));
     current
-        .iter()
+        .clone()
         .find(|now| now.id == record.id)
-        .or_else(|| current.iter().find(|now| now.summary == record.summary))
+        .or_else(|| current.find(|now| now.summary == record.summary))
 }
 
 /// Bring the records of `backup` back. Each summary that replaced records is removed first, when
@@ -82,7 +97,12 @@ pub(super) async fn restore(
     }
     let mut out = Restored::default();
     for (topic, records) in by_topic {
-        match Before::read(client, topic, &records, state_dir).await {
+        let merges: Vec<&Merge> = backup
+            .merges
+            .iter()
+            .filter(|m| records.iter().any(|r| m.ids.contains(&r.id)))
+            .collect();
+        match Before::read(client, topic, &records, &merges, state_dir).await {
             Ok(before) => {
                 out.lines
                     .extend(partial_note(topic, &counts, &before.records));
@@ -93,7 +113,7 @@ pub(super) async fn restore(
                         path.display()
                     ));
                 }
-                restore_topic(client, &backup.merges, &records, &before, &mut out).await;
+                restore_topic(client, &merges, &records, &before, &mut out).await;
             }
             Err(e) => {
                 out.failed += records.len();
@@ -124,39 +144,53 @@ fn partial_note(topic: &str, counts: &[TopicCount], current: &[RecallRecord]) ->
 
 async fn restore_topic(
     client: &McpHttpClient,
-    merges: &[Merge],
+    merges: &[&Merge],
     records: &[&RecallRecord],
     before: &Before,
     out: &mut Restored,
 ) {
-    let merges = merges
-        .iter()
-        .filter(|m| records.iter().any(|r| m.ids.contains(&r.id)));
+    let mut removed = Vec::new();
     for merge in merges {
-        remove_summary(client, merge, &before.records, out).await;
+        removed.extend(remove_summary(client, merge, &before.records, out).await);
     }
-    let mut known: BTreeSet<String> = before.records.iter().map(|r| r.id.clone()).collect();
+    let mut known: Excerpts = before
+        .records
+        .iter()
+        .map(|r| (r.id.clone(), r.raw_excerpt.clone()))
+        .collect();
     for (index, record) in records.iter().enumerate() {
-        match find(&before.records, record) {
+        match find(&before.records, &removed, record) {
             Some(now) if now.id == record.id => out
                 .lines
                 .push(format!("{}: still in the store", name(record))),
-            Some(now) => out.lines.push(format!(
-                "{}: not stored, because memory {} has the same text",
-                name(record),
-                strip_unsafe_chars(&now.id)
-            )),
+            Some(now) => out.lines.push(same_text_line(record, now)),
             None => {
                 if store(client, record, before, &mut known, out)
                     .await
                     .is_break()
                 {
-                    out.failed += records.len() - index - 1;
+                    let rest = records.iter().skip(index + 1);
+                    out.failed += rest
+                        .filter(|r| find(&before.records, &removed, r).is_none())
+                        .count();
                     return;
                 }
             }
         }
     }
+}
+
+/// The line for a record whose text another memory of the topic has.
+fn same_text_line(record: &RecallRecord, now: &RecallRecord) -> String {
+    let mut line = format!(
+        "{}: not stored, because memory {} has the same text",
+        name(record),
+        strip_unsafe_chars(&now.id)
+    );
+    if record.raw_excerpt.is_some() && record.raw_excerpt != now.raw_excerpt {
+        line.push_str(", but not the same excerpt. The excerpt is only in the backup file");
+    }
+    line
 }
 
 fn name(record: &RecallRecord) -> String {
@@ -167,7 +201,8 @@ fn name(record: &RecallRecord) -> String {
     )
 }
 
-/// Delete the summary of one merge.
+/// Delete the summary of one merge. It gives the id of the summary, also when icm did not confirm
+/// the delete, because the summary is then possibly gone.
 ///
 /// The id and the text must both match. A delete in icm is permanent, and another memory can have
 /// the same text as the summary.
@@ -176,7 +211,7 @@ async fn remove_summary(
     merge: &Merge,
     current: &[RecallRecord],
     out: &mut Restored,
-) {
+) -> Option<String> {
     // Without an id the merge did not run, or its result is not known.
     let Some(id) = &merge.summary_id else {
         let same = current.iter().filter(|r| r.summary == merge.summary);
@@ -187,7 +222,7 @@ async fn remove_summary(
                 name(r)
             )
         }));
-        return;
+        return None;
     };
     // icm stores a summary with no excerpt, so an excerpt shows that another memory joined it.
     let found = current.iter().find(|r| {
@@ -202,7 +237,7 @@ async fn remove_summary(
              icm did not return it",
             strip_unsafe_chars(id)
         ));
-        return;
+        return None;
     };
     let args = serde_json::json!({ "id": id });
     match client.call_tool("icm_memory_forget", args).await {
@@ -218,15 +253,16 @@ async fn remove_summary(
             ));
         }
     }
+    Some(id.clone())
 }
 
-/// Store one record as a new one. `known` holds the ids that the topic has. It gives a break when
+/// Store one record as a new one. `known` holds the memories that the topic has. It gives a break when
 /// the server rolls up the topic, because each further store can then remove records.
 async fn store(
     client: &McpHttpClient,
     record: &RecallRecord,
     before: &Before,
-    known: &mut BTreeSet<String>,
+    known: &mut Excerpts,
     out: &mut Restored,
 ) -> ControlFlow<()> {
     let mut args = serde_json::json!({
@@ -263,33 +299,48 @@ async fn store(
         return ControlFlow::Break(());
     }
     if joined(&reply, known) {
-        out.lines.push(joined_line(record, &reply, before));
+        out.lines.push(joined_line(record, &reply, before, known));
     } else {
         out.stored += 1;
-        known.extend(stored_id(&reply));
+    }
+    if let Some(id) = stored_id(&reply) {
+        let excerpt = known.entry(id).or_default();
+        if record.raw_excerpt.is_some() {
+            excerpt.clone_from(&record.raw_excerpt);
+        }
     }
     ControlFlow::Continue(())
 }
 
-/// The line for a record that icm joined with another memory. The join replaces the excerpt of
-/// that memory with the excerpt of the record.
-fn joined_line(record: &RecallRecord, reply: &str, before: &Before) -> String {
+/// The line for a record that icm joined with another memory. The excerpt of the record, when it
+/// has one, replaces the excerpt of that memory.
+fn joined_line(record: &RecallRecord, reply: &str, before: &Before, known: &Excerpts) -> String {
     let id = stored_id(reply);
-    let lost = before.records.iter().any(|now| {
-        Some(&now.id) == id.as_ref()
-            && record.raw_excerpt.is_some()
-            && now.raw_excerpt.is_some()
-            && now.raw_excerpt != record.raw_excerpt
-    });
+    let old = before
+        .records
+        .iter()
+        .find(|now| Some(&now.id) == id.as_ref());
+    // icm did not send an excerpt that llmenv cannot read, so only its size shows it.
+    let cut = old.is_some_and(RecallRecord::excerpt_is_cut);
+    let had = id.as_ref().and_then(|id| known.get(id)?.as_ref());
+    let lost = record.raw_excerpt.is_some()
+        && (cut || had.is_some_and(|had| Some(had) != record.raw_excerpt.as_ref()));
     let mut line = format!(
         "{}: icm joined it with memory {}, which is almost the same",
         name(record),
         strip_unsafe_chars(id.as_deref().unwrap_or("(no id)"))
     );
     if lost {
+        let place = match old {
+            Some(_) if cut => format!(
+                "icm sends at most 2048 bytes of an excerpt, so only its first part is in {}",
+                before.saved_path()
+            ),
+            Some(_) => format!("The old one is in {}", before.saved_path()),
+            None => "The old one is in the backup file that you restore".to_string(),
+        };
         line.push_str(&format!(
-            ". The excerpt of that memory was replaced. The old one is in {}",
-            before.saved_path()
+            ". The excerpt of that memory was replaced. {place}"
         ));
     }
     line
@@ -303,9 +354,9 @@ fn rolled_up(reply: &str) -> bool {
 
 /// Whether icm joined the record with another one. It says so, except in compact mode, where only
 /// the id of the other record shows it.
-fn joined(reply: &str, known: &BTreeSet<String>) -> bool {
+fn joined(reply: &str, known: &Excerpts) -> bool {
     reply.starts_with("Updated existing memory")
-        || stored_id(reply).is_some_and(|id| known.contains(&id))
+        || stored_id(reply).is_some_and(|id| known.contains_key(&id))
 }
 
 /// The id in a store reply: `Stored memory: <id>`, or `ok:<id>` from a server in compact mode.

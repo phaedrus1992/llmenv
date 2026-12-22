@@ -97,7 +97,7 @@ pub(super) async fn replace(
     let args = serde_json::json!({
         "topic": topic,
         "summary": chunk.summary,
-        "ids": chunk.merge().ids,
+        "ids": chunk.records.iter().map(|r| &r.id).collect::<Vec<_>>(),
     });
     // A timeout can hide a merge that icm completed, so the error does not say "not merged".
     let reply = client

@@ -217,7 +217,10 @@ fn an_extra_field_of_another_type_reads_as_absent() {
     assert_eq!(records[0].created_at, None);
     assert_eq!(records[0].updated_at, None);
     assert_eq!(records[0].raw_excerpt.as_deref(), Some("raw"));
-    assert_eq!(records[0].raw_excerpt_bytes, None);
+    assert!(
+        records[0].excerpt_is_cut(),
+        "icm sent a size, so it cut the text"
+    );
 }
 
 #[test]

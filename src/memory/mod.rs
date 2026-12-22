@@ -91,15 +91,7 @@ where
     })
 }
 
-/// Same as `stats()` but returns the raw JSON string instead of printing it,
-/// for programmatic callers. Uses `CLI_TIMEOUT` — for an interactive command
-/// where the user is watching and waiting is acceptable.
-fn stats_json() -> anyhow::Result<String> {
-    let client = connect()?;
-    blocking(|| client.call_tool("icm_memory_stats", serde_json::json!({})))
-}
-
-/// Same as `stats_json` but with an injectable timeout, for background
+/// The raw JSON of the ICM memory statistics, with a timeout for background
 /// collectors (the statusline data collector, #836) that must not stall a
 /// hot path — materialization, `llmenv export`, or session start — waiting
 /// on a slow/unreachable ICM backend. Returns `Err` when no memory backend
@@ -112,7 +104,7 @@ pub(crate) fn stats_json_with_timeout(timeout: Duration) -> anyhow::Result<Strin
 
 /// Run the `stats` subcommand: connect to ICM and output memory stats.
 pub(crate) fn stats() -> anyhow::Result<()> {
-    println!("{}", stats_json()?);
+    println!("{}", stats_json_with_timeout(CLI_TIMEOUT)?);
     Ok(())
 }
 

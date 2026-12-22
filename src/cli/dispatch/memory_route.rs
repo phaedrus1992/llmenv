@@ -121,6 +121,7 @@ mod tests {
             yes: false,
             chunk_size: 20,
             restore: None,
+            other_server: false,
         };
         route(MemoryCommand::Consolidate(args), &actions).expect("consolidate");
         assert_eq!(taken(), ["consolidate Some(\"t\")"]);

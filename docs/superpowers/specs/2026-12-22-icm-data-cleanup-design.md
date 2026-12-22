@@ -114,7 +114,7 @@ Prune deletes a record only when all of these are true:
 - Its importance is low or medium, and its `updated_at` is older than the age for that importance. ICM changes `updated_at` on an update and not on a recall.
 - Its weight is below 0.1, the limit that ICM uses for its own prune.
 - ICM returned its whole `raw_excerpt`. ICM cuts it at 2,048 bytes, and a backup would then not be complete.
-- Its topic is not protected. Protected topics are `preferences`, `identity`, `user-*`, `errors-resolved`, `llmenv-tag:*`, `llmenv-bundle:*`, `llmenv-scope-context`, and each topic in `global_topics`. ICM sends some of these with every project, so a prune of one project would delete shared records.
+- Its topic is not protected. Protected topics are `identity`, `user-*`, `user.*`, each name that holds `preference`, `errors-resolved`, `llmenv-tag:*`, `llmenv-bundle:*`, `llmenv-scope-context`, and each topic in `global_topics`. ICM sends some of these with every project, so a prune of one project would delete shared records.
 
 **Correction of 2026-12-22.** The first version said that a memory that somebody uses stays, because a recall slows the decay. That is not correct. A recall slows the decay by a third at most and never raises the weight, so a medium memory falls below 0.1 after about 68 days even with a recall each day. With the default ages, prune deletes by age and importance. #4626 holds the decision about a real sign of use.
 
@@ -124,7 +124,7 @@ A record with no valid date, weight, or importance is kept. High and critical re
 
 More rules:
 
-1. `auto_prune` runs one time each day for a project. `llmenv export` runs at each shell prompt, and a prune now makes one call for each topic. The pass starts no more calls after 10 seconds, because the prompt waits for it. A call that runs is not cut, because the result of a cut delete is not known. The stamp of the day names the project and the server, and a lock lets one shell claim it.
+1. `auto_prune` runs one time each day for a project. `llmenv export` runs at each shell prompt, and a prune now makes one call for each topic. The pass starts no more calls after 10 seconds, because the prompt waits for it. A call that runs is not cut, because the result of a cut delete is not known. The reads get half of that time. The stamp of the day names the project, the server, and the memory entry, and a lock lets one shell claim it.
 2. A value is a duration in days, such as `30d`, or `never`. The range is 1 to 3650 days. The check runs in the two places that check `wakeup_max_tokens` today.
 3. The command uses the values above as defaults. `auto_prune` runs only when the config has a `prune_after` key. Without it, `auto_prune: true` does nothing and gives one notice that names the key. A user of today therefore does not lose records by an upgrade.
 4. The old `retention` key still makes prune refuse, because ICM has no memory type to apply it to. The error now names `prune_after`.
@@ -162,7 +162,7 @@ Without `--apply`, the command runs steps 1 to 4 and prints the summaries. It ch
 `--apply` asks the owner to confirm after it shows the summaries. `--yes` skips the question. Without a terminal and without `--yes`, it refuses.
 
 `--restore <file>` brings the text back, as well as ICM allows it. It first removes the summary that replaced the records, when that summary still has the id and the text that the backup names. llmenv adds the id to the backup after ICM confirms the merge. It then stores each record with its topic, importance, keywords, and raw excerpt.
-A restored record gets a new id and a new date, and it has no links to other records. ICM can join it with a record that is almost the same, and the excerpt of that record is then replaced. So a restore first saves the present records of the topic to another backup file. When the server rolls up the topic after a store, the restore stops for that topic. The output names each record that ICM did not store as a new one.
+A restored record gets a new id and a new date, and it has no links to other records. ICM can join it with a record that is almost the same, and the excerpt of that record is then replaced. So a restore first saves the present records of the topic to another backup file. When the server rolls up the topic after a store, the restore stops for that topic. The backup names its server, and a restore into another one needs `--other-server`. The output names each record that ICM did not store as a new one.
 
 Backup files are never deleted automatically. `llmenv clean` prints their total size.
 

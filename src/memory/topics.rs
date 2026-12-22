@@ -82,21 +82,23 @@ fn parts(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The topic names that end with a whole project name.
+/// The kinds of topic whose name is the kind, a dash, and a whole project name.
 const PROJECT_TOPICS: [&str; 5] = [
-    "context-",
-    "decisions-",
-    "web-fetch-",
-    "errors-resolved-",
-    "llmenv-consolidation-",
+    "context",
+    "decisions",
+    "web-fetch",
+    "errors-resolved",
+    "llmenv-consolidation",
 ];
 
-/// The project that the name of `topic` states, or `None` for a name of another form.
+/// The project that the name of `topic` states, or `None` for a name of another form. A kind alone,
+/// such as `web-fetch`, states that the topic is of no project.
 fn stated_project(topic: &str) -> Option<Vec<String>> {
     let lower = topic.to_lowercase();
     PROJECT_TOPICS
         .iter()
-        .find_map(|prefix| lower.strip_prefix(prefix))
+        .filter_map(|kind| lower.strip_prefix(kind))
+        .find(|rest| rest.is_empty() || rest.starts_with('-'))
         .map(parts)
 }
 
@@ -258,6 +260,7 @@ mod tests {
             "llmenv-consolidation-other",
             "llmenv-notes-other",
             "web-notes",
+            "web-fetch",
             "Context-Web",
             "llmenv-notes",
         ];
@@ -306,6 +309,37 @@ mod tests {
             }
             let expected: Vec<TopicCount> = names.iter().map(|n| topic(n, count)).collect();
             prop_assert_eq!(parse(&reply).unwrap(), expected);
+        }
+
+        #[test]
+        fn any_reply_gives_topics_or_an_error(reply in "\\PC{0,40}(\n\\PC{0,40}){0,5}") {
+            for reply in [reply.clone(), format!("Topics:\n{reply}")] {
+                if let Ok(topics) = parse(&reply) {
+                    prop_assert!(topics.len() <= reply.lines().count());
+                }
+            }
+        }
+
+        // A delete is permanent, so no list of topics may give prune a topic of another project.
+        #[test]
+        fn no_topic_of_another_project_is_own(
+            kinds in proptest::collection::vec((0usize..5, "[a-c](-[a-c]){0,2}"), 0..12),
+            others in proptest::collection::vec("[a-c](-[a-c]){0,3}", 0..6),
+            project in "[a-c](-[a-c]){0,2}",
+        ) {
+            let stated: Vec<String> =
+                kinds.iter().map(|(k, p)| format!("{}-{p}", PROJECT_TOPICS[*k])).collect();
+            let all = stated.iter().chain(&others).map(|n| topic(n, 1)).collect();
+            let own: Vec<String> = own_topics(all, &project).into_iter().map(|t| t.name).collect();
+            for (name, (_, named)) in stated.iter().zip(&kinds) {
+                prop_assert_eq!(own.contains(name), *named == project, "{}", name);
+            }
+            for name in others.iter().filter(|n| own.contains(n)) {
+                prop_assert!(belongs_to(name, &project));
+                for (_, named) in &kinds {
+                    prop_assert!(!belongs_to(name, named) || belongs_to(&project, named));
+                }
+            }
         }
     }
 }

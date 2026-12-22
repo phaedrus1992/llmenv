@@ -400,7 +400,7 @@ queue in order at a bounded rate.
 llmenv memory stats|list|diff
 llmenv memory prune [--dry-run] [--all-projects]
 llmenv memory consolidate <topic> [--apply [--yes]] [--chunk-size 20]
-llmenv memory consolidate --restore <file>
+llmenv memory consolidate --restore <file> [--other-server]
 ```
 
 Inspect and clean up the ICM memories of the active scope.
@@ -444,7 +444,7 @@ Inspect and clean up the ICM memories of the active scope.
   The command refuses to run while the active `features.memory` entry sets `retention`.
   It needs icm 0.11.5 or later.
 - `memory consolidate <topic>` — merge the old memories of a large topic into a few summaries (added in v3.16.0).
-  `llmenv doctor` names the topics that hold more than 100 memories.
+  `llmenv doctor` counts the topics that hold more than 100 memories, and names the three largest.
   Without `--apply` it prints the summaries and changes nothing.
   - It leaves alone each `critical` memory, and each memory that was written or changed in the last 14 days.
     It also leaves alone each memory with an excerpt of 2048 bytes or more.
@@ -457,14 +457,16 @@ Inspect and clean up the ICM memories of the active scope.
     It skips a chunk when one of its memories changed after the first read.
   - ICM can return a part of a very large topic only. The output says how many memories it read.
     Run the command again to go on with the rest.
-- `memory consolidate --restore <file>` — bring the memories of a backup file back (added in v3.16.0).
+- `memory consolidate --restore <file> [--other-server]` — bring the memories of a backup file back (added in v3.16.0).
+  It stops when the backup is from another memory server than the active one. `--other-server` restores it anyway.
   It reads the backup files of `memory prune` and of `memory consolidate`.
   It first removes each summary that replaced the memories, when the summary still has the same id and text.
   A memory that is still in the topic is not stored again, and neither is one whose text another memory has.
   Before it stores a memory, it saves the present memories of the topic to another file in `memory-backups/`.
   A restored memory gets a new id and a new date, and it loses its links to other memories.
   ICM can join it with a memory that is almost the same, and the output names each one.
-  A join replaces the excerpt of that memory. The output then names the file that holds the old excerpt.
+  When the restored memory has an excerpt, the join replaces the excerpt of that memory.
+  The output then names the file that holds the old excerpt, or its first 2048 bytes when it was longer.
   With `auto_consolidate_enabled` in the ICM config of the server, ICM can roll up the whole topic after a store.
   The restore stops for that topic and names the setting.
   When ICM returns a part of the topic only, the output says so. A memory can then be in the topic two times.

@@ -911,7 +911,7 @@ Prune deletes a memory only when all of these are true:
 - Its importance is `low` or `medium`, and it is older than the age for that importance.
 - ICM gives it a weight below 0.1.
 - ICM returned its whole excerpt. ICM cuts an excerpt at 2048 bytes in a reply, so a backup of a longer one is not complete.
-- Its topic is not shared. The shared topics are `preferences`, `identity`, `user-*`, `errors-resolved`, `llmenv-scope-context`, `llmenv-tag:*`, `llmenv-bundle:*`, and each topic in `global_topics`.
+- Its topic is not shared. The shared topics are `identity`, `user-*`, `user.*`, each name that holds `preference`, `errors-resolved`, `llmenv-scope-context`, `llmenv-tag:*`, `llmenv-bundle:*`, and each topic in `global_topics`.
 
 A `high` or `critical` memory is always kept, and so is one with no valid date, weight, or importance.
 
@@ -933,6 +933,7 @@ The command uses the default ages when `prune_after` is not set.
 `auto_prune` does not: without the key it deletes nothing, and it prints one warning each day that names the key.
 When `auto_prune` deletes memories, it prints how many, and the command that brings them back.
 It starts no more calls after 10 seconds, because the shell prompt waits for it, and it prints what is left.
+After a change to the memory entry it runs again at the next prompt, and not on the next day.
 `llmenv memory prune` has no time limit.
 An unknown key in `prune_after` is a config error, so a misspelled key cannot delete memories that you want to keep.
 Before v3.16.0, `auto_prune: true` read no memories from ICM 0.11 and deleted nothing.

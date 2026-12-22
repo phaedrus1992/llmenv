@@ -208,6 +208,16 @@ async fn the_stored_summary_is_the_shown_summary() {
 }
 
 #[test]
+fn a_backup_of_another_server_is_refused() {
+    ensure_same_server(None, "http://a/").unwrap();
+    ensure_same_server(Some("http://a/"), "http://a/").unwrap();
+    let err = ensure_same_server(Some("http://b/"), "http://a/").unwrap_err();
+    let err = err.to_string();
+    assert!(err.contains("from the memory server http://b/"), "{err}");
+    assert!(err.contains("--other-server"), "{err}");
+}
+
+#[test]
 fn the_command_line_rejects_flags_that_do_not_fit() {
     use clap::Parser as _;
     #[derive(clap::Parser)]
@@ -224,6 +234,7 @@ fn the_command_line_rejects_flags_that_do_not_fit() {
     for bad in [
         "",
         "topic --yes",
+        "topic --other-server",
         "topic --chunk-size 1",
         "topic --chunk-size 101",
         "topic --restore /b.json",

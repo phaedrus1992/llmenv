@@ -37,8 +37,9 @@ pub(super) async fn delete(client: &McpHttpClient, expired: &[Expired], stop: St
     }
     let mut out = Deleted::default();
     let mut failed_in_a_row = 0;
+    let halted = |failed: usize| failed >= MAX_FAILED_IN_A_ROW || stop.is_over();
     for (topic, records) in by_topic {
-        if failed_in_a_row >= MAX_FAILED_IN_A_ROW || stop.is_over() {
+        if halted(failed_in_a_row) {
             break;
         }
         let current = match read::read_topic(client, topic).await {
@@ -55,7 +56,7 @@ pub(super) async fn delete(client: &McpHttpClient, expired: &[Expired], stop: St
             }
         };
         for Expired { record, .. } in records {
-            if failed_in_a_row >= MAX_FAILED_IN_A_ROW || stop.is_over() {
+            if halted(failed_in_a_row) {
                 break;
             }
             if !current.iter().any(|now| now.same_content(record)) {

@@ -72,6 +72,8 @@ struct Pass<'a> {
     rule: Rule,
     dry_run: bool,
     state_dir: &'a Path,
+    /// After this time the pass reads no more topics, so that time is left for the deletes.
+    stop_reads: StopTime,
     stop: StopTime,
 }
 
@@ -158,6 +160,9 @@ pub(super) fn run_with(
         },
         dry_run: mode.dry_run,
         state_dir: &state_dir,
+        stop_reads: mode
+            .time_limit
+            .map_or_else(StopTime::never, |limit| StopTime::after(limit / 2)),
         stop: mode
             .time_limit
             .map_or_else(StopTime::never, StopTime::after),
@@ -171,7 +176,7 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
     let (protected, own): (Vec<_>, Vec<_>) = topics::own_topics(all, pass.project)
         .into_iter()
         .partition(|t| topics::is_protected(&t.name, pass.global_topics));
-    let read = read::read_topics_until(client, &own, pass.stop)
+    let read = read::read_topics_until(client, &own, pass.stop_reads)
         .await
         .map_err(|e| {
             anyhow::anyhow!("memory prune cannot read a topic: {e:#}. Nothing was deleted.")
@@ -195,18 +200,24 @@ async fn prune(client: &McpHttpClient, pass: &Pass<'_>) -> anyhow::Result<PruneR
             Verdict::Expired { days } => result.expired.push(Expired { record, days }),
         }
     }
-    if !pass.dry_run && !result.expired.is_empty() {
-        let records = result.expired.iter().map(|e| e.record.clone()).collect();
-        let path = Backup::new(records, Vec::new()).write(pass.state_dir, "prune")?;
-        // Printed before the first delete, so a user who stops the run knows the file.
-        eprintln!(
-            "llmenv: memory prune deletes {} old memories. To bring them back: {}",
-            result.expired.len(),
-            crate::memory::backup::restore_command(&path)
-        );
-        result.backup = Some(path);
-        result.deleted = delete::delete(client, &result.expired, pass.stop).await;
+    if pass.dry_run || result.expired.is_empty() {
+        return Ok(result);
     }
+    if pass.stop.is_over() {
+        result.deleted.late = result.expired.len();
+        return Ok(result);
+    }
+    let records = result.expired.iter().map(|e| e.record.clone()).collect();
+    let path =
+        Backup::new(client.display_url(), records, Vec::new()).write(pass.state_dir, "prune")?;
+    // Printed before the first delete, so a user who stops the run knows the file.
+    eprintln!(
+        "llmenv: memory prune starts to delete {} old memories. To bring them back: {}",
+        result.expired.len(),
+        crate::memory::backup::restore_command(&path)
+    );
+    result.backup = Some(path);
+    result.deleted = delete::delete(client, &result.expired, pass.stop).await;
     Ok(result)
 }
 

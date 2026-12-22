@@ -66,11 +66,12 @@ fn no_ages_notice(
 /// `llmenv export` holds the shell prompt for it, so the value is the wait that a user accepts.
 const DEFAULT_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Whether this project had no pass on `server` in the last day. It marks the pass as done.
-fn due_today(server: &str) -> anyhow::Result<bool> {
+/// Whether this project had no pass on `server` with this `entry` in the last day. It marks the
+/// pass as done.
+fn due_today(server: &str, entry: &str) -> anyhow::Result<bool> {
     let project = super::project::session_project(&std::env::current_dir()?)?;
     let now = crate::hook_run::session_state::unix_now();
-    daily::claim(&crate::paths::state_dir()?, &project, server, now)
+    daily::claim(&crate::paths::state_dir()?, &[&project, server, entry], now)
 }
 
 /// Run an automatic prune pass during materialize if the active memory entry has
@@ -103,7 +104,8 @@ pub(crate) fn auto_prune_if_enabled(
     let server = crate::hook_run::memory_url(config, config_dir, active)
         .and_then(|endpoint| endpoint.into_url())
         .unwrap_or_default();
-    match due_today(&server) {
+    let entry = format!("{:?}", single_active(&merged.memory, &active.tags));
+    match due_today(&server, &entry) {
         Ok(true) => {}
         Ok(false) => return,
         Err(e) => {

@@ -148,6 +148,13 @@ pub(super) fn run_doctor_memory_growth(
                     .call_tool("icm_transcript_stats", serde_json::json!({}))
                     .await;
                 checks.extend(transcript_checks(reply, cleaned, jiff::Timestamp::now()));
+            } else if transcripts {
+                checks.push((
+                    CheckLevel::Warn,
+                    "the transcript statistics were not read, because the topic list failed. Fix: \
+                     correct the topic problem first, then run `llmenv doctor` again."
+                        .to_string(),
+                ));
             }
             Ok(checks)
         })
