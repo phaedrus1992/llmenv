@@ -3,7 +3,7 @@
 //! The text form changes its layout between icm releases, and it has no record ids. The JSON
 //! form gives each record its id, so a reader does not have to parse free text.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 mod error;
 pub(crate) use error::RecallJsonError;
@@ -22,7 +22,7 @@ pub(crate) const BUDGET_MAX_LIMIT: u32 = 200;
 
 /// One record of a JSON recall reply. icm adds more fields, such as `score`, `bm25`, and
 /// `related_ids`; a reader that does not need them ignores them.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecallRecord {
     /// The icm record id. It is never blank.
     pub id: String,
@@ -32,6 +32,32 @@ pub(crate) struct RecallRecord {
     pub importance: String,
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// How much icm still values the record. It falls with time, and slower when recalls use it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub weight: Option<f64>,
+    /// The time of the first write, as RFC 3339 text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub created_at: Option<String>,
+    /// The time of the last write, as RFC 3339 text. A recall does not change it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub updated_at: Option<String>,
+    /// The verbatim text stored with the record. icm cuts it at 2048 bytes in a reply.
+    #[serde(default, deserialize_with = "lenient")]
+    pub raw_excerpt: Option<String>,
+    /// The full size of `raw_excerpt`, which icm sends only when it cut the text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub raw_excerpt_bytes: Option<u64>,
+}
+
+/// Read an optional field, and read a value of another type as absent. The hooks need only the
+/// text of a record, so a changed extra field must not make the whole reply unreadable.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// The records of a JSON recall reply, in icm's rank order.
@@ -108,15 +134,3 @@ fn record(index: usize, value: serde_json::Value) -> Result<RecallRecord, Recall
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;
-
-/// The line that says the read reached the recall limit, or `None` below it. icm returns at most
-/// the limit, so a full read may hold more records than the summary counts (#3508).
-pub(crate) fn read_limit_note(total: usize) -> Option<String> {
-    let limit = usize::try_from(BUDGET_MAX_LIMIT).unwrap_or(usize::MAX);
-    (total >= limit).then(|| {
-        format!(
-            "  Read limit reached: this is the first {total} record(s), so more may exist. The \
-             summary is partial."
-        )
-    })
-}

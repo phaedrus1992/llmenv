@@ -1,16 +1,19 @@
 //! The routing of the `llmenv memory` subcommands (#4060).
 //!
-//! The four actions are passed in as functions, so a test checks which action each command runs
+//! The actions are passed in as functions, so a test checks which action each command runs
 //! and with which argument, with no memory server and no state folder.
 
 use crate::cli::MemoryCommand;
+use crate::memory::consolidate::ConsolidateArgs;
+use crate::memory::prune::PruneMode;
 
 /// The actions that the memory subcommands run.
 pub(super) struct MemoryActions {
     stats: fn() -> anyhow::Result<()>,
     list: fn() -> anyhow::Result<()>,
     diff: fn() -> anyhow::Result<()>,
-    prune: fn(bool) -> anyhow::Result<()>,
+    prune: fn(PruneMode) -> anyhow::Result<()>,
+    consolidate: fn(&ConsolidateArgs) -> anyhow::Result<()>,
 }
 
 /// The actions of the real memory commands.
@@ -19,6 +22,7 @@ pub(super) const REAL: MemoryActions = MemoryActions {
     list: crate::memory::list,
     diff: crate::memory::diff,
     prune: crate::memory::prune,
+    consolidate: crate::memory::consolidate::run,
 };
 
 /// Run the action that `command` names, and return its result as it is.
@@ -27,7 +31,14 @@ pub(super) fn route(command: MemoryCommand, actions: &MemoryActions) -> anyhow::
         MemoryCommand::Stats => (actions.stats)(),
         MemoryCommand::List => (actions.list)(),
         MemoryCommand::Diff => (actions.diff)(),
-        MemoryCommand::Prune { dry_run } => (actions.prune)(dry_run),
+        MemoryCommand::Prune {
+            dry_run,
+            all_projects,
+        } => (actions.prune)(PruneMode {
+            dry_run,
+            all_projects,
+        }),
+        MemoryCommand::Consolidate(args) => (actions.consolidate)(&args),
     }
 }
 
@@ -72,8 +83,12 @@ mod tests {
                 note("diff");
                 Err(anyhow::anyhow!("diff failed"))
             },
-            prune: |dry_run| {
-                note(&format!("prune dry_run={dry_run}"));
+            prune: |mode| {
+                note(&format!("prune {} {}", mode.dry_run, mode.all_projects));
+                Ok(())
+            },
+            consolidate: |args| {
+                note(&format!("consolidate {:?}", args.topic));
                 Ok(())
             },
         }
@@ -93,19 +108,33 @@ mod tests {
         assert_eq!(taken(), ["list"]);
         let _ = route(MemoryCommand::Diff, &actions);
         assert_eq!(taken(), ["diff"]);
+        let args = ConsolidateArgs {
+            topic: Some("t".into()),
+            apply: false,
+            yes: false,
+            chunk_size: 20,
+            restore: None,
+        };
+        route(MemoryCommand::Consolidate(args), &actions).expect("consolidate");
+        assert_eq!(taken(), ["consolidate Some(\"t\")"]);
     }
 
-    /// The `--dry-run` flag reaches the prune action in both states.
+    /// Each flag reaches the prune action in both states.
     #[test]
-    fn prune_gets_the_dry_run_flag_as_given() {
+    fn prune_gets_its_flags_as_given() {
         let _one = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         taken();
         let actions = fake();
-        route(MemoryCommand::Prune { dry_run: true }, &actions).expect("dry run");
-        route(MemoryCommand::Prune { dry_run: false }, &actions).expect("prune");
-        assert_eq!(taken(), ["prune dry_run=true", "prune dry_run=false"]);
+        for (dry_run, all_projects) in [(true, false), (false, true)] {
+            let command = MemoryCommand::Prune {
+                dry_run,
+                all_projects,
+            };
+            route(command, &actions).expect("prune");
+        }
+        assert_eq!(taken(), ["prune true false", "prune false true"]);
     }
 
     /// An action error comes back unchanged, so the command exits with its message.

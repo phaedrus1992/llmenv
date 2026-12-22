@@ -17,6 +17,10 @@ fn parse_reads_a_captured_reply_in_rank_order() {
                 summary: "Use JSON recall".into(),
                 importance: "high".into(),
                 keywords: vec!["icm".into(), "json".into()],
+                weight: Some(0.95),
+                created_at: Some("2026-10-22T10:00:00+00:00".into()),
+                updated_at: Some("2026-10-22T10:00:00+00:00".into()),
+                ..RecallRecord::default()
             },
             RecallRecord {
                 id: "01JB7R".into(),
@@ -24,6 +28,10 @@ fn parse_reads_a_captured_reply_in_rank_order() {
                 summary: "Prune reads importance".into(),
                 importance: "low".into(),
                 keywords: vec![],
+                weight: Some(0.4),
+                created_at: Some("2026-10-21T10:00:00+00:00".into()),
+                updated_at: Some("2026-10-21T10:00:00+00:00".into()),
+                ..RecallRecord::default()
             },
         ]
     );
@@ -106,14 +114,28 @@ fn arb_record() -> impl Strategy<Value = RecallRecord> {
         "\\PC{0,40}",
         prop::sample::select(vec!["critical", "high", "medium", "low"]),
         prop::collection::vec("\\PC{0,8}", 0..3),
+        // icm sends a weight with three decimals.
+        prop::option::of((0u32..=1000).prop_map(|n| f64::from(n) / 1000.0)),
+        prop::option::of("\\PC{0,20}"),
+        prop::option::of("\\PC{0,20}"),
+        prop::option::of(any::<u64>()),
     )
-        .prop_map(|(id, topic, summary, importance, keywords)| RecallRecord {
-            id,
-            topic,
-            summary,
-            importance: importance.to_string(),
-            keywords,
-        })
+        .prop_map(
+            |(id, topic, summary, importance, keywords, weight, date, raw_excerpt, bytes)| {
+                RecallRecord {
+                    id,
+                    topic,
+                    summary,
+                    importance: importance.to_string(),
+                    keywords,
+                    weight,
+                    created_at: date.clone(),
+                    updated_at: date,
+                    raw_excerpt,
+                    raw_excerpt_bytes: bytes,
+                }
+            },
+        )
 }
 
 proptest! {
@@ -125,11 +147,12 @@ proptest! {
     ) {
         let values: Vec<serde_json::Value> = records
             .iter()
-            .map(|r| serde_json::json!({
-                "id": r.id, "topic": r.topic, "summary": r.summary,
-                "importance": r.importance, "keywords": r.keywords,
-                "weight": 0.5, "score": 0.1, "related_ids": ["x"],
-            }))
+            .map(|r| {
+                let mut value = serde_json::to_value(r).unwrap();
+                value["score"] = 0.1.into();
+                value["related_ids"] = serde_json::json!(["x"]);
+                value
+            })
             .collect();
         let body = format!("{}{tail}", serde_json::Value::Array(values));
         prop_assert_eq!(parse(&body).unwrap(), records);
@@ -182,4 +205,17 @@ proptest! {
         }
         prop_assert_eq!(parse(&body).map(|records| records.len()).ok(), Some(count));
     }
+}
+
+// A changed extra field must not make the reply unreadable for the hooks, which need only the text.
+#[test]
+fn an_extra_field_of_another_type_reads_as_absent() {
+    let body = r#"[{"id":"a","topic":"t","summary":"s","importance":"low","weight":"0.5",
+        "created_at":7,"updated_at":null,"raw_excerpt":"raw","raw_excerpt_bytes":-1}]"#;
+    let records = parse(body).unwrap();
+    assert_eq!(records[0].weight, None);
+    assert_eq!(records[0].created_at, None);
+    assert_eq!(records[0].updated_at, None);
+    assert_eq!(records[0].raw_excerpt.as_deref(), Some("raw"));
+    assert_eq!(records[0].raw_excerpt_bytes, None);
 }

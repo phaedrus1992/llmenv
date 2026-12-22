@@ -14,7 +14,9 @@ pub(super) async fn recall_recent(client: &McpHttpClient, project: &str) -> anyh
         client.call_tool(
             "icm_memory_recall",
             serde_json::json!({
-                "query": "",
+                // icm answers a blank query with no records (#4621). The project name matches
+                // the topics of the project.
+                "query": project,
                 "project": project,
                 "limit": 50,
                 // Without a budget icm clamps the limit to 20 (#3419).
@@ -24,4 +26,22 @@ pub(super) async fn recall_recent(client: &McpHttpClient, project: &str) -> anyh
         ),
     )
     .await
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+    use crate::memory::test_server::FakeIcm;
+
+    // The fake server answers a blank query with nothing, as icm does (#4621).
+    #[tokio::test]
+    async fn the_recall_names_the_project_in_its_query() {
+        let icm = FakeIcm::start(Vec::new()).await;
+        recall_recent(&icm.client(), "proj").await.unwrap();
+        let calls = icm.calls("icm_memory_recall");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["query"], "proj");
+        assert_eq!(calls[0]["project"], "proj");
+    }
 }

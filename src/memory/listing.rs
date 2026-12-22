@@ -6,40 +6,76 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::memory::recall_json::{self, RecallRecord};
+use crate::memory::read::TopicRead;
+use crate::memory::recall_json::RecallRecord;
 
 /// The file that holds the records of the last `memory diff` run, in the state folder.
 pub(crate) const DIFF_SNAPSHOT: &str = "memory_diff_snapshot.json";
 
-/// The recall arguments for the listing: `scope` (the project filter) with the JSON form and the
-/// largest count icm returns. icm clamps `limit` to 20 unless the call gives a token budget
-/// (#3419).
-pub(crate) fn listing_args(mut scope: serde_json::Value) -> serde_json::Value {
-    scope["format"] = recall_json::FORMAT.into();
-    scope["limit"] = recall_json::BUDGET_MAX_LIMIT.into();
-    scope["max_tokens"] = recall_json::MAX_TOKENS.into();
-    scope
-}
-
-/// The text of `memory list`: one line for each record, then the count and the cap.
-pub(crate) fn render_list(records: &[RecallRecord]) -> String {
-    let mut out: String = records
+/// The text of `memory list`: one line for each record, then the count and what was not read.
+pub(crate) fn render_list(read: &TopicRead) -> String {
+    let mut out: String = read
+        .records
         .iter()
         .map(|r| format!("{}\n", line(&SnapshotRecord::from(r))))
         .collect();
-    out.push_str(&count_note(records.len()));
+    out.push_str(&count_note(
+        read.records.len(),
+        read.unread_note().as_deref(),
+    ));
     out
 }
 
-/// The count of records, and the cap of one recall. `memory diff` prints it too, because a record
-/// that does not fit in the budget is missing from the reply and reads as removed.
-pub(crate) fn count_note(count: usize) -> String {
-    format!(
-        "{count} memories. llmenv asks icm for at most {}, and fewer come back when they do not \
-         fit in a {}-token budget.",
-        recall_json::BUDGET_MAX_LIMIT,
-        recall_json::MAX_TOKENS
-    )
+/// The count of records, and the sentence about the records that were not read.
+fn count_note(count: usize, unread: Option<&str>) -> String {
+    match unread {
+        Some(note) => format!("{count} memories. {note}"),
+        None => format!("{count} memories."),
+    }
+}
+
+/// The records of the topics that were read in full. A diff of a topic that was read in part
+/// would show a record that the recall left out as removed (#3508).
+pub(crate) fn comparable(read: &TopicRead) -> Vec<SnapshotRecord> {
+    let partial = |topic: &str| read.partial.iter().any(|t| t.name == topic);
+    read.records
+        .iter()
+        .filter(|r| !partial(&r.topic))
+        .map(SnapshotRecord::from)
+        .collect()
+}
+
+/// The text of `memory diff` for a saved baseline.
+pub(crate) fn render_diff(previous: &[SnapshotRecord], read: &TopicRead) -> String {
+    let partial = |topic: &str| read.partial.iter().any(|t| t.name == topic);
+    let previous: Vec<SnapshotRecord> = previous
+        .iter()
+        .filter(|r| !partial(&r.topic))
+        .cloned()
+        .collect();
+    let current = comparable(read);
+    let lines = diff_lines(&previous, &current);
+    let mut out = if lines.is_empty() {
+        "No changes since last snapshot.\n".to_string()
+    } else {
+        format!(
+            "Memory state has changed since last snapshot.\n\n{}\n\n",
+            lines.join("\n")
+        )
+    };
+    out.push_str(&count_note(current.len(), None));
+    if !read.partial.is_empty() {
+        let names: Vec<String> = read
+            .partial
+            .iter()
+            .map(|t| crate::util::strip_unsafe_chars(&t.name))
+            .collect();
+        out.push_str(&format!(
+            " Not compared, because one icm recall cannot return the whole topic: {}.",
+            names.join(", ")
+        ));
+    }
+    out
 }
 
 /// One record as `memory diff` stores and compares it. Other recall fields, such as the score,
@@ -88,7 +124,7 @@ fn line(r: &SnapshotRecord) -> String {
 /// The diff lines from `previous` to `current`, matched by record id: `+` for a new record, `-`
 /// for a gone one, and a `-` then `+` pair for a changed one. Empty when nothing changed. icm sends
 /// each id once; if an id repeats, its last record is the one compared.
-pub(crate) fn diff_lines(previous: &[SnapshotRecord], current: &[SnapshotRecord]) -> Vec<String> {
+fn diff_lines(previous: &[SnapshotRecord], current: &[SnapshotRecord]) -> Vec<String> {
     let before: BTreeMap<&str, &SnapshotRecord> =
         previous.iter().map(|r| (r.id.as_str(), r)).collect();
     let after: BTreeMap<&str, &SnapshotRecord> =
@@ -163,28 +199,66 @@ mod tests {
         }
     }
 
-    #[test]
-    fn listing_args_keep_the_scope_and_ask_for_json_with_a_budget() {
-        let args = listing_args(serde_json::json!({ "query": "", "project": "p" }));
-        assert_eq!(args["project"], "p");
-        assert_eq!(args["format"], "json");
-        assert_eq!(args["limit"], 200);
-        assert_eq!(args["max_tokens"], 32_000);
+    fn read(records: Vec<RecallRecord>, partial: &[(&str, usize)]) -> TopicRead {
+        TopicRead {
+            records,
+            partial: partial
+                .iter()
+                .map(|(name, count)| crate::memory::topics::TopicCount {
+                    name: (*name).into(),
+                    count: *count,
+                })
+                .collect(),
+        }
+    }
+
+    fn recalled(r: &SnapshotRecord) -> RecallRecord {
+        RecallRecord {
+            id: r.id.clone(),
+            topic: r.topic.clone(),
+            summary: r.summary.clone(),
+            importance: r.importance.clone(),
+            ..RecallRecord::default()
+        }
     }
 
     #[test]
-    fn the_list_names_each_record_and_the_cap() {
-        let records = recall_json::parse(
-            r#"[{"id":"a1","topic":"t","summary":"one\ntwo","importance":"high"}]"#,
-        )
-        .unwrap();
-        let text = render_list(&records);
-        assert!(text.starts_with("[t] one … (high, a1)\n"), "{text}");
-        assert!(!text.contains("two"), "{text}");
+    fn the_list_names_each_record_and_what_was_not_read() {
+        let records = vec![recalled(&rec("a1", "one\ntwo"))];
+        let text = render_list(&read(records.clone(), &[]));
+        assert_eq!(text, "[t] one … (high, a1)\n1 memories.");
+        let text = render_list(&read(records, &[("t", 7)]));
+        assert!(text.contains("7 more memories in 1 topic(s)"), "{text}");
+    }
+
+    // A record that the recall left out must not read as removed.
+    #[test]
+    fn a_diff_leaves_out_a_topic_that_was_read_in_part() {
+        let mut big = rec("b1", "x");
+        big.topic = "big".into();
+        let mut gone = big.clone();
+        gone.id = "b2".into();
+        let previous = [rec("a", "old"), big.clone(), gone];
+        let now = read(
+            vec![recalled(&rec("a", "new")), recalled(&big)],
+            &[("big", 1)],
+        );
+        let text = render_diff(&previous, &now);
         assert!(
-            text.contains("1 memories. llmenv asks icm for at most 200"),
+            text.contains("-[t] old (high, a)\n+[t] new (high, a)"),
             "{text}"
         );
+        assert!(!text.contains("b2"), "{text}");
+        assert!(text.contains("1 memories. Not compared"), "{text}");
+        assert!(text.ends_with("whole topic: big."), "{text}");
+        assert_eq!(comparable(&now), [rec("a", "new")]);
+    }
+
+    #[test]
+    fn an_equal_read_shows_no_change() {
+        let now = read(vec![recalled(&rec("a", "x"))], &[]);
+        let text = render_diff(&[rec("a", "x")], &now);
+        assert_eq!(text, "No changes since last snapshot.\n1 memories.");
     }
 
     #[test]
@@ -327,17 +401,8 @@ mod tests {
         /// line comes last.
         #[test]
         fn the_list_has_one_line_per_record(records in arb_records()) {
-            let parsed: Vec<RecallRecord> = records
-                .iter()
-                .map(|r| RecallRecord {
-                    id: r.id.clone(),
-                    topic: r.topic.clone(),
-                    summary: r.summary.clone(),
-                    importance: r.importance.clone(),
-                    keywords: Vec::new(),
-                })
-                .collect();
-            let text = render_list(&parsed);
+            let parsed: Vec<RecallRecord> = records.iter().map(recalled).collect();
+            let text = render_list(&read(parsed, &[]));
             let lines: Vec<&str> = text.lines().collect();
             prop_assert_eq!(lines.len(), records.len() + 1);
             let count_line = format!("{} memories.", records.len());

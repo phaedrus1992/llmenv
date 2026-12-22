@@ -1,79 +1,77 @@
 //! The summary that `llmenv memory prune` prints. Only the command prints it: the `auto_prune`
 //! pass of `llmenv export` must keep stdout for the shell (#2947).
 
-use super::PruneResult;
+use super::{Expired, PruneResult};
+use crate::memory::prune::rule::UNUSED_WEIGHT;
 
-/// Print the summary of one prune pass to stdout.
-#[expect(
-    clippy::print_stdout,
-    reason = "the summary is the output of the prune command"
-)]
-pub(super) fn print(result: &PruneResult) {
-    let (title, medium, low) = if result.dry_run {
-        (
-            "Prune dry-run — no changes made.",
-            "medium (candidate):  ",
-            "low (candidate):     ",
-        )
+/// The characters of a record that the dry run shows.
+const SHOWN_CHARS: usize = 80;
+
+/// The summary of one prune pass.
+pub(super) fn text(result: &PruneResult) -> String {
+    let title = if result.dry_run {
+        "Prune dry-run — no changes made."
     } else {
-        (
-            "Prune complete.",
-            "medium (pruned):     ",
-            "low (pruned):        ",
-        )
+        "Prune complete."
     };
-    println!("{title}");
-    println!("  Total records:       {}", result.total);
-    if let Some(note) = crate::memory::recall_json::read_limit_note(result.total) {
-        println!("{note}");
-    }
-    println!("  critical (kept):     {}", result.critical);
-    println!("  high (kept):         {}", result.high);
-    println!("  {medium}{}", result.medium);
-    println!("  {low}{}", result.low);
-    if result.unknown > 0 {
-        println!(
-            "  unknown (kept):      {} (an importance that prune does not know)",
-            result.unknown
-        );
+    let mut lines = vec![
+        title.to_string(),
+        format!("  Records read: {}", result.total),
+    ];
+    let mut count = |n: usize, what: &str| {
+        if n > 0 {
+            lines.push(format!("  {what}: {n}"));
+        }
+    };
+    count(result.protected_topics, "Shared topics, not read");
+    count(result.important, "Kept, high or critical importance");
+    count(result.young, "Kept, newer than the prune_after age");
+    count(
+        result.used,
+        &format!("Kept, still in use (weight {UNUSED_WEIGHT} or more)"),
+    );
+    count(
+        result.unknown,
+        "Kept, an importance that prune does not know",
+    );
+    count(result.no_data, "Kept, no valid date or weight");
+    if let Some(note) = &result.unread_note {
+        lines.push(format!("  {note}"));
     }
     if result.dry_run {
-        print_dry_run(result);
+        lines.push(format!("  Would delete: {}", result.expired.len()));
+        lines.extend(result.expired.iter().map(expired_line));
     } else {
-        println!("  Forgot:              {} record(s)", result.forgotten);
-        if result.forgotten != result.candidates {
-            println!(
-                "  Skipped:             {} record(s) (forget errored)",
-                result.candidates - result.forgotten
-            );
+        lines.push(format!("  Deleted: {}", result.forgotten));
+        let failed = result.expired.len().saturating_sub(result.forgotten);
+        if failed > 0 {
+            lines.push(format!("  Not deleted, the call failed: {failed}"));
         }
     }
+    if let Some(path) = &result.backup {
+        lines.push(format!("  Backup: {}", path.display()));
+        lines.push(format!(
+            "  To bring the records back: llmenv memory consolidate --restore '{}'",
+            path.display()
+        ));
+    }
+    lines.join("\n")
 }
 
-#[expect(
-    clippy::print_stdout,
-    reason = "the summary is the output of the prune command"
-)]
-fn print_dry_run(result: &PruneResult) {
-    println!(
-        "  Would prune:         {} record(s) (low + medium importance)",
-        result.candidates
-    );
-    if result.total > 0 {
-        println!(
-            "  Would keep:          {} record(s) (critical + high importance)",
-            result.total - result.candidates
-        );
-    }
-    if result.candidates == 0 {
-        println!("  No prune candidates found.");
-        return;
-    }
-    let pct = result.candidates as f64 / result.total as f64 * 100.0;
-    println!("  ({pct:.1}% of records are prune candidates)");
-    println!();
-    println!("  This pass uses importance, not age: low and medium importance");
-    println!("  memories are candidates; high and critical are always kept.");
+/// One record that a real run deletes. A stored memory cannot put a control character on the
+/// terminal.
+fn expired_line(expired: &Expired) -> String {
+    use crate::util::strip_unsafe_chars;
+    let r = &expired.record;
+    let summary = strip_unsafe_chars(&r.summary);
+    format!(
+        "    [{}] {}, {} days, weight {:.3}: {}",
+        strip_unsafe_chars(&r.topic),
+        strip_unsafe_chars(&r.importance),
+        expired.days,
+        r.weight.unwrap_or_default(),
+        summary.chars().take(SHOWN_CHARS).collect::<String>()
+    )
 }
 
 impl PruneResult {
@@ -92,6 +90,7 @@ impl PruneResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::recall_json::RecallRecord;
 
     #[test]
     fn records_that_prune_cannot_place_are_named() {
@@ -108,12 +107,54 @@ mod tests {
     }
 
     #[test]
-    fn a_read_at_the_limit_says_more_may_exist() {
-        let limit = usize::try_from(crate::memory::recall_json::BUDGET_MAX_LIMIT).unwrap_or(0);
-        assert!(crate::memory::recall_json::read_limit_note(limit.saturating_sub(1)).is_none());
+    fn a_dry_run_lists_each_record_on_one_safe_line() {
+        let result = PruneResult {
+            total: 3,
+            used: 2,
+            dry_run: true,
+            expired: vec![Expired {
+                record: RecallRecord {
+                    topic: "context-p".into(),
+                    importance: "low".into(),
+                    summary: format!("a\n\u{1b}[2J{}", "x".repeat(100)),
+                    weight: Some(0.0321),
+                    ..RecallRecord::default()
+                },
+                days: 45,
+            }],
+            ..Default::default()
+        };
+        let text = text(&result);
+        let line = text.lines().last().unwrap_or_default();
         assert!(
-            crate::memory::recall_json::read_limit_note(limit)
-                .is_some_and(|note| note.contains("more may exist"))
+            line.starts_with("    [context-p] low, 45 days, weight 0.032: a"),
+            "{text}"
         );
+        assert!(!line.contains('\u{1b}'), "{text}");
+        assert!(line.len() < 130, "{text}");
+        assert!(text.contains("Would delete: 1"), "{text}");
+        assert!(
+            text.contains("Kept, still in use (weight 0.1 or more): 2"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_real_run_names_the_failures_and_the_backup() {
+        let expired = || Expired {
+            record: RecallRecord::default(),
+            days: 1,
+        };
+        let result = PruneResult {
+            total: 2,
+            forgotten: 1,
+            expired: vec![expired(), expired()],
+            backup: Some("/s/b.json".into()),
+            ..Default::default()
+        };
+        let text = text(&result);
+        assert!(text.contains("Deleted: 1"), "{text}");
+        assert!(text.contains("the call failed: 1"), "{text}");
+        assert!(text.contains("--restore '/s/b.json'"), "{text}");
     }
 }
