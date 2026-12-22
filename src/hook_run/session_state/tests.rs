@@ -32,8 +32,7 @@ fn prunes_only_stale_json_files() {
     std::fs::write(&non_json, "not json").expect("test");
 
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    let old_ft = old;
-    crate::test_times::set_mtime(&stale, old_ft).expect("test");
+    crate::test_times::set_mtime(&stale, old).expect("test");
 
     prune_stale_json_files_with(dir.path(), 7, AgeSource::MtimeOnly);
 
