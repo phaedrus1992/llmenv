@@ -622,8 +622,8 @@ It then prints a line for each case that applies:
 
 - The jobs that the drain removed with no write: jobs that cannot run, jobs with a payload that cannot be read, and
   jobs that failed three times. The llmenv log names each one.
-- The job files that the drain removed because their content is bad: the file is too large, is not text, or is not
-  JSON. Their records are lost.
+- The job files that the drain removed because their content is bad: the file is too large, is not text, is not
+  JSON, or is JSON that does not match the job format. Their records are lost.
   A file that fails to read for a passing reason, such as too many open files, is not removed.
   The name of a job file holds its kind, `session-log-record-` and a key with no hyphen, so the drain leaves any other
   file alone, even when its content is bad.

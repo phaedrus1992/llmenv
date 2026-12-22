@@ -37,7 +37,10 @@ proptest::proptest! {
     /// kind, whatever its key.
     #[test]
     fn only_a_kind_and_a_key_with_no_hyphen_is_a_record(
-        kind in "[a-z]{1,10}(-[a-z]{1,10}){0,3}",
+        kind in proptest::prop_oneof![
+            proptest::strategy::Just("session-log-record".to_string()),
+            "[a-z]{1,10}(-[a-z]{1,10}){0,3}",
+        ],
         key in "[0-9a-f]{1,16}",
     ) {
         let name = format!("{kind}-{key}.json");

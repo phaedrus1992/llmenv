@@ -53,6 +53,5 @@ pub(super) fn check_git_remote(dir: &Path) -> anyhow::Result<String> {
         );
     }
 
-    let remote = String::from_utf8(output.stdout)?.trim().to_string();
-    Ok(remote)
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
 }
