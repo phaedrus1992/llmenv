@@ -909,13 +909,27 @@ A recall does not change it.
 Prune deletes a memory only when all of these are true:
 
 - Its importance is `low` or `medium`, and it is older than the age for that importance.
-- ICM gives it a weight below 0.1. The weight falls with time, and slower for a memory that recalls use.
+- ICM gives it a weight below 0.1.
+- ICM returned its whole excerpt. ICM cuts an excerpt at 2048 bytes in a reply, so a backup of a longer one is not complete.
 - Its topic is not shared. The shared topics are `preferences`, `identity`, `user-*`, `errors-resolved`, `llmenv-scope-context`, `llmenv-tag:*`, `llmenv-bundle:*`, and each topic in `global_topics`.
 
 A `high` or `critical` memory is always kept, and so is one with no valid date, weight, or importance.
 
+The weight does not show that a memory is in use.
+It falls each day, and a recall makes it fall slower by a third at most.
+With the ICM defaults, a `medium` memory is below 0.1 after about 45 days without a recall, and after about 68 days with a recall each day.
+A `low` memory takes about half that time.
+So with the default ages, prune deletes by age and importance.
+Give a memory that must stay the importance `high`.
+
+A topic belongs to a project when its name holds each part of the project name, as in ICM.
+A topic of a project with a longer name is left out: in the project `llmenv`, prune keeps `decisions-my-llmenv`.
+llmenv finds the longer names in the `context-` and `decisions-` topics.
+
 The command uses the default ages when `prune_after` is not set.
 `auto_prune` does not: without the key it deletes nothing, and it prints one warning each day that names the key.
+When `auto_prune` deletes memories, it prints how many, and the command that brings them back.
+An unknown key in `prune_after` is a config error, so a misspelled key cannot delete memories that you want to keep.
 Before v3.16.0, `auto_prune: true` read no memories from ICM 0.11 and deleted nothing.
 So an upgrade alone does not start to delete memories.
 Only the active memory entry counts, and an entry that a bundle declares can be the active one.

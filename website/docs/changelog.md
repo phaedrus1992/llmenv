@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that nobody uses, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
-- `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
+- `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
+- `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 
 ### Fixed
 

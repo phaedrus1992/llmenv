@@ -112,8 +112,13 @@ prune_after:
 Prune deletes a record only when all of these are true:
 
 - Its importance is low or medium, and its `updated_at` is older than the age for that importance. ICM changes `updated_at` on an update and not on a recall.
-- Its weight is below 0.1, the limit that ICM uses for its own prune. A recall slows the decay, so a memory that somebody uses stays.
+- Its weight is below 0.1, the limit that ICM uses for its own prune.
+- ICM returned its whole `raw_excerpt`. ICM cuts it at 2,048 bytes, and a backup would then not be complete.
 - Its topic is not protected. Protected topics are `preferences`, `identity`, `user-*`, `errors-resolved`, `llmenv-tag:*`, `llmenv-bundle:*`, `llmenv-scope-context`, and each topic in `global_topics`. ICM sends some of these with every project, so a prune of one project would delete shared records.
+
+**Correction of 2026-12-22.** The first version said that a memory that somebody uses stays, because a recall slows the decay. That is not correct. A recall slows the decay by a third at most and never raises the weight, so a medium memory falls below 0.1 after about 68 days even with a recall each day. With the default ages, prune deletes by age and importance. #4626 holds the decision about a real sign of use.
+
+A topic of a project with a longer name is not read: `decisions-my-llmenv` holds the part `llmenv`, and a prune of `llmenv` must not delete from it.
 
 A record with no valid date, weight, or importance is kept. High and critical records are always kept, and there is no key for them.
 
@@ -156,7 +161,7 @@ Without `--apply`, the command runs steps 1 to 4 and prints the summaries. It ch
 
 `--apply` asks the owner to confirm after it shows the summaries. `--yes` skips the question. Without a terminal and without `--yes`, it refuses.
 
-`--restore <file>` brings the text back, as well as ICM allows it. It first removes the summary that replaced the records, when that summary still has the text that llmenv wrote. It then stores each record with its topic, importance, keywords, and raw excerpt.
+`--restore <file>` brings the text back, as well as ICM allows it. It first removes the summary that replaced the records, when that summary still has the id and the text that the backup names. llmenv adds the id to the backup after ICM confirms the merge. It then stores each record with its topic, importance, keywords, and raw excerpt.
 A restored record gets a new id and a new date, and it has no links to other records. ICM can join it with a record that is almost the same. The output names each record that ICM did not store as a new one.
 
 Backup files are never deleted automatically. `llmenv clean` prints their total size.
@@ -208,7 +213,7 @@ The owner can change each of these:
 
 - 14 days of newest records stay out of a merge.
 - Chunks of 20 records, and one summary for each chunk.
-- Low memories go after 30 days, and medium after 90 days, when ICM decay also shows that nobody uses them.
+- Low memories go after 30 days, and medium after 90 days, when the ICM weight is also below 0.1.
 - The row cap of 350,000, and that tool messages go first.
 - No `VACUUM` in the daily job.
 - `cleanupPeriodDays` stays at 365 until the owner changes it.

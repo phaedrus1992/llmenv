@@ -752,13 +752,13 @@ ICM has no setting that removes old data, and it gets slower as its data grows.
 
 | Check | Warns when | What to do |
 | --- | --- | --- |
-| Transcript size | ICM holds more than 400,000 transcript messages, or it does not answer in 10 seconds. Its writes time out near 500,000. | Delete old transcripts. |
+| Transcript size | ICM holds more than 400,000 transcript messages, or it does not answer in 10 seconds. Its writes time out near 500,000. Doctor checks this only while `session_log.transcript` is on. | Delete old transcripts. |
 | Transcript age | The oldest message is older than 97 days. Doctor checks this only for a memory server that other hosts use, and only while `session_log.transcript` is on. | Check the cleanup job on the server. |
 | Large topics | A topic holds more than 100 memories. | Run [`llmenv memory consolidate <topic>`](commands.md#memory). |
 
 Three kinds of data grow, and each one has its own cleanup:
 
-- **Memories.** Use [`llmenv memory prune`](commands.md#memory) for old memories that nobody uses, and `llmenv memory consolidate` for a large topic.
+- **Memories.** Use [`llmenv memory prune`](commands.md#memory) for old memories of low importance, and `llmenv memory consolidate` for a large topic.
 - **ICM transcripts.** ICM has no call that deletes them over MCP, so llmenv cannot do it.
   On the server host, `icm transcript forget <session>` deletes one session.
   For a daily cleanup, run a job on that host that deletes old rows of the `messages` table in small transactions.

@@ -427,7 +427,7 @@ Inspect and clean up the ICM memories of the active scope.
   so an ICM upgrade that changes the text form shows no change.
   The first run after an upgrade saves a new baseline.
   Before v3.14.0 it compared ICM's text reply line by line, in the file that the session end hook also writes.
-- `memory prune [--dry-run] [--all-projects]` — delete old memories that nobody uses.
+- `memory prune [--dry-run] [--all-projects]` — delete old memories of low importance.
   (changed in v3.16.0) It deletes a `low` or `medium` memory when all of these are true:
   it is older than `prune_after`, ICM gives it a weight below 0.1, and its topic is not shared.
   See [Memory prune](configuration.md#memory-prune) for each rule.
@@ -437,6 +437,8 @@ Inspect and clean up the ICM memories of the active scope.
   `--all-projects` (added in v3.16.0) reads the memories of every project.
   Before the first delete it writes the memories to a file in `memory-backups/` in the state folder.
   When it cannot write that file, it deletes nothing.
+  It reads each topic again before the deletes, and it keeps a memory that changed in the meantime.
+  It exits with an error when ICM did not delete a memory, and it stops after 3 failed calls in a row.
   `--dry-run` prints the topic, importance, age, weight, and first 80 characters of each memory that a real run deletes.
   The command refuses to run while the active `features.memory` entry sets `retention`.
   It needs icm 0.11.5 or later.
@@ -446,7 +448,7 @@ Inspect and clean up the ICM memories of the active scope.
   - It leaves alone each `critical` memory, and each memory from the last 14 days.
     It also leaves alone each memory with an excerpt of 2048 bytes or more.
   - It sorts the rest by age and splits them into chunks of 20. `--chunk-size` takes 2 to 100.
-    It stops when fewer than two chunks of memories are left.
+    It stops when fewer than two full chunks of memories are left after the ones that it leaves alone.
   - It asks the model that `consolidation.backend` names for one summary of each chunk. The `enabled` flag is not checked.
   - `--apply` shows the summaries and asks you before it changes anything. `--yes` skips the question.
     Without a terminal, `--apply` needs `--yes`.
@@ -456,9 +458,11 @@ Inspect and clean up the ICM memories of the active scope.
     Run the command again to go on with the rest.
 - `memory consolidate --restore <file>` — bring the memories of a backup file back (added in v3.16.0).
   It reads the backup files of `memory prune` and of `memory consolidate`.
-  It first removes each summary that replaced the memories, when the summary still has the same text.
+  It first removes each summary that replaced the memories, when the summary still has the same id and text.
+  A memory that is still in the topic is not stored again.
   A restored memory gets a new id and a new date, and it loses its links to other memories.
   ICM can join it with a memory that is almost the same, and the output names each one.
+  When ICM returns a part of the topic only, the output says so. A memory can then be in the topic two times.
 
 llmenv never deletes a backup file. `llmenv clean` prints how many there are and their total size.
 
