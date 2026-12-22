@@ -1,5 +1,6 @@
 //! On-disk size of a cache or temp tree, used by the status line and the temp sweep (#3038).
 
+use crate::util::root_cause::root_cause;
 use std::path::Path;
 
 /// Recursively sum the on-disk size of every entry under `path`.
@@ -75,23 +76,26 @@ fn skip_entry(err: &walkdir::Error, root: &Path) -> anyhow::Result<()> {
         anyhow::bail!(
             "cannot read {} for the size estimate: {}",
             root.display(),
-            cause(err)
+            root_cause(err)
         );
     }
     if !is_not_found(err) {
-        let entry = err.path().unwrap_or(root).display();
-        let cause = cause(err);
+        // walkdir gives no path when a folder listing fails part of the way through.
+        let entry = err.path().map_or_else(
+            || format!("an entry below {}", root.display()),
+            |path| path.display().to_string(),
+        );
+        let line = format!(
+            "cannot read {entry}: {}; that entry is left out of the size estimate",
+            root_cause(err)
+        );
         // The status line renders on every prompt. The first cause of a run is logged at info,
         // so the user who looks finds it. The others stay at debug to keep each render quiet
         // (#3110).
         if FIRST_CAUSE_LOGGED.replace(true) {
-            tracing::debug!(
-                "cannot read {entry}: {cause}; that entry is left out of the size estimate"
-            );
+            tracing::debug!("{line}");
         } else {
-            tracing::info!(
-                "cannot read {entry}: {cause}; that entry is left out of the size estimate"
-            );
+            tracing::info!("{line}");
         }
     }
     Ok(())
@@ -101,12 +105,6 @@ thread_local! {
     /// True once this run has logged the first cause of an entry that was left out. A run is one
     /// process, and the status line renders on one thread.
     static FIRST_CAUSE_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The OS error alone, because walkdir 3 leaves it out of the text of its own error.
-fn cause(err: &walkdir::Error) -> String {
-    err.io_error()
-        .map_or_else(|| err.to_string(), ToString::to_string)
 }
 
 fn is_not_found(err: &walkdir::Error) -> bool {
@@ -210,10 +208,28 @@ mod tests {
             1,
             "{logs}"
         );
-        assert!(
-            logs.contains("Permission denied"),
-            "the cause is named: {logs}"
-        );
+        for path in &locked {
+            let line = format!("cannot read {}: Permission denied", path.display());
+            assert!(
+                logs.contains(&line),
+                "the entry and the cause are named: {logs}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_root_is_an_error_that_names_the_root_and_the_cause() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("locked");
+        std::fs::create_dir(&root).expect("create locked dir");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o000))
+            .expect("lock the directory");
+        let got = dir_size(&root);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .expect("unlock the directory");
+        let text = got.expect_err("the root cannot be read").to_string();
+        assert!(text.contains(&root.display().to_string()), "{text}");
+        assert!(text.contains("Permission denied"), "{text}");
     }
 
     #[test]

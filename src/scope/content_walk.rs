@@ -2,12 +2,7 @@
 
 use super::unread_notice::{NAMED_FOLDERS, UnreadFolder};
 use crate::config::ContentScope;
-
-/// The OS error alone, because walkdir 3 leaves it out of the text of its own error.
-fn cause(err: &walkdir::Error) -> String {
-    err.io_error()
-        .map_or_else(|| err.to_string(), ToString::to_string)
-}
+use crate::util::root_cause::root_cause;
 
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
 /// below the root skips one entry, so it is a warning (#3070).
@@ -23,11 +18,15 @@ fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
             "llmenv: content scopes cannot read the working directory {}, so none of them match \
              ({}). {fix}.",
             cwd.display(),
-            cause(err)
+            root_cause(err)
         ));
     } else {
-        let path = err.path().unwrap_or(cwd).display();
-        tracing::warn!(error = %cause(err), %path, "walkdir entry error; skipping");
+        tracing::warn!(
+            error = %root_cause(err),
+            path = ?err.path(),
+            root = ?cwd,
+            "walkdir entry error; skipping"
+        );
     }
 }
 
@@ -98,7 +97,11 @@ pub(crate) fn matches_content_all<'a>(
                 if unread.len() < NAMED_FOLDERS {
                     unread.push(UnreadFolder {
                         path: e.path().unwrap_or(cwd).to_path_buf(),
-                        reason: cause(&e),
+                        // walkdir gives no path when a folder listing fails part of the way through.
+                        reason: match e.path() {
+                            Some(_) => root_cause(&e),
+                            None => format!("a folder below it: {}", root_cause(&e)),
+                        },
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }
@@ -283,6 +286,7 @@ mod tests {
         assert!(matched.matched.is_empty());
         assert_eq!(matched.unknown, BTreeSet::from(["a"]));
         assert!(notices.contains("a directory that exists"), "{notices}");
+        assert!(notices.contains("No such file or directory"), "{notices}");
         assert!(
             notices.contains("content-walk-gone-3070") && notices.contains("Fix:"),
             "{notices}"
@@ -301,9 +305,17 @@ mod tests {
         std::fs::create_dir(&locked).expect("fixture");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("fixture");
         let scopes = [scope("rs", "*.rs", None), scope("md", "*.md", None)];
-        let found = matches_content_all(&scopes, dir.path());
+        let mut found = None;
+        let logs = crate::test_log_capture::capture_logs(|| {
+            found = Some(matches_content_all(&scopes, dir.path()));
+        });
+        let found = found.expect("the walk ran");
         // Restore the mode so the temp dir can be removed.
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("fixture");
+        assert!(
+            logs.contains("Permission denied") && logs.contains("locked"),
+            "{logs}"
+        );
         if std::fs::read_dir(&locked).is_ok() && found.unknown.is_empty() {
             return; // running as root: the mode does not block the read
         }
