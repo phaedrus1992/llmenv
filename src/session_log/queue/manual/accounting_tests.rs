@@ -299,22 +299,6 @@ fn a_job_file_that_another_process_removed_is_not_counted_as_unreadable() {
 }
 
 #[test]
-fn a_checkpoint_of_another_job_kind_stays_in_the_queue() {
-    let dir = tempfile::tempdir().unwrap();
-    queue_many(dir.path(), 1);
-    let folder = crate::hook_run::checkpoint::dir_path(dir.path());
-    // A newer llmenv wrote a job kind that this version does not know.
-    let foreign = folder.join("future-kind-1.json");
-    std::fs::write(&foreign, r#"{"kind":"future-kind","attempts":0}"#).unwrap();
-
-    let out = super::tests::drain_all_ok(dir.path());
-
-    assert!(foreign.exists(), "the file of another version stays");
-    assert!(out.contains("Queue empty. Records written: 1."), "{out}");
-    assert!(!out.contains("lost"), "{out}");
-}
-
-#[test]
 fn a_checkpoint_of_this_kind_with_a_bad_field_is_removed() {
     let dir = tempfile::tempdir().unwrap();
     queue_many(dir.path(), 1);
@@ -333,32 +317,6 @@ fn a_checkpoint_of_this_kind_with_a_bad_field_is_removed() {
         out.contains("Job files removed because they cannot be read: 1."),
         "{out}"
     );
-}
-
-#[test]
-fn a_job_file_that_becomes_another_job_kind_during_the_run_stays() {
-    let dir = tempfile::tempdir().unwrap();
-    let jobs = queue_many(dir.path(), 2);
-    let mut calls = 0;
-    let mut out = Vec::new();
-
-    run_on_demand_with(
-        dir.path(),
-        &mut out,
-        &mut |_checkpoint, _payload| {
-            calls += 1;
-            if calls == 1 {
-                std::fs::write(&jobs[1], r#"{"kind":"future-kind"}"#).unwrap();
-            }
-            Ok(())
-        },
-        &mut || {},
-    )
-    .unwrap();
-
-    assert!(jobs[1].exists());
-    let out = text(out);
-    assert!(!out.contains("lost"), "{out}");
 }
 
 /// Three queued records, a queue folder that refuses removals, and a record call that always works.

@@ -447,7 +447,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
     std::fs::create_dir_all(&folder).unwrap();
     for n in 0..3 {
         std::fs::write(
-            folder.join(format!("corrupt-4226-{n}.json")),
+            folder.join(format!("session-log-record-corrupt-4226-{n}.json")),
             "{ not json cause-4226",
         )
         .unwrap();

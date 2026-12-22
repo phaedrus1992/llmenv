@@ -135,23 +135,16 @@ pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
     })
 }
 
-/// More bytes than any checkpoint holds. A file that reached the parse is smaller than the limit.
-const PROBE_MAX_BYTES: u64 = 8 * 1024 * 1024;
-
-/// Whether the file is JSON that names a job kind other than a transcript record. Another version
+/// Whether the job file name says that the file is a job of another kind. The name holds the kind
+/// (`{kind}-{key}.json`), so a file that cannot be parsed or read keeps its kind. Another version
 /// of llmenv, or a build next to the installed release, writes such a file into the shared
 /// checkpoint folder, and this drain must not remove it.
 pub(super) fn is_other_kind(path: &Path) -> bool {
-    let Ok(Some(text)) = llmenv_paths::read_text_bounded(path, PROBE_MAX_BYTES) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    value
-        .get("kind")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|kind| kind != checkpoint::JobKind::SessionLogRecord.as_str())
+    let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
+    !path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|name| name.starts_with(&prefix))
 }
 
 /// The error for a job file that cannot be read, with the fix. The file stays queued.
