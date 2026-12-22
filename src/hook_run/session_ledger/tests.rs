@@ -117,7 +117,7 @@ fn taking_the_lock_refreshes_its_age() {
     store.update("s1", |_| ());
     let lock = dir.path().join("recall_session").join("s1.lock");
     let ten_days = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&lock, filetime::FileTime::from_system_time(ten_days)).unwrap();
+    crate::test_times::set_mtime(&lock, ten_days).unwrap();
     store.load("s1").unwrap();
     let age = std::fs::metadata(&lock)
         .unwrap()
@@ -374,12 +374,10 @@ fn orphan_locks_are_kept_on_write_when_only_their_mtime_is_old() {
     std::fs::write(&old, "").unwrap();
     std::fs::write(&fresh, "").unwrap();
     std::fs::write(&recent, "").unwrap();
-    let days_ago = |days: u64| {
-        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
-        filetime::FileTime::from_system_time(at)
-    };
-    filetime::set_file_mtime(&old, days_ago(10)).unwrap();
-    filetime::set_file_mtime(&recent, days_ago(3)).unwrap();
+    let days_ago =
+        |days: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    crate::test_times::set_mtime(&old, days_ago(10)).unwrap();
+    crate::test_times::set_mtime(&recent, days_ago(3)).unwrap();
     store.update("s1", |_| ());
     // A restore sets the change time to now, so the production rule keeps the lock (#3275).
     assert!(

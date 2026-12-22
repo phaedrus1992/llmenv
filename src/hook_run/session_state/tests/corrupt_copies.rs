@@ -29,13 +29,12 @@ proptest! {
 #[test]
 fn prunes_stale_corrupt_copies_and_keeps_fresh_ones() {
     let dir = TempDir::new().expect("test");
-    let old_ft =
-        filetime::FileTime::from_system_time(SystemTime::now() - Duration::from_secs(10 * 86_400));
+    let old_ft = SystemTime::now() - Duration::from_secs(10 * 86_400);
     let stale = ["s1.json.corrupt", "s1.json.corrupt.3"].map(|n| dir.path().join(n));
     let fresh = dir.path().join("s2.json.corrupt");
     for path in &stale {
         std::fs::write(path, "bad").expect("test");
-        filetime::set_file_mtime(path, old_ft).expect("test");
+        crate::test_times::set_mtime(path, old_ft).expect("test");
     }
     std::fs::write(&fresh, "bad").expect("test");
 

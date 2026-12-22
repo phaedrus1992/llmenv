@@ -2,6 +2,25 @@
 
 use super::unread_notice::{NAMED_FOLDERS, UnreadFolder};
 use llmenv_config::ContentScope;
+use llmenv_util::root_cause::root_cause;
+
+/// Why the walk could not read a folder. walkdir gives no path when a folder listing stops part of
+/// the way through, so the text then says that the folder is not known.
+fn unread_reason(path: Option<&std::path::Path>, cause: String) -> String {
+    match path {
+        Some(_) => cause,
+        None => format!("a folder listing at or below it stopped: {cause}"),
+    }
+}
+
+/// The depth of the folder that the walk could not read. The path of a folder gives it, because
+/// walkdir 2 and 3 give different depths for a listing that stops part of the way through. With no
+/// folder path, `depth` is the depth of a missing entry, one level below its folder.
+fn failed_depth(path: Option<&std::path::Path>, cwd: &std::path::Path, depth: usize) -> usize {
+    path.filter(|path| path.is_dir())
+        .and_then(|folder| folder.strip_prefix(cwd).ok())
+        .map_or(depth.saturating_sub(1), |below| below.components().count())
+}
 
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
 /// below the root skips one entry, so it is a warning (#3070).
@@ -15,11 +34,17 @@ fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
         };
         super::unread_notice::show_once_per_day(format!(
             "llmenv: content scopes cannot read the working directory {}, so none of them match \
-             ({err}). {fix}.",
-            cwd.display()
+             ({}). {fix}.",
+            cwd.display(),
+            root_cause(err)
         ));
     } else {
-        tracing::warn!(error = %err, "walkdir entry error; skipping");
+        tracing::warn!(
+            error = %root_cause(err),
+            path = ?err.path(),
+            root = ?cwd,
+            "walkdir entry error; skipping"
+        );
     }
 }
 
@@ -90,14 +115,13 @@ pub fn matches_content_all<'a>(
                 if unread.len() < NAMED_FOLDERS {
                     unread.push(UnreadFolder {
                         path: e.path().unwrap_or(cwd).to_path_buf(),
-                        reason: e
-                            .io_error()
-                            .map_or_else(|| e.to_string(), ToString::to_string),
+                        reason: unread_reason(e.path(), root_cause(&e)),
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }
+                let failed_at = failed_depth(e.path(), cwd, e.depth());
                 shallowest_failure =
-                    Some(shallowest_failure.map_or(e.depth(), |d| d.min(e.depth())));
+                    Some(shallowest_failure.map_or(failed_at, |d| d.min(failed_at)));
                 continue;
             }
         };
@@ -161,7 +185,7 @@ pub struct ContentMatches<'a> {
     reason = "a test fails loudly when its fixture cannot be set up"
 )]
 mod tests {
-    use super::{ContentMatches, matches_content_all};
+    use super::{ContentMatches, failed_depth, matches_content_all, unread_reason};
     use llmenv_config::{ContentMatch, ContentScope};
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -274,9 +298,40 @@ mod tests {
         assert!(found.matched.is_empty());
         assert_eq!(found.unknown, BTreeSet::from(["a"]));
         assert!(notices.contains("a directory that exists"), "{notices}");
+        assert!(notices.contains("No such file or directory"), "{notices}");
         assert!(
             notices.contains("content-walk-gone-3070") && notices.contains("Fix:"),
             "{notices}"
+        );
+    }
+
+    #[test]
+    fn the_failed_depth_is_the_depth_of_the_folder_and_not_of_its_entries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cwd = dir.path();
+        let folder = cwd.join("a");
+        std::fs::create_dir(&folder).expect("fixture");
+        let entry = cwd.join("main.rs");
+        // A folder that cannot be opened.
+        assert_eq!(failed_depth(Some(&folder), cwd, 1), 1);
+        // A listing that stops: walkdir 3 gives the folder, and walkdir 2 gives no path.
+        assert_eq!(failed_depth(Some(cwd), cwd, 1), 0);
+        assert_eq!(failed_depth(Some(&folder), cwd, 2), 1);
+        assert_eq!(failed_depth(None, cwd, 1), 0);
+        // An entry whose type cannot be read.
+        assert_eq!(failed_depth(Some(&entry), cwd, 1), 0);
+        // A working directory that does not exist.
+        assert_eq!(failed_depth(Some(&entry), &entry, 0), 0);
+    }
+
+    #[test]
+    fn a_reason_with_no_path_says_that_the_folder_is_not_known() {
+        let cause = || "Input/output error".to_owned();
+        let named = std::path::Path::new("/tree/a");
+        assert_eq!(unread_reason(Some(named), cause()), "Input/output error");
+        assert_eq!(
+            unread_reason(None, cause()),
+            "a folder listing at or below it stopped: Input/output error"
         );
     }
 
@@ -292,11 +347,20 @@ mod tests {
         std::fs::create_dir(&locked).expect("fixture");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("fixture");
         let scopes = [scope("rs", "*.rs", None), scope("md", "*.md", None)];
-        let found = matches_content_all(&scopes, dir.path());
+        let mut found = None;
+        let logs = crate::test_log_capture::capture_logs(|| {
+            found = Some(matches_content_all(&scopes, dir.path()));
+        });
+        let found = found.expect("the walk ran");
+        // Restore the mode so the temp dir can be removed.
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("fixture");
         if std::fs::read_dir(&locked).is_ok() && found.unknown.is_empty() {
             return; // running as root: the mode does not block the read
         }
+        assert!(
+            logs.contains("Permission denied") && logs.contains("locked"),
+            "{logs}"
+        );
         assert_eq!(found.matched, BTreeSet::from(["rs"]));
         assert_eq!(found.unknown, BTreeSet::from(["md"]));
         // #4254: the notice can name the folder and the error.

@@ -97,7 +97,7 @@ pub(super) fn humanize(secs: i64) -> String {
 fn is_peak_time(now_unix: i64) -> anyhow::Result<PeakInfo> {
     let tz = TimeZone::get(PEAK_ZONE)?;
     let civil = Timestamp::from_second(now_unix)?
-        .to_zoned(tz.clone())
+        .to_zoned_datetime(tz.clone())
         .datetime();
     let is_weekday = !matches!(civil.weekday(), Weekday::Saturday | Weekday::Sunday);
     let hour = civil.hour();
@@ -105,17 +105,17 @@ fn is_peak_time(now_unix: i64) -> anyhow::Result<PeakInfo> {
 
     let boundary = if is_peak {
         // Until 11:00 today.
-        civil.date().at(11, 0, 0, 0).to_zoned(tz)?
+        civil.date().at(11, 0, 0, 0).to_zoned_datetime(tz)?
     } else if is_weekday && hour < 5 {
         // Before peak today.
-        civil.date().at(5, 0, 0, 0).to_zoned(tz)?
+        civil.date().at(5, 0, 0, 0).to_zoned_datetime(tz)?
     } else {
         // After peak today, or on a weekend: the next peak starts at 05:00 on a weekday.
         let mut next = civil.date().tomorrow()?;
         while matches!(next.weekday(), Weekday::Saturday | Weekday::Sunday) {
             next = next.tomorrow()?;
         }
-        next.at(5, 0, 0, 0).to_zoned(tz)?
+        next.at(5, 0, 0, 0).to_zoned_datetime(tz)?
     };
 
     Ok(PeakInfo {

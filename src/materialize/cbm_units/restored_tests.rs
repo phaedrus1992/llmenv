@@ -12,7 +12,7 @@ fn a_database_restored_with_an_old_mtime_is_fresh_under_the_change_time_rule() {
     let db = dir.path().join("index.db");
     std::fs::write(&db, "x").unwrap();
     let old = SystemTime::now() - Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&db, filetime::FileTime::from_system_time(old)).unwrap();
+    crate::test_times::set_mtime(&db, old).unwrap();
 
     let units = scan_units_with(
         dir.path(),

@@ -26,19 +26,20 @@ fn format_nanos(ts: Timestamp) -> String {
 /// Parse RFC 3339 text. An offset other than `Z` is converted to the same instant.
 ///
 /// # Errors
-/// Errors if `text` is not RFC 3339.
+/// Errors if `text` is not RFC 3339, or if the system clock cannot hold the instant.
 pub fn parse_rfc3339(text: &str) -> anyhow::Result<SystemTime> {
     let ts: Timestamp = text
         .parse()
         .map_err(|e| anyhow::anyhow!("{text:?} is not an RFC 3339 timestamp: {e}"))?;
-    Ok(SystemTime::from(ts))
+    SystemTime::try_from(ts)
+        .map_err(|e| anyhow::anyhow!("{text:?} is outside the range of the system clock: {e}"))
 }
 
 /// Check that a stored timestamp parses. A reader calls this before the value reaches a sort, so a
 /// bad value fails at the read and not in the order (#3856).
 ///
 /// # Errors
-/// Errors if `text` is not RFC 3339.
+/// Errors if `text` is not RFC 3339, or if the system clock cannot hold the instant.
 pub fn validate_stored(text: &str) -> anyhow::Result<()> {
     parse_rfc3339(text).map(|_| ())
 }
@@ -387,7 +388,7 @@ mod tests {
             let at = |s: i64, n: u32| Timestamp::new(s, i32::try_from(n).expect("nanos")).expect("in range");
             let (ta, tb) = (at(a, an), at(b, bn));
             let (xa, xb) = (format_nanos(ta), format_nanos(tb));
-            prop_assert_eq!(parse_rfc3339(&xa).expect("parse"), SystemTime::from(ta));
+            prop_assert_eq!(parse_rfc3339(&xa).expect("parse"), SystemTime::try_from(ta).expect("in range"));
             prop_assert_eq!(ta.cmp(&tb), xa.cmp(&xb));
         }
 
