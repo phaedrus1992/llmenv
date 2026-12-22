@@ -28,6 +28,7 @@ struct Report<'a> {
 }
 
 impl Report<'_> {
+    /// After the first failed write the later lines are dropped, and `finish` returns that error.
     fn line(&mut self, text: &str) {
         if self.error.is_none()
             && let Err(e) = writeln!(self.out, "{text}")

@@ -419,8 +419,8 @@ enum Command {
     ///
     /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
     /// a record fails, and exits with an error. Exits with an error when records stay queued,
-    /// records are lost, or job files cannot be removed. Exits at once, with 0, when another drain
-    /// holds the lock.
+    /// records are lost, job files cannot be read or removed, or the queue cannot be counted.
+    /// Exits at once, with 0, when another drain holds the lock.
     Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),

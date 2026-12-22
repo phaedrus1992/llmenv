@@ -615,8 +615,9 @@ The detached drainer records at most 50 events in one run.
 The command records the events in the order that they happened, and waits 200 ms after each record.
 It prints `Queued records: N.` first, then `Recorded X so far.` after every 25 records.
 N is the count at the start. An event that arrives during the run is recorded too.
-At the end it prints `Queue empty. Records written: N.` when no job stays in the queue.
-If a job stays, it prints `Records written: N.` instead.
+At the end it prints `Queue empty. Records written: N.` when no job stays in the queue,
+and no job file is stuck or cannot be read.
+Otherwise it prints `Records written: N.` instead.
 It then prints a line for each case that applies:
 
 - The jobs that the drain removed with no write: jobs that cannot run, jobs with a payload that cannot be read, and
@@ -624,12 +625,15 @@ It then prints a line for each case that applies:
 - The job files that the drain removed because their content is bad: the file is too large, is not text, or is not
   JSON. Their records are lost.
   A file that fails to read for a passing reason, such as too many open files, is not removed.
+  The name of a job file holds its kind, so the drain leaves a file whose name does not start with `session-log-record-`
+  alone, even when its content is bad.
 - The job files that cannot be read now, for example because of their permissions. They stay queued, and the drain
   records the other jobs.
 - The job files that cannot be removed, whether the job was recorded or not. A recorded job whose file stays counts here,
   not as a queued record. Run `llmenv doctor` to check the state folder.
-- The jobs that stay queued, with the reason: the write breaker is open (see [MCP](mcp.md#write-breaker)), a running
-  record process holds the job, or an event arrived after the last read of the queue.
+- The jobs that stay queued. The line names the write breaker when it is open (see [MCP](mcp.md#write-breaker)), and the
+  count of jobs that a running record process holds. A job that arrived after the last read of the queue is counted with
+  no reason.
 
 The command stops when a record fails, or when it cannot read or write its state folder.
 A job file that fails to read for a passing reason stays in the queue, and the next run reads it again.

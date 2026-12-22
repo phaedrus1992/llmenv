@@ -267,7 +267,7 @@ fn run_session_log_record(checkpoint: Option<PathBuf>) -> anyhow::Result<()> {
 
 /// `llmenv drain`: record the queued session-log events now and report progress (#4495).
 fn run_drain_command() -> anyhow::Result<()> {
-    let state_dir = crate::cli::checkpoint_arg::absolute_state_dir()?;
+    let state_dir = crate::hook_run::checkpoint::state_folder::absolute_state_dir()?;
     crate::session_log::queue::run_on_demand(&state_dir, &mut std::io::stdout().lock())
 }
 
@@ -281,7 +281,7 @@ fn run_session_log_drain() -> anyhow::Result<()> {
 /// notice from the job reaches the agent (#3398).
 fn checked_state_dir() -> anyhow::Result<PathBuf> {
     checked_checkpoint(None)?;
-    crate::cli::checkpoint_arg::absolute_state_dir()
+    crate::hook_run::checkpoint::state_folder::absolute_state_dir()
 }
 
 /// The detached job that stores a memory.
