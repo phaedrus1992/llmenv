@@ -3,6 +3,12 @@
 use super::unread_notice::{NAMED_FOLDERS, UnreadFolder};
 use crate::config::ContentScope;
 
+/// The OS error alone, because walkdir 3 leaves it out of the text of its own error.
+fn cause(err: &walkdir::Error) -> String {
+    err.io_error()
+        .map_or_else(|| err.to_string(), ToString::to_string)
+}
+
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
 /// below the root skips one entry, so it is a warning (#3070).
 fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
@@ -15,11 +21,13 @@ fn report_walk_error(err: &walkdir::Error, cwd: &std::path::Path) {
         };
         super::unread_notice::show_once_per_day(format!(
             "llmenv: content scopes cannot read the working directory {}, so none of them match \
-             ({err}). {fix}.",
-            cwd.display()
+             ({}). {fix}.",
+            cwd.display(),
+            cause(err)
         ));
     } else {
-        tracing::warn!(error = %err, "walkdir entry error; skipping");
+        let path = err.path().unwrap_or(cwd).display();
+        tracing::warn!(error = %cause(err), %path, "walkdir entry error; skipping");
     }
 }
 
@@ -90,9 +98,7 @@ pub(crate) fn matches_content_all<'a>(
                 if unread.len() < NAMED_FOLDERS {
                     unread.push(UnreadFolder {
                         path: e.path().unwrap_or(cwd).to_path_buf(),
-                        reason: e
-                            .io_error()
-                            .map_or_else(|| e.to_string(), ToString::to_string),
+                        reason: cause(&e),
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }

@@ -73,18 +73,25 @@ impl DirSize {
 fn skip_entry(err: &walkdir::Error, root: &Path) -> anyhow::Result<()> {
     if err.depth() == 0 {
         anyhow::bail!(
-            "cannot read {} for the size estimate: {err}",
-            root.display()
+            "cannot read {} for the size estimate: {}",
+            root.display(),
+            cause(err)
         );
     }
     if !is_not_found(err) {
+        let entry = err.path().unwrap_or(root).display();
+        let cause = cause(err);
         // The status line renders on every prompt. The first cause of a run is logged at info,
         // so the user who looks finds it. The others stay at debug to keep each render quiet
         // (#3110).
         if FIRST_CAUSE_LOGGED.replace(true) {
-            tracing::debug!("{err}; that entry is left out of the size estimate");
+            tracing::debug!(
+                "cannot read {entry}: {cause}; that entry is left out of the size estimate"
+            );
         } else {
-            tracing::info!("{err}; that entry is left out of the size estimate");
+            tracing::info!(
+                "cannot read {entry}: {cause}; that entry is left out of the size estimate"
+            );
         }
     }
     Ok(())
@@ -94,6 +101,12 @@ thread_local! {
     /// True once this run has logged the first cause of an entry that was left out. A run is one
     /// process, and the status line renders on one thread.
     static FIRST_CAUSE_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The OS error alone, because walkdir 3 leaves it out of the text of its own error.
+fn cause(err: &walkdir::Error) -> String {
+    err.io_error()
+        .map_or_else(|| err.to_string(), ToString::to_string)
 }
 
 fn is_not_found(err: &walkdir::Error) -> bool {
