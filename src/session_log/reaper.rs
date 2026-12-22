@@ -161,7 +161,7 @@ mod age_property_tests {
                 .unwrap_or_default()
                 .as_secs();
             let written = SystemTime::UNIX_EPOCH + Duration::from_secs(whole);
-            filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(written)).unwrap();
+            crate::test_times::set_mtime(&path, written).unwrap();
 
             reap_session_log_with(
                 &path,
@@ -189,7 +189,7 @@ mod tests {
         let log = dir.path().join("restored.jsonl");
         std::fs::write(&log, "{}").unwrap();
         let old = SystemTime::now() - Duration::from_secs(30 * 86_400);
-        filetime::set_file_mtime(&log, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&log, old).unwrap();
 
         let age = log_age(&log, AgeSource::MtimeOrCtime, SystemTime::now())
             .unwrap()
@@ -277,7 +277,7 @@ mod tests {
 
         // Push the mtime back past retention.
         let old = SystemTime::now() - Duration::from_secs(3 * 86_400);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&path, old).unwrap();
 
         // Setting the mtime also sets the change time to now, so only the mtime rule can age this file.
         reap_session_log_with(&path, 1, AgeSource::MtimeOnly, SystemTime::now());
@@ -291,7 +291,7 @@ mod tests {
         let path = dir.path().join("session-log.jsonl");
         std::fs::write(&path, "{}").unwrap();
         let written = SystemTime::now();
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(written)).unwrap();
+        crate::test_times::set_mtime(&path, written).unwrap();
 
         reap_session_log_with(
             &path,
@@ -339,7 +339,7 @@ mod tests {
         let path = dir.path().join("session-log.jsonl");
         std::fs::write(&path, "{}").unwrap();
         let old = SystemTime::now() - Duration::from_secs(3 * 86_400);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(old)).unwrap();
+        crate::test_times::set_mtime(&path, old).unwrap();
         reap_session_log_with(&path, 1, AgeSource::MtimeOnly, SystemTime::now());
         assert!(!path.exists(), "file must be deleted");
         assert!(!dir.path().exists(), "empty parent dir must be removed");
@@ -351,7 +351,7 @@ mod tests {
         let path = dir.path().join("session-log.jsonl");
         std::fs::write(&path, "{}").unwrap();
         let future = SystemTime::now() + Duration::from_secs(86_400);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(future)).unwrap();
+        crate::test_times::set_mtime(&path, future).unwrap();
         reap_session_log(&path, 1);
         assert!(path.exists(), "file with future mtime must not be deleted");
     }
@@ -363,7 +363,7 @@ mod tests {
         let path = dir.path().join("session-log.jsonl");
         std::fs::write(&path, "{}").unwrap();
         let far = SystemTime::now() + Duration::from_secs(365 * 86_400);
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(far)).unwrap();
+        crate::test_times::set_mtime(&path, far).unwrap();
         let later = SystemTime::now() + Duration::from_secs(3 * 86_400);
         reap_session_log_with(&path, 1, AgeSource::MtimeOrCtime, later);
         assert!(!path.exists(), "a far-future mtime must not pin the log");

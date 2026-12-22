@@ -121,7 +121,6 @@ predicates = "=3.1.4"
 proptest = "=1.12.0"
 criterion = { version = "=0.8.2", features = ["html_reports"] }
 wiremock = "=0.6.5"
-filetime = "=0.2.29"
 # Enables llmenv-util's shared proptest generators (#1281) for this crate's
 # own tests, without pulling proptest into llmenv-util's default (non-test)
 # dependency graph.

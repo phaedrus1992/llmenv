@@ -276,8 +276,7 @@ fn write_stale_state_file(rd_dir: &Path, name: &str) -> PathBuf {
     let path = rd_dir.join(name);
     std::fs::write(&path, b"{}").expect("test");
     let ten_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
-    filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(ten_days_ago))
-        .expect("test");
+    crate::test_times::set_mtime(&path, ten_days_ago).expect("test");
     path
 }
 

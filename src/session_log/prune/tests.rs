@@ -282,8 +282,8 @@ fn a_rotation_is_pruned_exactly_when_its_mtime_is_past_retention() {
         write_bytes(&rotation, 3);
         let now = SystemTime::now();
         let age = Duration::from_secs(minutes * 60 + 30);
-        let mtime = filetime::FileTime::from_system_time(now - age);
-        filetime::set_file_mtime(&rotation, mtime).unwrap();
+        let mtime = now - age;
+        crate::test_times::set_mtime(&rotation, mtime).unwrap();
         let retention = Duration::from_secs(24 * 3600);
 
         let removed =
