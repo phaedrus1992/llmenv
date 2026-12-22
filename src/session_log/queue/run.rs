@@ -174,7 +174,7 @@ impl Run<'_> {
             }
             return Ok(Step::Next);
         };
-        self.send(&path, &checkpoint, held)
+        self.send(&path, held)
     }
 
     /// A job file that the run cannot load. A file with bad content is removed, with a notice. A
@@ -202,8 +202,16 @@ impl Run<'_> {
         }
     }
 
-    /// Record one job that this run holds the lock of.
-    fn send(&mut self, path: &Path, checkpoint: &Checkpoint, held: File) -> Result<Step, Failure> {
+    /// Record one job that this run holds the lock of. A record child of the same job can fail
+    /// between the first read and the lock, so the job is read again under the lock.
+    fn send(&mut self, path: &Path, held: File) -> Result<Step, Failure> {
+        let checkpoint = &match checkpoint::load(path) {
+            Ok(checkpoint) => checkpoint,
+            Err(e) => {
+                release(held, path);
+                return Ok(self.unreadable(path, &e));
+            }
+        };
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
             Ok(payload) => payload,
             Err(e) => {
@@ -253,3 +261,7 @@ fn release(held: File, path: &Path) {
     drop(held);
     job_lock::remove_if_finished(path);
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod lock_tests;
