@@ -13,13 +13,13 @@ fn unread_reason(path: Option<&std::path::Path>, cause: String) -> String {
     }
 }
 
-/// The depth of the folder that the walk could not read. An error with no path has the depth of the
-/// entries that are missing, and those are one level below the folder.
-fn failed_depth(path: Option<&std::path::Path>, depth: usize) -> usize {
-    match path {
-        Some(_) => depth,
-        None => depth.saturating_sub(1),
-    }
+/// The depth of the folder that the walk could not read. The path of a folder gives it, because
+/// walkdir 2 and 3 give different depths for a listing that stops part of the way through. With no
+/// folder path, `depth` is the depth of a missing entry, one level below its folder.
+fn failed_depth(path: Option<&std::path::Path>, cwd: &std::path::Path, depth: usize) -> usize {
+    path.filter(|path| path.is_dir())
+        .and_then(|folder| folder.strip_prefix(cwd).ok())
+        .map_or(depth.saturating_sub(1), |below| below.components().count())
 }
 
 /// Log a walk error. An error at the root means no entry can be read, so it is an error. An error
@@ -119,7 +119,7 @@ pub(crate) fn matches_content_all<'a>(
                         os_error: e.io_error().and_then(std::io::Error::raw_os_error),
                     });
                 }
-                let failed_at = failed_depth(e.path(), e.depth());
+                let failed_at = failed_depth(e.path(), cwd, e.depth());
                 shallowest_failure =
                     Some(shallowest_failure.map_or(failed_at, |d| d.min(failed_at)));
                 continue;
@@ -309,11 +309,22 @@ mod tests {
     }
 
     #[test]
-    fn an_error_with_no_path_is_about_the_folder_one_level_up() {
-        let named = std::path::Path::new("/tree/a");
-        assert_eq!(failed_depth(Some(named), 1), 1);
-        assert_eq!(failed_depth(None, 1), 0);
-        assert_eq!(failed_depth(None, 0), 0);
+    fn the_failed_depth_is_the_depth_of_the_folder_and_not_of_its_entries() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let cwd = dir.path();
+        let folder = cwd.join("a");
+        std::fs::create_dir(&folder).expect("fixture");
+        let entry = cwd.join("main.rs");
+        // A folder that cannot be opened.
+        assert_eq!(failed_depth(Some(&folder), cwd, 1), 1);
+        // A listing that stops: walkdir 3 gives the folder, and walkdir 2 gives no path.
+        assert_eq!(failed_depth(Some(cwd), cwd, 1), 0);
+        assert_eq!(failed_depth(Some(&folder), cwd, 2), 1);
+        assert_eq!(failed_depth(None, cwd, 1), 0);
+        // An entry whose type cannot be read.
+        assert_eq!(failed_depth(Some(&entry), cwd, 1), 0);
+        // A working directory that does not exist.
+        assert_eq!(failed_depth(Some(&entry), &entry, 0), 0);
     }
 
     #[test]
