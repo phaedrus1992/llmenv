@@ -625,8 +625,8 @@ It then prints a line for each case that applies:
 - The job files that the drain removed because their content is bad: the file is too large, is not text, or is not
   JSON. Their records are lost.
   A file that fails to read for a passing reason, such as too many open files, is not removed.
-  The name of a job file holds its kind, so the drain leaves a file whose name does not start with `session-log-record-`
-  alone, even when its content is bad.
+  The name of a job file holds its kind, `session-log-record-` and a key with no hyphen, so the drain leaves any other
+  file alone, even when its content is bad.
 - The job files that cannot be read now, for example because of their permissions. They stay queued, and the drain
   records the other jobs.
 - The job files that cannot be removed, whether the job was recorded or not. A recorded job whose file stays counts here,

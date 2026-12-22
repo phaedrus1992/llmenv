@@ -447,7 +447,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
     std::fs::create_dir_all(&folder).unwrap();
     for n in 0..3 {
         std::fs::write(
-            folder.join(format!("session-log-record-corrupt-4226-{n}.json")),
+            folder.join(format!("session-log-record-corrupt4226n{n}.json")),
             "{ not json cause-4226",
         )
         .unwrap();
@@ -456,7 +456,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
     let notices = crate::agent_notice::current().unwrap_or_default();
     let ours: Vec<&str> = notices
         .lines()
-        .filter(|line| line.contains("corrupt-4226-"))
+        .filter(|line| line.contains("corrupt4226n"))
         .collect();
     assert_eq!(ours.len(), 1, "{notices}");
     assert!(

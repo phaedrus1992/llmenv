@@ -155,13 +155,20 @@ pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
 }
 
 /// Whether the job file name says that the file is a job of another kind. The name holds the kind
-/// (`{kind}-{key}.json`), so a file that cannot be parsed or read keeps its kind. Another version
-/// of llmenv, or a build next to the installed release, writes such a file into the shared
+/// (`{kind}-{key}.json`), so a file that cannot be parsed or read keeps its kind. A key has no
+/// hyphen, so a name with more words after the kind of a record is a kind of its own. Another
+/// version of llmenv, or a build next to the installed release, writes such a file into the shared
 /// checkpoint folder, and this drain must not remove it.
 pub(super) fn is_other_kind(path: &Path) -> bool {
     let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
-    !path
+    let key = path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|name| name.starts_with(&prefix))
+        .and_then(|name| name.strip_suffix(".json"))
+        .and_then(|stem| stem.strip_prefix(&prefix));
+    !key.is_some_and(|key| !key.is_empty() && !key.contains('-'))
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod kind_tests;
