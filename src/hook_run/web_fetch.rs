@@ -112,6 +112,7 @@ pub(super) fn icm_store_command(
     if let Some(path) = checkpoint {
         cmd.arg("--checkpoint").arg(path);
     }
+    checkpoint::state_folder::pin(&mut cmd);
     cmd
 }
 

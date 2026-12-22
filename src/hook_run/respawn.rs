@@ -80,6 +80,7 @@ pub(crate) fn spawn_detached(
     cwd: &std::path::Path,
 ) -> anyhow::Result<()> {
     cmd.current_dir(cwd);
+    checkpoint::state_folder::pin(&mut cmd);
     redirect_stderr_to_detached_log(&mut cmd, detached_child_log_path());
     crate::mcp::proxy::detach_process_group(&mut cmd);
     let mut child = crate::trace::spawn_counted("respawn:job", &mut cmd)?;

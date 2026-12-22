@@ -38,6 +38,19 @@ pub(super) fn spawner_dir(dir: anyhow::Result<PathBuf>) -> Option<PathBuf> {
         .ok()
 }
 
+/// Give a detached `llmenv` child the absolute state folder in `LLMENV_STATE_DIR`. The child
+/// reads the variable after it moves into the working folder of its project, so a relative value
+/// would name another folder there. The notice of `spawner_dir` names a folder that cannot be found.
+pub(crate) fn pin(cmd: &mut std::process::Command) {
+    pin_to(cmd, crate::paths::state_dir());
+}
+
+fn pin_to(cmd: &mut std::process::Command, dir: anyhow::Result<PathBuf>) {
+    if let Some(dir) = spawner_dir(dir) {
+        cmd.env("LLMENV_STATE_DIR", dir);
+    }
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
@@ -62,5 +75,28 @@ mod tests {
     #[test]
     fn an_unknown_state_folder_gives_no_spawner_folder() {
         assert_eq!(spawner_dir(Err(anyhow::anyhow!("no HOME"))), None);
+    }
+
+    fn pinned(cmd: &std::process::Command) -> Option<PathBuf> {
+        cmd.get_envs()
+            .find(|(name, _)| *name == "LLMENV_STATE_DIR")
+            .and_then(|(_, value)| value.map(PathBuf::from))
+    }
+
+    #[test]
+    fn a_relative_state_folder_reaches_a_child_as_an_absolute_path() {
+        let mut cmd = std::process::Command::new("llmenv");
+        pin_to(&mut cmd, Ok(PathBuf::from("relative-state")));
+        assert_eq!(
+            pinned(&cmd),
+            Some(std::env::current_dir().unwrap().join("relative-state"))
+        );
+    }
+
+    #[test]
+    fn an_unknown_state_folder_leaves_the_child_environment_alone() {
+        let mut cmd = std::process::Command::new("llmenv");
+        pin_to(&mut cmd, Err(anyhow::anyhow!("no HOME")));
+        assert_eq!(pinned(&cmd), None);
     }
 }

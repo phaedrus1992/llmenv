@@ -109,6 +109,9 @@ mod agent_state_tests;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod cbm_trigger_tests;
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod state_folder_tests;
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod stop_reminder_tests;
 
