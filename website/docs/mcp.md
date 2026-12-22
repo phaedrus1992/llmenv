@@ -743,6 +743,37 @@ It reads only the memories of the current project and stores each new rule under
 When the reply is not a JSON list of records, the run stops, logs the reason with the fix, and tries again at the next session end.
 See [Post-session consolidation](configuration.md#post-session-consolidation).
 
+### ICM growth
+
+(added in v3.16.0)
+
+ICM has no setting that removes old data, and it gets slower as its data grows.
+`llmenv doctor` has a `Memory growth:` section that warns before the data becomes a problem:
+
+| Check | Warns when | What to do |
+| --- | --- | --- |
+| Transcript size | ICM holds more than 400,000 transcript messages, or it does not answer in 10 seconds. Its writes time out near 500,000. | Delete old transcripts. |
+| Transcript age | The oldest message is older than 97 days. Doctor checks this only for a memory server that other hosts use, and only while `session_log.transcript` is on. | Check the cleanup job on the server. |
+| Large topics | A topic holds more than 100 memories. | Run [`llmenv memory consolidate <topic>`](commands.md#memory). |
+
+Three kinds of data grow, and each one has its own cleanup:
+
+- **Memories.** Use [`llmenv memory prune`](commands.md#memory) for old memories that nobody uses, and `llmenv memory consolidate` for a large topic.
+- **ICM transcripts.** ICM has no call that deletes them over MCP, so llmenv cannot do it.
+  On the server host, `icm transcript forget <session>` deletes one session.
+  For a daily cleanup, run a job on that host that deletes old rows of the `messages` table in small transactions.
+  Tool messages are about 90% of the rows, so a shorter age for them saves the most.
+  Make a backup of the database first.
+- **Session files of Claude Code.** Claude Code deletes them itself, after the number of days in its `cleanupPeriodDays` setting.
+  The default is 30. A lower number saves disk space, and a higher number keeps old sessions available for `claude --resume`.
+  Set it in the native Claude Code settings:
+
+  ```yaml
+  native:
+    claude_code:
+      cleanupPeriodDays: 30
+  ```
+
 ### Session logging
 
 `hook-run session_start`/`hook-run session_end` also drive

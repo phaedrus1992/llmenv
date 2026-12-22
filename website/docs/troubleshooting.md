@@ -354,7 +354,7 @@ To fix it, export the variable again with a UTF-8 value, or unset it where it is
 (added in v3.12.0)
 
 `llmenv memory list` and `llmenv memory diff` ask ICM for the memories of the project that the current folder belongs to.
-When llmenv cannot tell the project, it warns `cannot tell the project of this folder, so memories of all projects are used`.
+When llmenv cannot tell the project, the command stops.
 Run the command from inside the project folder.
 `llmenv memory prune` reads only the project of the current folder, and it refuses to run when it cannot tell the project.
 It also refuses to run while the active `features.memory` entry sets `retention`.

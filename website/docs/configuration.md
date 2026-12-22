@@ -848,8 +848,9 @@ features:
 | `default_type` | no | Memory type, `episodic`, `semantic`, or `procedural`, that llmenv tags on the memories it stores (added in v3.0.0) |
 | `default_importance` | no | Importance, `low`, `medium`, `high`, or `critical`, that llmenv tags on the memories it stores (added in v3.0.0) |
 | `type_importance` | no | Map from memory type to importance, for a per-type default (added in v3.0.0) |
-| `auto_prune` | no | `true` runs `llmenv memory prune` during `llmenv materialize`; default `false` (added in v3.3.0; changed in v3.13.0: only the active entry counts, an entry that a bundle declares included, and the prune runs on that entry's server) |
-| `retention` | no | Per-type retention durations for `llmenv memory prune`. While set, prune refuses to run — see [`llmenv memory prune`](commands.md#memory) (changed in v3.12.0) |
+| `prune_after` | no | How old a `low` or `medium` memory must be before `llmenv memory prune` deletes it, default `{ low: 30d, medium: 90d }` — see [Memory prune](#memory-prune) below (added in v3.16.0) |
+| `auto_prune` | no | `true` runs the prune during `llmenv export` and `llmenv regenerate`, one time each day for a project; default `false`. It needs `prune_after` — see [Memory prune](#memory-prune) below (added in v3.3.0; changed in v3.16.0) |
+| `retention` | no | Not usable: an ICM record has no memory type, so prune refuses to run while it is set. Use `prune_after` (changed in v3.16.0) |
 | `consolidation` | no | Post-session memory consolidation — see [Post-session consolidation](#post-session-consolidation) below (added in v3.3.0) |
 
 `wakeup_max_tokens` (added in v3.8.0) controls the size of the wake-up pack
@@ -881,6 +882,43 @@ The hook records the error either way, so the next prompt recall still sees it.
 Set `failure_recall: false` to skip the recall of the failure hook only.
 A recall costs a round trip to the memory server on each failed call, and failures come in bursts.
 The setting has no effect with `adaptive_recall: false`, because that setting turns the failure hook off.
+
+#### Memory prune
+
+(added in v3.16.0)
+
+`prune_after` sets how old a memory must be before [`llmenv memory prune`](commands.md#memory) can delete it.
+
+```yaml
+features:
+  memory:
+    - server_host: workstation
+      port: 9092
+      when: [home]
+      prune_after:
+        low: 30d
+        medium: 90d
+      auto_prune: true
+```
+
+A value is a number of days from `1d` to `3650d`, or `never`.
+A key that you leave out has the value in the example.
+The age counts from the last write of the memory.
+A recall does not change it.
+
+Prune deletes a memory only when all of these are true:
+
+- Its importance is `low` or `medium`, and it is older than the age for that importance.
+- ICM gives it a weight below 0.1. The weight falls with time, and slower for a memory that recalls use.
+- Its topic is not shared. The shared topics are `preferences`, `identity`, `user-*`, `errors-resolved`, `llmenv-scope-context`, `llmenv-tag:*`, `llmenv-bundle:*`, and each topic in `global_topics`.
+
+A `high` or `critical` memory is always kept, and so is one with no valid date, weight, or importance.
+
+The command uses the default ages when `prune_after` is not set.
+`auto_prune` does not: without the key it deletes nothing, and it prints one warning each day that names the key.
+Before v3.16.0, `auto_prune: true` read no memories from ICM 0.11 and deleted nothing.
+So an upgrade alone does not start to delete memories.
+Only the active memory entry counts, and an entry that a bundle declares can be the active one.
 
 #### Post-session consolidation
 

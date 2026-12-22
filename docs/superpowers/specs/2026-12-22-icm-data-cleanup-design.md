@@ -63,7 +63,13 @@ Any limit is a mitigation. The two ages alone are not enough at the present rate
 This part lives in the infra repo of the owner, in the folder `icm/`. It is not llmenv code.
 #4444 tracks it, and its title and text change to match.
 
-Do this first: confirm that a backup of the volume `icm-data` exists, and restore it one time into a test volume. The design in the infra repo names a job `icm-volume-backup` (08:00 UTC, keep 7), but its manifests hold a backup job for Forgejo only. The delete job MUST NOT run before a restore worked.
+Do this first: confirm that a backup of the volume `icm-data` exists, and restore it one time into a test volume. The delete job MUST NOT run before a restore worked.
+
+Result of 2026-12-22: the job `icm-volume-backup` (08:00 UTC, keep 7) exists in the cluster, and its manifest was on the unmerged infra branch `feat/icm-maintenance`. A restore of the newest backup into a separate volume passed: `integrity_check` ok, 2,086 memories, and 15,458 messages. The manifest `icm/restore-test.yaml` repeats the test.
+
+The same branch had a job `icm-transcript-prune` already, and it ran in the cluster. It deleted each session that had no update for 7 days, so it also deleted the messages that this design keeps for 90 days, and it had no row cap. The job of this design replaces it under the same name.
+
+The job `icm-backup` of that branch kept 7 copies of the database on the volume itself. At the row cap the database is about 1.3 GiB, so 7 copies do not fit in 8 GiB. It now keeps one copy, and the 7 backups on the NAS hold the older ones.
 
 A `CronJob` named `icm-transcript-prune` runs one time each day at 09:00 UTC, after that backup.
 
@@ -113,14 +119,18 @@ A record with no valid date, weight, or importance is kept. High and critical re
 
 More rules:
 
-1. A value is a duration in days, such as `30d`, or `never`. The range is 1 to 3650 days. The check runs in the two places that check `wakeup_max_tokens` today.
-2. The command uses the values above as defaults. `auto_prune` runs only when the config has a `prune_after` key. Without it, `auto_prune: true` does nothing and gives one notice that names the key. A user of today therefore does not lose records by an upgrade.
-3. The old `retention` key still makes prune refuse, because ICM has no memory type to apply it to. The error now names `prune_after`.
-4. `RecallRecord` gets `created_at`, `updated_at`, `weight`, and `raw_excerpt` as optional fields.
-5. Prune reads each topic with the topic name as the query, and keeps the records whose topic is equal. It compares the number of records with the count from `icm_memory_list_topics`, and prints how many it did not read. Prune is safe with a partial read, because it judges each record alone.
-6. New flag `--all-projects`, which reads with an empty project filter.
-7. Before the first delete, prune writes the records to a file in `<state_dir>/memory-backups/`. When the write fails, it stops. `llmenv memory consolidate --restore` reads the same format.
-8. `--dry-run` prints the topic, importance, age, weight, and first 80 characters of each record that a real run deletes.
+1. `auto_prune` runs one time each day for a project. `llmenv export` runs at each shell prompt, and a prune now makes one call for each topic.
+2. A value is a duration in days, such as `30d`, or `never`. The range is 1 to 3650 days. The check runs in the two places that check `wakeup_max_tokens` today.
+3. The command uses the values above as defaults. `auto_prune` runs only when the config has a `prune_after` key. Without it, `auto_prune: true` does nothing and gives one notice that names the key. A user of today therefore does not lose records by an upgrade.
+4. The old `retention` key still makes prune refuse, because ICM has no memory type to apply it to. The error now names `prune_after`.
+5. `RecallRecord` gets `created_at`, `updated_at`, `weight`, and `raw_excerpt` as optional fields.
+6. Prune reads each topic with the topic name as the query, and keeps the records whose topic is equal. It compares the number of records with the count from `icm_memory_list_topics`, and prints how many it did not read. Prune is safe with a partial read, because it judges each record alone.
+7. New flag `--all-projects`, which reads with an empty project filter.
+8. Before the first delete, prune writes the records to a file in `<state_dir>/memory-backups/`. When the write fails, it stops. `llmenv memory consolidate --restore` reads the same format.
+9. `--dry-run` prints the topic, importance, age, weight, and first 80 characters of each record that a real run deletes.
+
+`memory diff` leaves out a topic that ICM returned in part, because a missing record would read as removed.
+The consolidation at session end sent the same blank query, so it gets the project name as its query.
 
 When ICM has a list call (#4622), prune and merge use it in place of the ranked read.
 
