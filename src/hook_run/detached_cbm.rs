@@ -118,7 +118,7 @@ fn run_cbm_index_with(
         job_lock::note_busy(&lock, checkpoint::JobKind::CbmIndex);
         return Ok(());
     };
-    if !checkpoint_path.exists() {
+    if job_lock::finished(checkpoint_path) {
         tracing::info!(
             checkpoint = %checkpoint_path.display(),
             "the index job of this project already finished, so this job stops"
