@@ -117,7 +117,7 @@ impl CorruptJobs {
     /// Remove a job file that cannot be read, and count it. Its record is lost. Returns whether the
     /// file is gone.
     #[must_use]
-    pub(super) fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
+    fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
         let example = path.display().to_string();
         match checkpoint::complete(path) {
             Ok(()) => {
