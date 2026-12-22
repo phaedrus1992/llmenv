@@ -4,9 +4,18 @@ use std::collections::{HashSet, VecDeque};
 
 use super::super::corrupt::CorruptJobs;
 use super::super::tests::queue_at_with_id;
-use super::{Drained, Run};
+use super::{Drained, NotLocked, Run, why_not_locked};
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::hook_run::job_lock;
+
+#[test]
+fn a_job_file_that_cannot_be_checked_is_not_reported_as_held() {
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+
+    assert!(matches!(why_not_locked(Ok(false)), NotLocked::Finished));
+    assert!(matches!(why_not_locked(Ok(true)), NotLocked::Held));
+    assert!(matches!(why_not_locked(Err(denied)), NotLocked::Unknown(_)));
+}
 
 #[test]
 fn the_record_gets_the_attempts_that_a_record_child_wrote_before_the_lock() {
@@ -35,4 +44,35 @@ fn the_record_gets_the_attempts_that_a_record_child_wrote_before_the_lock() {
     assert!(run.send(&job, held).is_ok());
 
     assert_eq!(sent, Some(2));
+}
+
+#[test]
+fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-2");
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    // The file changed after the first read of the run, and it does not parse now.
+    std::fs::write(&job, "not json").unwrap();
+    let mut recorded = false;
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| {
+        recorded = true;
+        Ok(())
+    };
+    let mut run = Run {
+        state_dir: dir.path(),
+        record: &mut record,
+        queue: VecDeque::new(),
+        seen: HashSet::new(),
+        dropped: checkpoint::DroppedJobs::new(),
+        corrupt: CorruptJobs::new(),
+        done: Drained::default(),
+    };
+
+    assert!(run.send(&job, held).is_ok());
+
+    assert_eq!(run.done.unreadable, 1);
+    assert!(!job.exists());
+    assert!(!recorded);
 }

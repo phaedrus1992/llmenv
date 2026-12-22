@@ -287,10 +287,7 @@ fn a_job_file_that_another_process_removed_is_not_counted_as_unreadable() {
     let dir = tempfile::tempdir().unwrap();
     let mut corrupt = CorruptJobs::new();
 
-    corrupt.settle(
-        &dir.path().join("gone.json"),
-        "the listing could not read it",
-    );
+    corrupt.settle(&dir.path().join("gone.json"));
 
     assert_eq!(
         (

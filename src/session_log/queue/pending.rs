@@ -25,7 +25,8 @@ pub(super) struct Scan {
     pub(super) kept: usize,
 }
 
-/// [`pending_records`], with the counts of the job files that cannot be read.
+/// [`pending_records`], with the counts of the job files that cannot be read. It also removes a
+/// job file with bad content, so a caller holds the drain lock, or accepts that removal.
 pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
     let dir = checkpoint::dir_path(state_dir);
     let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
@@ -46,10 +47,10 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             }
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.
-            Entry::Unreadable(path, _reason) if is_absent(&path) => {}
-            Entry::Unreadable(path, reason) => {
+            Entry::Unreadable(path, _) if is_absent(&path) => {}
+            Entry::Unreadable(path, _) => {
                 // The counts of `corrupt` hold the fate of the file.
-                corrupt.settle(&path, &reason);
+                corrupt.settle(&path);
             }
         }
     }

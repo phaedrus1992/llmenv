@@ -81,17 +81,18 @@ impl CorruptJobs {
 
     /// Remove a job file that could not be read, when its content is bad. A read that failed for
     /// another reason leaves the file queued and counted, and the pass goes on, so one file that
-    /// never reads does not block the jobs behind it.
-    pub(super) fn settle(&mut self, path: &Path, reason: &str) -> FileFate {
+    /// never reads does not block the jobs behind it. The file is read again here, and the cause of
+    /// that read is the reason in the notice and the log.
+    pub(super) fn settle(&mut self, path: &Path) -> FileFate {
         match checkpoint::load(path) {
             // A checkpoint of another job kind is not a lost record of this queue.
             Err(e) if is_corrupt(&e) && is_other_kind(path) => {
-                tracing::debug!(file = %path.display(), "a checkpoint of another job kind stays");
+                tracing::warn!(file = %path.display(), "a job file of another kind cannot be read, and stays");
                 FileFate::Untouched
             }
             Err(e) if is_corrupt(&e) => {
                 // The counts and the notice of this value record whether the file is gone.
-                if self.drop_file(path, reason) {
+                if self.drop_file(path, &format!("{e:#}")) {
                     FileFate::Removed
                 } else {
                     FileFate::Stuck

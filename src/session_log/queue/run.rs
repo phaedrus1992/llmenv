@@ -176,8 +176,15 @@ impl Run<'_> {
         else {
             // The same answer means a held lock, or a job that a record child finished since the
             // listing. Only the first is a held job.
-            if !is_absent(&path) {
-                self.done.held += 1;
+            match why_not_locked(path.try_exists()) {
+                NotLocked::Finished => {}
+                NotLocked::Held => self.done.held += 1,
+                // The job file stays, so the read of the queue after the run counts it as queued.
+                NotLocked::Unknown(e) => tracing::error!(
+                    file = %path.display(),
+                    error = %e,
+                    "cannot tell if a record process holds the job, so the job stays queued"
+                ),
             }
             return Ok(Step::Next);
         };
@@ -191,7 +198,7 @@ impl Run<'_> {
     fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Step {
         let reason = format!("{error:#}");
         tracing::error!(file = %path.display(), %reason, "a queued job cannot be read");
-        match self.corrupt.settle(path, &reason) {
+        match self.corrupt.settle(path) {
             FileFate::Removed => self.done.unreadable += 1,
             FileFate::Stuck => self.done.unreadable_stuck += 1,
             FileFate::Kept => self.done.unreadable_kept += 1,
@@ -260,6 +267,26 @@ impl Run<'_> {
         release(held, path);
         self.done.recorded += 1;
         Ok(Step::Recorded)
+    }
+}
+
+/// Why the job lock was not taken.
+#[derive(Debug)]
+enum NotLocked {
+    /// The job file is gone: a record child finished the job since the listing.
+    Finished,
+    /// The job file is there, so a record process holds the lock.
+    Held,
+    /// The job file cannot be checked, so the reason is not known.
+    Unknown(std::io::Error),
+}
+
+/// The reason for a lock that was not taken, from the check of the job file.
+fn why_not_locked(exists: std::io::Result<bool>) -> NotLocked {
+    match exists {
+        Ok(false) => NotLocked::Finished,
+        Ok(true) => NotLocked::Held,
+        Err(e) => NotLocked::Unknown(e),
     }
 }
 
