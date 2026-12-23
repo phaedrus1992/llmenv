@@ -867,6 +867,9 @@ The session start sends the wake-up pack and the scope-tagged memories.
 Each prompt then recalls memories that match the prompt, the files and commands in recent tool calls, the newest tool error, and the last assistant reply, plus memories from related topics.
 A failed tool call injects memories about that error, and a new subagent gets memories that match its task.
 After a compaction or `/clear`, the state resets and the scope-tagged memories go out again.
+A message that the engine sends itself, such as a finished background task or a message from another agent or session, gets no per-prompt recall (added in v3.16.0).
+When a prompt holds your own text and such a message, the recall uses your text only.
+
 Set `adaptive_recall: false` to go back to the stateless recall, which sends the same scope-tagged memories on every prompt.
 
 `global_topics` (added in v3.13.0) sets which memories a prompt recall reads from other projects.

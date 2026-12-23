@@ -465,3 +465,36 @@ async fn a_slow_server_cannot_hold_a_turn_past_the_turn_start_budget() {
         "{notices}"
     );
 }
+
+#[tokio::test]
+async fn an_automated_message_makes_no_prompt_recall() {
+    let server = server_with(&[("\"limit\":10", "[context-p] fact")]).await;
+    let f = fixture(&server);
+    f.store.update("s1", |l| {
+        l.set_scope_sent(MAIN_AGENT);
+        l.last_turn_at = 7;
+    });
+    let turn =
+        json!({"prompt": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"});
+    let out = turn_start(&ctx(&f, &turn), vec![]).await.unwrap().text();
+    assert_eq!(out, "");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    // The next person turn must still see what failed before the notification.
+    assert_eq!(f.store.load("s1").unwrap().last_turn_at, 7);
+}
+
+#[tokio::test]
+async fn a_mixed_message_recalls_on_the_person_text_only() {
+    let server = server_with(&[("\"limit\":10", "[context-p] fact")]).await;
+    let f = fixture(&server);
+    f.store.update("s1", |l| l.set_scope_sent(MAIN_AGENT));
+    let turn = json!({"prompt": "walrus\n<task-notification>zebra</task-notification>"});
+    turn_start(&ctx(&f, &turn), vec![]).await.unwrap().text();
+    let requests = server.received_requests().await.unwrap();
+    let bodies: String = requests
+        .iter()
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .collect();
+    assert!(bodies.contains("walrus"), "{bodies}");
+    assert!(!bodies.contains("zebra"), "{bodies}");
+}
