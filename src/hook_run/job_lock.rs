@@ -71,13 +71,14 @@ pub(crate) fn of_checkpoint(
     }
 }
 
-/// The lock at `lock` for a job of `kind`, or `None` when another job holds it.
-/// The file stays after the job and holds nothing: the lock is the system lock on the open file,
-/// which the system releases when the job exits, even after a crash.
+/// The lock at `lock` for a job of `kind`, or `None` when another job holds it, or when a finished
+/// job removed or replaced the lock file after this call opened it. The lock is the system lock
+/// on the open file, which the system releases when the job exits, even after a crash. The file
+/// keeps the text of the last holder until the next holder writes its own.
 ///
 /// # Errors
-/// The lock file cannot be opened, or the system refuses the lock for a reason other than a
-/// holder.
+/// The lock file cannot be opened, the system refuses the lock for a reason other than a holder,
+/// or the lock file cannot be compared with the open file.
 pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
     let job = kind.as_str();
     let mut options = std::fs::OpenOptions::new();
