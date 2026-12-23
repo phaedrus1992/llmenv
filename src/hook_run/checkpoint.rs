@@ -212,16 +212,20 @@ pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyho
     save(path, &checkpoint)
 }
 
-/// Delete a checkpoint. A missing file is not an error: the job may have finished twice.
+/// Delete a checkpoint, and the lock file of its job. A missing file is not an error: the job may
+/// have finished twice. Every path that removes a job ends here, so no caller removes a lock file
+/// of its own.
 ///
 /// # Errors
 /// The file exists and cannot be removed.
 pub(crate) fn complete(path: &Path) -> anyhow::Result<()> {
     match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("removing checkpoint {}", path.display())),
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing checkpoint {}", path.display())),
     }
+    super::job_lock::remove_if_finished(path);
+    Ok(())
 }
 
 /// Every checkpoint under `state_dir`, oldest name first. A missing directory is empty.

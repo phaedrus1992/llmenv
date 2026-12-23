@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::corrupt::{CorruptJobs, FileFate};
+use super::corrupt::CorruptJobs;
 use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 
 /// The pending transcript records, in the order they happened. A corrupt job file is removed with
@@ -49,11 +49,8 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             // corrupt. A record child or the prune removes finished jobs at any time.
             Entry::Unreadable(path, _) if crate::hook_run::job_lock::finished(&path) => {}
             Entry::Unreadable(path, _) => {
-                // The counts of `corrupt` hold the fate of the file. A removed job leaves no
-                // lock file behind.
-                if corrupt.settle(&path) == FileFate::Removed {
-                    crate::hook_run::job_lock::remove_if_finished(&path);
-                }
+                // The counts of `corrupt` hold the fate of the file.
+                corrupt.settle(&path);
             }
         }
     }

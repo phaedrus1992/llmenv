@@ -165,9 +165,6 @@ impl Run<'_> {
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
-            if removed {
-                job_lock::remove_if_finished(&path);
-            }
             self.count_removal(removed);
             return Ok(Step::Next);
         }
@@ -202,10 +199,7 @@ impl Run<'_> {
         // read, not on the first error.
         let fate = self.corrupt.settle(path);
         match fate {
-            FileFate::Removed => {
-                job_lock::remove_if_finished(path);
-                self.done.unreadable += 1;
-            }
+            FileFate::Removed => self.done.unreadable += 1,
             FileFate::Stuck => self.done.unreadable_stuck += 1,
             FileFate::Kept => self.done.unreadable_kept += 1,
             FileFate::Untouched => {}
@@ -226,9 +220,8 @@ impl Run<'_> {
     /// between the first read and the lock, so the job is read again under the lock.
     fn send(&mut self, path: &Path, held: File) -> Result<Step, Failure> {
         let Ok(checkpoint) = checkpoint::load(path) else {
-            // The job file goes first, so the release removes the lock file with it.
             let step = self.unreadable(path);
-            release(held, path);
+            drop(held);
             return Ok(step);
         };
         let checkpoint = &checkpoint;
@@ -244,7 +237,7 @@ impl Run<'_> {
                     self.dropped
                         .drop_failed_job(path, checkpoint, "its payload cannot be read");
                 self.count_removal(removed);
-                release(held, path);
+                drop(held);
                 return Ok(Step::Next);
             }
         };
@@ -252,7 +245,7 @@ impl Run<'_> {
             return match settle_failure(path, checkpoint, failure, &mut self.dropped)? {
                 settled @ (Settled::Dropped | Settled::Stuck) => {
                     self.count_removal(matches!(settled, Settled::Dropped));
-                    release(held, path);
+                    drop(held);
                     Ok(Step::Next)
                 }
                 Settled::Quiet => {
@@ -270,7 +263,7 @@ impl Run<'_> {
             self.done.stuck += 1;
             return Ok(Step::Recorded);
         }
-        release(held, path);
+        drop(held);
         self.done.recorded += 1;
         Ok(Step::Recorded)
     }
@@ -294,12 +287,6 @@ fn why_not_locked(exists: std::io::Result<bool>) -> NotLocked {
         Ok(true) => NotLocked::Held,
         Err(e) => NotLocked::Unknown(e),
     }
-}
-
-/// Free the lock of a settled job, and remove its lock file when the job file is gone.
-fn release(held: File, path: &Path) {
-    drop(held);
-    job_lock::remove_if_finished(path);
 }
 
 #[cfg(test)]
