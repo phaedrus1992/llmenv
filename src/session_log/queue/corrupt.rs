@@ -106,6 +106,11 @@ impl CorruptJobs {
             }
             Err(e) => {
                 self.files_kept += 1;
+                tracing::error!(
+                    file = %path.display(),
+                    error = %format!("{e:#}"),
+                    "a queued job cannot be read now, and stays"
+                );
                 let example = path.display().to_string();
                 self.kept.add(
                     format!("the queued session log job {example} cannot be read now: {e:#}"),
@@ -128,6 +133,7 @@ impl CorruptJobs {
         let example = path.display().to_string();
         match checkpoint::complete(path) {
             Ok(()) => {
+                tracing::error!(file = %path.display(), reason, "a queued job file with bad content was removed");
                 self.files_removed += 1;
                 self.removed.add(
                     format!("removed the queued session log record {example}: {reason}"),
@@ -136,6 +142,12 @@ impl CorruptJobs {
                 true
             }
             Err(e) => {
+                tracing::error!(
+                    file = %path.display(),
+                    reason,
+                    error = %format!("{e:#}"),
+                    "a queued job file with bad content cannot be removed"
+                );
                 self.files_stuck += 1;
                 self.stuck.add(
                     format!(

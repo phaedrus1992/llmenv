@@ -162,7 +162,7 @@ impl Run<'_> {
             Ok(checkpoint) => checkpoint,
             // Another process finished the job after the listing.
             Err(_) if is_absent(&path) => return Ok(Step::Next),
-            Err(e) => return Ok(self.unreadable(&path, &e)),
+            Err(_) => return Ok(self.unreadable(&path)),
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
@@ -195,13 +195,10 @@ impl Run<'_> {
     /// failed read leaves the file queued and counted, and the run goes on with the jobs behind
     /// it, as the listing does. A file that cannot be removed is also counted by the read of the
     /// queue after the run.
-    fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Step {
+    fn unreadable(&mut self, path: &Path) -> Step {
+        // The settle logs its own cause, because it reads the file again and decides on that
+        // read, not on the first error.
         let fate = self.corrupt.settle(path);
-        // A file that reads now, or is of another kind, is not a read failure of this run.
-        if fate != FileFate::Untouched {
-            let reason = format!("{error:#}");
-            tracing::error!(file = %path.display(), %reason, ?fate, "a queued job cannot be read");
-        }
         match fate {
             FileFate::Removed => self.done.unreadable += 1,
             FileFate::Stuck => self.done.unreadable_stuck += 1,
@@ -225,9 +222,9 @@ impl Run<'_> {
     fn send(&mut self, path: &Path, held: File) -> Result<Step, Failure> {
         let checkpoint = &match checkpoint::load(path) {
             Ok(checkpoint) => checkpoint,
-            Err(e) => {
+            Err(_) => {
                 // The job file goes first, so the release removes the lock file with it.
-                let step = self.unreadable(path, &e);
+                let step = self.unreadable(path);
                 release(held, path);
                 return Ok(step);
             }
