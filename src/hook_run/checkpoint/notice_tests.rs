@@ -208,9 +208,10 @@ fn an_earlier_index_checkpoint_that_cannot_be_checked_is_not_taken_for_absent() 
     let _ = begin(Some(dir.path()), JobKind::CbmIndex, &inputs, None);
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    if readable {
-        return;
-    }
+    assert!(
+        !readable,
+        "this test needs a user that the folder permissions apply to, so it cannot run as root"
+    );
     let notices = notices();
     let path = earlier.display().to_string();
     assert!(
