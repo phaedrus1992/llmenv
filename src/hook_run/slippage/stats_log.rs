@@ -160,6 +160,20 @@ mod numbered_tests {
     use super::numbered;
     use std::path::PathBuf;
 
+    proptest::proptest! {
+        /// Try 0 is the base, and two different tries never give the same name.
+        #[test]
+        fn a_try_number_gives_one_name(
+            base in "[a-z./]{1,30}",
+            a in 0u32..1000,
+            b in 0u32..1000,
+        ) {
+            let base = PathBuf::from(base);
+            proptest::prop_assert_eq!(numbered(&base, 0), base.clone());
+            proptest::prop_assert_eq!(numbered(&base, a) == numbered(&base, b), a == b);
+        }
+    }
+
     #[test]
     fn the_first_try_is_the_base_and_later_tries_add_a_number() {
         let base = PathBuf::from("/state/stats.json.corrupt");
