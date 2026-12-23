@@ -658,6 +658,8 @@ The exit status is not 0 in these cases:
 - The write breaker is open and records stay queued.
 - Records stay queued for another reason: a running record process holds the job, or an event arrived after the last
   read of the queue.
+- A job stays queued because its lock file cannot be opened or checked. The drain goes on with the jobs behind it, and
+  the report prints `Jobs whose lock cannot be taken: N`. Run `llmenv doctor` to check the state folder.
 - Records are lost, because the drain removed job files that cannot be read.
 - Records are removed with no write: a record on its third failure, a job that cannot run, or a payload that cannot be
   read. The report prints `Records removed with no write: N`, and the llmenv log names each one.
