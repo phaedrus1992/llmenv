@@ -1,5 +1,7 @@
 //! The jobs that `run_locked` stops, and what it leaves behind.
 
+#![expect(clippy::unwrap_used, reason = "test code")]
+
 use super::*;
 
 fn lock_of(dir: &Path, name: &str) -> PathBuf {
