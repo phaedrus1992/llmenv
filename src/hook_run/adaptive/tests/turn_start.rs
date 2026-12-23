@@ -267,7 +267,7 @@ fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'
 static SKIP_NOTICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
-async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
+async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -296,7 +296,7 @@ async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
 }
 
 #[tokio::test]
-async fn slow_main_recalls_with_no_fanout_give_no_skip_notice() {
+async fn a_main_recall_past_the_cutoff_with_no_fanout_gives_no_skip_notice() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     crate::agent_notice::forget_containing("extra memory recall");
     let server = MockServer::start().await;
