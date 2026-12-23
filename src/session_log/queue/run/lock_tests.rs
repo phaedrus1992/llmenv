@@ -75,4 +75,8 @@ fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
     assert_eq!(run.done.unreadable, 1);
     assert!(!job.exists());
     assert!(!recorded);
+    assert!(
+        !job_lock::beside(&job).exists(),
+        "the lock file goes with the job file"
+    );
 }

@@ -226,8 +226,10 @@ impl Run<'_> {
         let checkpoint = &match checkpoint::load(path) {
             Ok(checkpoint) => checkpoint,
             Err(e) => {
+                // The job file goes first, so the release removes the lock file with it.
+                let step = self.unreadable(path, &e);
                 release(held, path);
-                return Ok(self.unreadable(path, &e));
+                return Ok(step);
             }
         };
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
