@@ -6,9 +6,11 @@ on:
   push:
     branches:
       - 'release/**'
+# Each push keeps its own run. The path filter of a run sees only its own push, so a run that a
+# later push cancels leaves its changes with no check.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
