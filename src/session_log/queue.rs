@@ -267,5 +267,8 @@ fn enter(checkpoint: &Checkpoint) -> anyhow::Result<PathBuf> {
 }
 
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod test_support;
+#[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;

@@ -1,14 +1,8 @@
 //! What `CorruptJobs::settle` does with a file that fails its first read.
 
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-
 use super::{CorruptJobs, FileFate};
 use crate::hook_run::checkpoint::{self, JobKind};
-
-fn mode(path: &Path, bits: u32) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
-}
+use crate::session_log::queue::test_support::mode;
 
 fn no_counts(jobs: &CorruptJobs) -> bool {
     jobs.files_removed == 0 && jobs.files_stuck == 0 && jobs.files_kept == 0

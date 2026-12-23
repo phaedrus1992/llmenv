@@ -30,11 +30,7 @@ pub(super) fn text(out: Vec<u8>) -> String {
     String::from_utf8(out).unwrap()
 }
 
-/// Set the permission bits of a file or a folder.
-pub(super) fn mode(path: &Path, bits: u32) {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
-}
+pub(super) use crate::session_log::queue::test_support::mode;
 
 /// A report over a buffer, and the text it holds when the closure ends.
 pub(super) fn with_report(act: impl FnOnce(&mut super::Report<'_>)) -> String {
