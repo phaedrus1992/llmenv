@@ -704,7 +704,7 @@ jobs:
           }
 
           # cargo and npm read config from the tree, and that config can name a program to run.
-          # True when the merge brings no change to such a file, compared with $1, the target ref.
+          # True when each such file in HEAD equals the copy of $1, the target ref.
           tool_config_matches() {
             local changed
             changed="$(git diff --name-only "$1" HEAD -- .cargo rust-toolchain rust-toolchain.toml \
@@ -740,7 +740,7 @@ jobs:
             tool_config_matches "$trusted" || rc=$?
             if [[ "$rc" -eq 1 ]]; then
               # The checks on the pull request still find a stale lockfile.
-              echo "::warning::the merge changes the cargo or npm config, so no lockfile is refreshed here"
+              echo "::warning::the cargo or npm config differs from the target, so no lockfile is refreshed here"
               return 0
             elif [[ "$rc" -ne 0 ]]; then
               return 1
@@ -753,7 +753,7 @@ jobs:
                 echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
                 return 1
               fi
-              if ! cargo metadata --locked --format-version 1 >/dev/null; then
+              if ! cargo metadata --locked --format-version 1 2>&1 >/dev/null | sed -e 's/::/  /g'; then
                 echo "::error::Cargo.lock: the locked check still fails after the update" >&2
                 return 1
               fi

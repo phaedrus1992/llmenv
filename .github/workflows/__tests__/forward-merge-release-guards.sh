@@ -3562,13 +3562,13 @@ refresh_run() {
 $(workflow_function regenerate_attribution)
 $(workflow_function tool_config_matches)
 $(workflow_function refresh_stale_lockfiles)
-refresh_stale_lockfiles $before trusted" 2>&1
+if ! refresh_stale_lockfiles $before trusted; then exit 1; fi" 2>&1
   )
 }
 
 test_4602_stale_lockfile_is_regenerated() {
   local repo out subject
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   out=$(STALE=101 refresh_run "$repo" Cargo.toml) || {
     printf '  out: %s\n' "$out" >&2; return 1
@@ -3583,7 +3583,7 @@ test_4602_stale_lockfile_is_regenerated() {
 
 test_4602_fresh_lockfile_adds_no_commit() {
   local repo subject
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   STALE=0 refresh_run "$repo" Cargo.toml >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
@@ -3593,7 +3593,7 @@ test_4602_fresh_lockfile_adds_no_commit() {
 
 test_4602_no_manifest_change_skips_the_check() {
   local repo subject
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   STALE=101 refresh_run "$repo" notes.md >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
@@ -3611,7 +3611,7 @@ run_test "Issue #4602: a merge with no manifest change skips the check" \
 # The generator of the merged tree must not run while the job holds the App token.
 test_4602_generator_of_the_source_is_not_run() {
   local repo out
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   printf '#!/usr/bin/env bash\necho from-source >THIRD-PARTY-LICENSES.md\n' >"$repo/scripts/gen-attribution.sh"
   git -C "$repo" add scripts
@@ -3628,7 +3628,7 @@ test_4602_generator_of_the_source_is_not_run() {
 
 test_4602_failed_update_makes_no_commit() {
   local repo subject
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   if STALE=101 UPDATE_FAILS=1 refresh_run "$repo" Cargo.toml >/dev/null; then
     return 1
@@ -3640,7 +3640,7 @@ test_4602_failed_update_makes_no_commit() {
 
 test_4602_changed_cargo_config_skips_the_refresh() {
   local repo out subject
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   refresh_fixture "$repo"
   mkdir -p "$repo/.cargo"
   printf '[build]\n' >"$repo/.cargo/config.toml"
@@ -3665,7 +3665,7 @@ npm_fixture() {
 
 test_4602_npm_lock_is_refreshed() {
   local repo lock
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   npm_fixture "$repo" 'echo new >package-lock.json'
   refresh_run "$repo" website/package.json >/dev/null || return 1
   lock=$(git -C "$repo" show HEAD:website/package-lock.json)
@@ -3675,7 +3675,7 @@ test_4602_npm_lock_is_refreshed() {
 
 test_4602_failed_npm_halts() {
   local repo rc=0
-  repo=$(mktemp -d)
+  repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   npm_fixture "$repo" 'exit 1'
   refresh_run "$repo" website/package.json >/dev/null || rc=$?
   trash "$repo" 2>/dev/null || true
