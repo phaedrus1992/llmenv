@@ -81,6 +81,77 @@ fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
     );
 }
 
+/// A lock file that an earlier record child left beside a job.
+fn lock_beside(job: &std::path::Path) -> std::path::PathBuf {
+    let lock = job_lock::beside(job);
+    std::fs::write(&lock, "").unwrap();
+    lock
+}
+
+fn drain_all(dir: &std::path::Path) {
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    super::super::drain_with(
+        dir,
+        super::super::MAX_DRAIN_PER_RUN,
+        &mut record,
+        &mut || {},
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_job_that_cannot_run_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-3");
+    let lock = lock_beside(&job);
+    checkpoint::update(&job, |j| {
+        j.cwd = Some("/no/such/folder-for-the-drain".to_string())
+    })
+    .unwrap();
+
+    drain_all(dir.path());
+
+    assert!(!job.exists(), "the job that cannot run is removed");
+    assert!(!lock.exists(), "its lock file goes with it");
+}
+
+#[test]
+fn a_job_file_with_bad_content_leaves_no_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-4");
+    let lock = lock_beside(&job);
+    // The file read well at the listing, and it does not parse when the run reads it.
+    std::fs::write(&job, "not json").unwrap();
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    let mut run = Run {
+        state_dir: dir.path(),
+        record: &mut record,
+        queue: VecDeque::new(),
+        seen: HashSet::new(),
+        dropped: checkpoint::DroppedJobs::new(),
+        corrupt: CorruptJobs::new(),
+        done: Drained::default(),
+    };
+
+    run.unreadable(&job);
+
+    assert!(!job.exists(), "the bad job file is removed");
+    assert!(!lock.exists(), "its lock file goes with it");
+}
+
+#[test]
+fn the_listing_of_the_queue_removes_the_lock_file_of_a_bad_job_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-5");
+    let lock = lock_beside(&job);
+    std::fs::write(&job, "not json").unwrap();
+
+    let scan = super::super::pending::pending_counted(dir.path()).unwrap();
+
+    assert_eq!(scan.removed, 1);
+    assert!(!job.exists() && !lock.exists());
+}
+
 #[test]
 fn the_log_gives_the_cause_of_the_read_that_decided() {
     let dir = tempfile::tempdir().unwrap();

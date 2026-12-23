@@ -166,6 +166,9 @@ impl Run<'_> {
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
             let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
+            if removed {
+                job_lock::remove_if_finished(&path);
+            }
             self.count_removal(removed);
             return Ok(Step::Next);
         }
@@ -200,7 +203,10 @@ impl Run<'_> {
         // read, not on the first error.
         let fate = self.corrupt.settle(path);
         match fate {
-            FileFate::Removed => self.done.unreadable += 1,
+            FileFate::Removed => {
+                job_lock::remove_if_finished(path);
+                self.done.unreadable += 1;
+            }
             FileFate::Stuck => self.done.unreadable_stuck += 1,
             FileFate::Kept => self.done.unreadable_kept += 1,
             FileFate::Untouched => {}
