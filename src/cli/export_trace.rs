@@ -213,10 +213,17 @@ pub(crate) fn run_export_core(
         Ok(dir) => {
             vars.insert(crate::adapter::temp_dir::SHARED_VAR.to_owned(), dir);
         }
-        Err(e) => crate::agent_notice::record_logged(format!(
-            "llmenv: LLMENV_TMPDIR is not set, because its folder is not usable ({e:#}). \
-             Fix: check the owner and the mode of the state folder."
-        )),
+        Err(e) => {
+            // Empty, not absent: the shell hook would else export again on every prompt.
+            vars.insert(
+                crate::adapter::temp_dir::SHARED_VAR.to_owned(),
+                String::new(),
+            );
+            crate::agent_notice::record_logged(format!(
+                "llmenv: LLMENV_TMPDIR is empty, because its folder is not usable ({e:#}). \
+                 Fix: check the owner and the mode of the state folder."
+            ));
+        }
     }
 
     let bundle_list = firing
@@ -227,9 +234,13 @@ pub(crate) fn run_export_core(
     print_exports(&vars, explain.then_some(bundle_list.as_str()))?;
     // #4260: unset the values that an earlier llmenv exported. A shell of an engine has them on
     // purpose, so it keeps them.
-    let in_engine = ["CLAUDECODE", "OPENCODE_TERMINAL"]
-        .iter()
-        .any(|marker| std::env::var_os(marker).is_some());
+    let in_engine = [
+        crate::adapter::temp_dir::ENGINE_MARKER,
+        "CLAUDECODE",
+        "OPENCODE_TERMINAL",
+    ]
+    .iter()
+    .any(|marker| std::env::var_os(marker).is_some());
     let stale = if in_engine {
         Vec::new()
     } else {

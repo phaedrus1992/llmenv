@@ -10,12 +10,14 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
 /// The variable that names the shared temp folder in the shell of the user.
 pub(crate) const SHARED_VAR: &str = "LLMENV_TMPDIR";
+/// llmenv puts this into the temp variables of each engine, so `export` knows an engine shell.
+pub(crate) const ENGINE_MARKER: &str = "LLMENV_ENGINE_TMP";
 /// The variables that programs read to find their temp folder.
 const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 
@@ -28,10 +30,27 @@ const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 /// The state folder cannot be found.
 pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
     let state = crate::paths::state_dir()?;
-    if is_engine_state(&state) {
-        return Ok(crate::paths::default_state_dir()?.join("tmp"));
+    if !is_engine_state(&state) {
+        return Ok(state.join("tmp"));
     }
-    Ok(state.join("tmp"))
+    // The first export recorded the folder, which keeps a custom state folder of the user.
+    if let Some(named) = std::env::var_os(SHARED_VAR).filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(named));
+    }
+    Ok(crate::paths::default_state_dir()?.join("tmp"))
+}
+
+/// The temp folders that a sweep of `state_dir` covers: its own `tmp`, and the shared folder when
+/// `state_dir` is the folder of one engine.
+pub(crate) fn sweep_dirs(state_dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut dirs = vec![state_dir.join("tmp")];
+    if is_engine_state(state_dir) {
+        let shared = shared_dir()?;
+        if !dirs.contains(&shared) {
+            dirs.push(shared);
+        }
+    }
+    Ok(dirs)
 }
 
 /// Whether `dir` is `<cache>/<engine>/state`, which `export` gives as `LLMENV_STATE_DIR`.
@@ -39,30 +58,38 @@ fn is_engine_state(dir: &Path) -> bool {
     let engine = dir.parent().and_then(Path::file_name);
     dir.ends_with("state")
         && engine.is_some_and(|name| {
-            ["claude-code", "opencode", "crush"]
+            crate::adapter::registered_adapters()
                 .iter()
-                .any(|e| name == *e)
+                .any(|a| name == a.name())
         })
 }
 
 /// The variables of the config of an engine: [`TEMP_VARS`] and [`SHARED_VAR`], all set to the
-/// shared folder, which this creates. A temp variable that `bundle_env` sets keeps its value.
-///
-/// # Errors
-/// The folder cannot be found or created, or its path is not valid UTF-8.
-pub(crate) fn engine_env(
-    bundle_env: &BTreeMap<String, String>,
-) -> anyhow::Result<BTreeMap<String, String>> {
-    let dir = create(&shared_dir()?)?;
+/// shared folder, which this creates, and [`ENGINE_MARKER`]. A temp variable that `bundle_env`
+/// sets keeps its value. A folder that cannot be used leaves only the values of the bundle, so the
+/// rest of the engine config still renders.
+pub(crate) fn engine_env(bundle_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let dir = shared_dir()
+        .and_then(|dir| create(&dir))
+        .map_err(|e| {
+            crate::agent_notice::record_logged(format!(
+                "llmenv: the engine config has no llmenv temp folder, because the folder is not \
+                 usable ({e:#}). Fix: check the owner and the mode of the state folder."
+            ));
+        })
+        .ok();
     let mut env: BTreeMap<String, String> = TEMP_VARS
         .into_iter()
-        .map(|name| {
-            let value = bundle_env.get(name).unwrap_or(&dir);
-            (name.to_owned(), value.clone())
+        .filter_map(|name| {
+            let value = bundle_env.get(name).or(dir.as_ref())?;
+            Some((name.to_owned(), value.clone()))
         })
         .collect();
-    env.insert(SHARED_VAR.to_owned(), dir);
-    Ok(env)
+    if let Some(dir) = dir {
+        env.insert(SHARED_VAR.to_owned(), dir);
+        env.insert(ENGINE_MARKER.to_owned(), "1".to_owned());
+    }
+    env
 }
 
 /// The temp variables that a bundle sets itself.
@@ -82,10 +109,6 @@ pub(crate) fn bundle_temp_vars(
 pub(crate) fn create(dir: &Path) -> anyhow::Result<String> {
     crate::paths::create_dir_owner_only(dir)
         .with_context(|| format!("cannot create the temp folder {}", dir.display()))?;
-    text(dir)
-}
-
-fn text(dir: &Path) -> anyhow::Result<String> {
     dir.to_str()
         .map(str::to_owned)
         .ok_or_else(|| anyhow::anyhow!("the temp folder is not valid UTF-8: {}", dir.display()))
@@ -113,12 +136,8 @@ fn is_llmenv_temp(value: &Path, shared: &Path, cache_root: &Path) -> bool {
     let Ok(rest) = value.strip_prefix(cache_root) else {
         return false;
     };
-    let parts: Vec<Component<'_>> = rest.components().collect();
-    matches!(
-        parts.as_slice(),
-        [Component::Normal(_), state, tmp]
-            if state.as_os_str() == "state" && tmp.as_os_str() == "tmp"
-    )
+    rest.components().count() == 3
+        && rest.components().skip(1).collect::<PathBuf>() == Path::new("state/tmp")
 }
 
 #[cfg(test)]
@@ -205,7 +224,7 @@ mod tests {
         let bundle = [("TMPDIR", "/mine"), ("LLMENV_TMPDIR", "/other")]
             .map(|(k, v)| (k.to_owned(), v.to_owned()))
             .into();
-        let env = engine_env(&bundle).unwrap();
+        let env = engine_env(&bundle);
         assert_eq!(env["TMPDIR"], "/mine");
         assert_eq!(env["TMP"], env["LLMENV_TMPDIR"]);
         assert_ne!(env["LLMENV_TMPDIR"], "/other");

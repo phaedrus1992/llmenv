@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 function tempEnv() {
   const dir = process.env.LLMENV_TMPDIR;
   // A temp variable that a bundle sets is in the hook table, and it wins.
-  return { ...(dir ? { TMPDIR: dir, TMP: dir, TEMP: dir } : {}), ...TABLE.env };
+  return { ...(dir ? { TMPDIR: dir, TMP: dir, TEMP: dir, LLMENV_ENGINE_TMP: "1" } : {}), ...TABLE.env };
 }
 
 const TABLE_URL = new URL("./llmenv-hooks.json", import.meta.url);

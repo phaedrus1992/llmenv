@@ -236,20 +236,22 @@ fn sweep_state_tmp(
     out: GcOutput<'_>,
 ) -> usize {
     let swept = in_use.map_err(str::to_string).and_then(|in_use| {
-        tmp_sweep::sweep(
-            &state_dir.join("tmp"),
-            cutoff.rule(),
-            in_use,
-            out.dry_run,
-            cutoff.now,
-        )
-        .map_err(|e| format!("{e:#}"))
+        let dirs = crate::adapter::temp_dir::sweep_dirs(state_dir).map_err(|e| format!("{e:#}"))?;
+        dirs.iter()
+            .map(|dir| {
+                tmp_sweep::sweep(dir, cutoff.rule(), in_use, out.dry_run, cutoff.now)
+                    .map_err(|e| format!("{e:#}"))
+            })
+            .collect::<Result<Vec<_>, _>>()
     });
     match swept {
-        Ok(report) => {
-            out.report(" for state/tmp", &report);
-            report.failed.len()
-        }
+        Ok(reports) => reports
+            .iter()
+            .map(|report| {
+                out.report(" for state/tmp", report);
+                report.failed.len()
+            })
+            .sum(),
         Err(e) => {
             eprintln!("{} GC of state/tmp skipped: {e}", out.warn);
             1

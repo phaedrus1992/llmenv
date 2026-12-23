@@ -17,21 +17,11 @@ pub(super) struct EnvMerge {
 impl EnvMerge {
     /// Take `env` out of the fresh `settings`, and read the names of the last render.
     pub(super) fn prepare(out: &Path, settings: &mut Value) -> Self {
-        let rendered = match settings.as_object_mut().and_then(|s| s.remove("env")) {
-            Some(Value::Object(env)) => env,
-            Some(other) => {
-                tracing::warn!(
-                    "llmenv: the rendered `env` is not an object, so it is left out: {other}"
-                );
-                Map::new()
-            }
-            None => Map::new(),
-        };
-        // An absent or unreadable record removes nothing.
-        let previous = std::fs::read(out.join(SIDECAR_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        let rendered = settings
+            .as_object_mut()
+            .map(|settings| take_env(settings, "the rendered settings"))
             .unwrap_or_default();
+        let previous = read_names(&out.join(SIDECAR_FILE));
         Self { rendered, previous }
     }
 
@@ -40,16 +30,7 @@ impl EnvMerge {
         let Some(settings) = settings.as_object_mut() else {
             return;
         };
-        let mut env = match settings.remove("env") {
-            Some(Value::Object(env)) => env,
-            Some(other) => {
-                tracing::warn!(
-                    "llmenv: `env` in settings.json is not an object, so llmenv replaces it: {other}"
-                );
-                Map::new()
-            }
-            None => Map::new(),
-        };
+        let mut env = take_env(settings, "settings.json");
         for name in &self.previous {
             env.remove(name);
         }
@@ -77,6 +58,45 @@ impl EnvMerge {
             );
         }
     }
+}
+
+/// Take the `env` object out of `settings`. A value that is not an object is dropped, and the log
+/// names its type only, because an `env` value can hold a secret.
+fn take_env(settings: &mut Map<String, Value>, place: &str) -> Map<String, Value> {
+    match settings.remove("env") {
+        Some(Value::Object(env)) => env,
+        Some(other) => {
+            let kind = match other {
+                Value::String(_) => "a string",
+                Value::Array(_) => "an array",
+                Value::Number(_) => "a number",
+                Value::Bool(_) => "a boolean",
+                _ => "not an object",
+            };
+            tracing::warn!("llmenv: `env` in {place} is {kind}, so llmenv replaces it");
+            Map::new()
+        }
+        None => Map::new(),
+    }
+}
+
+/// The names of the last render. An absent record is normal. A record that cannot be read is
+/// reported, because no dropped name can then be removed.
+fn read_names(path: &Path) -> Vec<String> {
+    let problem = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(names) => return names,
+            Err(e) => e.to_string(),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => e.to_string(),
+    };
+    crate::agent_notice::record_logged(format!(
+        "llmenv: cannot read the env record {}: {problem}. Fix: remove stale `env` names from \
+         settings.json by hand.",
+        path.display()
+    ));
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -120,7 +140,42 @@ mod tests {
         assert_eq!(disk, json!({"env": {"A": "a"}}));
     }
 
+    #[test]
+    fn a_record_that_cannot_be_read_removes_nothing() {
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(out.path().join(super::SIDECAR_FILE), "not json").unwrap();
+        let mut disk = json!({"env": {"OLD": "1"}});
+        render(out.path(), json!({"env": {"A": "a"}}), &mut disk);
+        assert_eq!(disk, json!({"env": {"OLD": "1", "A": "a"}}));
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_written_does_not_stop_the_render() {
+        let out = tempfile::tempdir().unwrap();
+        std::fs::create_dir(out.path().join(super::SIDECAR_FILE)).unwrap();
+        let mut disk = json!({});
+        render(out.path(), json!({"env": {"A": "a"}}), &mut disk);
+        assert_eq!(disk, json!({"env": {"A": "a"}}));
+    }
+
     proptest! {
+        #[test]
+        fn only_the_names_of_the_last_render_stay(
+            renders in prop::collection::vec(
+                prop::collection::btree_map("[A-Z]{1,2}", "[a-z]{0,3}", 0..4),
+                1..5,
+            ),
+        ) {
+            let out = tempfile::tempdir().unwrap();
+            let mut disk = json!({});
+            for rendered in &renders {
+                render(out.path(), json!({"env": rendered}), &mut disk);
+            }
+            let got: BTreeMap<String, String> =
+                serde_json::from_value(disk.get("env").cloned().unwrap_or_else(|| json!({}))).unwrap();
+            prop_assert_eq!(Some(&got), renders.last());
+        }
+
         #[test]
         fn every_user_name_stays_and_every_rendered_name_wins(
             user in prop::collection::btree_map("[A-Z]{1,3}", "[a-z]{0,3}", 0..5),

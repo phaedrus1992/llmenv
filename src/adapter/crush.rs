@@ -372,7 +372,7 @@ mod tests {
         );
         assert_eq!(
             doc,
-            serde_json::json!({ "env": { "LLMENV_TMPDIR": tmp_dir, "TEMP": tmp_dir, "TMP": tmp_dir, "TMPDIR": tmp_dir }, "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
+            serde_json::json!({ "env": { "LLMENV_ENGINE_TMP": "1", "LLMENV_TMPDIR": tmp_dir, "TEMP": tmp_dir, "TMP": tmp_dir, "TMPDIR": tmp_dir }, "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
         );
     }
 

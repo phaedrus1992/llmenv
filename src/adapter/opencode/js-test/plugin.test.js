@@ -206,7 +206,7 @@ describe("temp folder", () => {
   }
 
   it("gives each shell the llmenv temp folder", async () => {
-    expect(await shellEnv("/s/tmp")).toEqual({ TERM: "xterm", TMPDIR: "/s/tmp", TMP: "/s/tmp", TEMP: "/s/tmp" });
+    expect(await shellEnv("/s/tmp")).toEqual({ TERM: "xterm", TMPDIR: "/s/tmp", TMP: "/s/tmp", TEMP: "/s/tmp", LLMENV_ENGINE_TMP: "1" });
   });
 
   it("leaves the shell environment alone when llmenv names no folder", async () => {
@@ -236,7 +236,7 @@ describe("temp folder of hooks and bundles", () => {
     await plugin.setup(ctx);
     const event = { env: {} };
     await handlers["shell.create.before"](event);
-    expect(event.env).toEqual({ TMPDIR: "/bundle", TMP: "/s/tmp", TEMP: "/s/tmp" });
+    expect(event.env).toEqual({ TMPDIR: "/bundle", TMP: "/s/tmp", TEMP: "/s/tmp", LLMENV_ENGINE_TMP: "1" });
     vi.unstubAllEnvs();
   });
 

@@ -22,7 +22,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 /// The literal already-active guard line `emit_hook_guards` emits.
-const ALREADY_ACTIVE_GUARD: &str = "[[ -n \"$LLMENV_STATE_DIR\" && -n \"$LLMENV_TMPDIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return";
+const ALREADY_ACTIVE_GUARD: &str = "[[ -n \"$LLMENV_STATE_DIR\" && -n \"${LLMENV_TMPDIR+x}\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return";
 
 /// The non-interactive guard must appear inside the zsh hook function.
 #[test]

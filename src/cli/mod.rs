@@ -2604,7 +2604,7 @@ fn emit_hook_guards() {
     // nothing to compare, so it stays on the fast path. A shell with no `$LLMENV_TMPDIR` comes
     // from an earlier llmenv, so it exports one time and gets its temp variables unset (#4260).
     println!(
-        "  [[ -n \"$LLMENV_STATE_DIR\" && -n \"$LLMENV_TMPDIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
+        "  [[ -n \"$LLMENV_STATE_DIR\" && -n \"${{LLMENV_TMPDIR+x}}\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
     );
 }
 

@@ -20,6 +20,9 @@ fn llmenv(dir: &Path, args: &[&str], temp_vars: &[(&str, &str)]) -> String {
         // The tests can run inside an engine, which changes what `export` unsets.
         .env_remove("CLAUDECODE")
         .env_remove("OPENCODE_TERMINAL")
+        .env_remove("LLMENV_ENGINE_TMP")
+        .env_remove("LLMENV_TMPDIR")
+        .env("LLMENV_STATE_DIR", dir)
         .envs(temp_vars.iter().copied())
         .current_dir(dir)
         .args(args)
@@ -115,17 +118,53 @@ fn a_render_removes_the_env_name_that_the_config_dropped() {
 /// #4260: `export` in a shell of an engine keeps the temp variables that the engine set.
 #[test]
 fn export_in_an_engine_shell_unsets_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let shared = dir.path().join("tmp");
-    let out = llmenv(
-        dir.path(),
-        &["export"],
-        &[("CLAUDECODE", "1"), ("TMPDIR", shared.to_str().unwrap())],
-    );
-    assert!(!out.contains("unset "), "{out}");
+    for marker in ["CLAUDECODE", "OPENCODE_TERMINAL", "LLMENV_ENGINE_TMP"] {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("tmp");
+        let out = llmenv(
+            dir.path(),
+            &["export"],
+            &[(marker, "1"), ("TMPDIR", shared.to_str().unwrap())],
+        );
+        assert!(!out.contains("unset "), "{marker}: {out}");
+    }
 }
 
-/// #1379 and #4260: the state folder of one engine does not move the shared folder.
+/// An export in a shell of one engine names the shared folder, and `clean` sweeps that folder.
+#[test]
+fn the_state_folder_of_an_engine_does_not_move_the_shared_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join(".cache/llmenv/claude-code/state");
+    std::fs::create_dir_all(&engine).unwrap();
+    let engine_var = [("LLMENV_STATE_DIR", engine.to_str().unwrap())];
+    let out = llmenv(dir.path(), &["export"], &engine_var);
+    let shared = dir.path().join(".local/state/llmenv/tmp");
+    let line = format!("export LLMENV_TMPDIR='{}'", shared.display());
+    assert!(out.lines().any(|l| l == line), "{out}");
+
+    let entry = shared.join("scratch");
+    std::fs::write(&entry, "x").unwrap();
+    // `clean` rejects a zero age.
+    std::thread::sleep(Duration::from_secs(2));
+    llmenv(
+        dir.path(),
+        &["clean", "--tmp-older-than", "1s"],
+        &engine_var,
+    );
+    assert!(!entry.exists(), "clean did not sweep the shared folder");
+}
+
+/// A temp folder that cannot be used costs the shell only that variable.
+#[test]
+fn export_prints_the_other_variables_when_the_temp_folder_is_not_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tmp"), "a file where the folder goes").unwrap();
+    let out = llmenv(dir.path(), &["export"], &[]);
+    assert!(out.contains("export LLMENV_TMPDIR=''"), "{out}");
+    assert!(out.contains("export LLMENV_ACTIVE_TAGS="), "{out}");
+}
+
+/// #1379: a render creates the folder that it writes into `settings.json`.
 #[test]
 fn a_render_writes_the_folder_into_settings_and_creates_it() {
     let out = tempfile::tempdir().unwrap();

@@ -1048,7 +1048,7 @@ fn generate_settings_json(out: &Path, manifest: &MergedManifest) -> anyhow::Resu
     settings_permissions::insert_permission_settings(&mut settings, out, manifest);
     insert_scalar_settings(&mut settings, manifest);
     // #4260: Claude Code and what it starts use the llmenv temp folder.
-    let temp_env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env)?;
+    let temp_env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env);
     settings.insert("env".into(), json!(temp_env));
     // Plugins (#59): the marketplaces and the enabled plugins. llmenv owns the clone of each
     // marketplace in its cache, so Claude Code reads that checkout through a `directory` source.
