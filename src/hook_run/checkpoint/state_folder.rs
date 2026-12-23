@@ -10,12 +10,6 @@ use std::path::{Path, PathBuf};
 /// # Errors
 /// The working folder cannot be read, so the path cannot be made absolute.
 fn absolute(dir: &Path) -> anyhow::Result<PathBuf> {
-    if dir.as_os_str().is_empty() {
-        anyhow::bail!(
-            "the state folder is an empty path. Fix: set LLMENV_STATE_DIR to an absolute path, or \
-             unset it."
-        );
-    }
     std::path::absolute(dir).map_err(|e| {
         anyhow::anyhow!(
             "cannot make the state folder {} absolute: {e}. Fix: set LLMENV_STATE_DIR to an \
@@ -191,14 +185,13 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_path_gives_an_error_that_says_so() {
-        let error = absolute(Path::new("")).unwrap_err().to_string();
+    fn an_empty_value_that_the_caller_set_is_not_set() {
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env("LLMENV_STATE_DIR", "");
 
-        assert!(
-            error.contains("the state folder is an empty path"),
-            "{error}"
-        );
-        assert!(error.contains("Fix:"), "{error}");
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        assert_eq!(pinned(&cmd), Some(PathBuf::from("/the/parent/folder")));
     }
 
     #[test]
