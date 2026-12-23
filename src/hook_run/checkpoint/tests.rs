@@ -1,19 +1,6 @@
 use super::*;
 use proptest::prelude::*;
 
-#[test]
-fn completing_a_job_removes_the_lock_file_of_the_job() {
-    let dir = tempfile::tempdir().unwrap();
-    let job = dir.path().join("session-log-record-abc.json");
-    std::fs::write(&job, "{}").unwrap();
-    let lock = crate::hook_run::job_lock::beside(&job);
-    std::fs::write(&lock, "").unwrap();
-
-    complete(&job).unwrap();
-
-    assert!(!job.exists() && !lock.exists());
-}
-
 pub(super) fn cp(kind: JobKind, n: u32) -> Checkpoint {
     Checkpoint::new(kind, serde_json::json!({ "n": n }), Some("sess"))
 }
@@ -374,6 +361,7 @@ proptest! {
 }
 
 #[expect(clippy::unwrap_used, reason = "test code")]
+mod persistence;
 mod truncation;
 
 // #4446: the grace period is over only when the job is more than one day old.
