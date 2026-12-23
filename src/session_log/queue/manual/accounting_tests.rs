@@ -209,13 +209,18 @@ fn a_drain_with_nothing_left_has_no_error() {
 }
 
 #[test]
-fn records_removed_with_no_write_are_not_work_left() {
+fn records_removed_with_no_write_are_an_error() {
     let done = Drained {
         recorded: 3,
         removed: 2,
         ..Drained::default()
     };
-    assert!(leftover(&done, Files::default(), 0).is_none());
+    let text = message(leftover(&done, Files::default(), 0));
+    assert!(
+        text.contains("2 records are removed with no write"),
+        "{text}"
+    );
+    assert!(text.contains("Fix:"), "{text}");
 }
 
 #[test]

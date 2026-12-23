@@ -346,7 +346,7 @@ fn a_job_that_fails_for_the_third_time_is_removed_and_the_drain_goes_on() {
     let mut calls = 0;
     let mut out = Vec::new();
 
-    run_on_demand_with(
+    let error = run_on_demand_with(
         dir.path(),
         &mut out,
         &mut |_checkpoint, _payload| {
@@ -359,11 +359,16 @@ fn a_job_that_fails_for_the_third_time_is_removed_and_the_drain_goes_on() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     let out = text(out);
     assert!(out.contains("Queue empty. Records written: 1."), "{out}");
     assert!(out.contains("Records removed with no write: 1."), "{out}");
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("1 record is removed with no write"),
+        "{error}"
+    );
 }
 
 #[test]

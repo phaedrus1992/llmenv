@@ -42,7 +42,8 @@ fn part(n: usize, one: &str, many: &str) -> Option<String> {
 }
 
 /// The error for a drain that ends with no failure and still leaves work: records that stay
-/// queued, records that are lost, or job files that cannot be read or removed. A script that checks
+/// queued, records that are lost or removed with no write, or job files that cannot be read or
+/// removed. A script that checks
 /// the exit status then does not take the drain for a finished one. `None` when nothing is left.
 ///
 /// `files` counts the job files that cannot be read. `left` is the count of jobs in the queue
@@ -61,6 +62,11 @@ pub(super) fn leftover(done: &Drained, files: Files, left: usize) -> Option<anyh
         )
         .map(|text| format!("{because}{text}")),
         part(files.lost, "record is lost", "records are lost"),
+        part(
+            done.removed,
+            "record is removed with no write",
+            "records are removed with no write",
+        ),
         part(
             files.kept,
             "job file cannot be read",

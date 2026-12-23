@@ -659,13 +659,11 @@ The exit status is not 0 in these cases:
 - Records stay queued for another reason: a running record process holds the job, or an event arrived after the last
   read of the queue.
 - Records are lost, because the drain removed job files that cannot be read.
+- Records are removed with no write: a record on its third failure, a job that cannot run, or a payload that cannot be
+  read. The report prints `Records removed with no write: N`, and the llmenv log names each one.
 - Job files cannot be read now, and stay queued.
 - Job files cannot be removed, whether the record was written or not.
 - The command cannot count the queue after the drain, or cannot write its report to stdout.
-
-A record that the drain removes with no write does not change the exit status.
-This covers a record on its third failure, a job that cannot run, and a payload that cannot be read.
-The report prints `Records removed with no write: N`, and the llmenv log names each one.
 
 ## `permissions`
 

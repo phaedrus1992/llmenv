@@ -193,7 +193,8 @@ proptest::proptest! {
         // is left.
         if completed {
             let files = Files { lost, stuck: scan.stuck, kept: scan.kept };
-            let work_left = left > 0 || lost > 0 || scan.stuck > 0 || scan.kept > 0;
+            let work_left =
+                left > 0 || lost > 0 || scan.stuck > 0 || scan.kept > 0 || done.removed > 0;
             let error = leftover(&done, files, left);
             proptest::prop_assert_eq!(error.is_some(), work_left);
             let text = error.map(|e| format!("{e:#}")).unwrap_or_default();
@@ -202,6 +203,12 @@ proptest::proptest! {
             proptest::prop_assert_eq!(text.contains("cannot be read"), scan.kept > 0, "{}", text);
             let unremovable = super::leftover::unremovable(&done, files);
             proptest::prop_assert_eq!(text.contains("cannot be removed"), unremovable > 0, "{}", text);
+            proptest::prop_assert_eq!(
+                text.contains("removed with no write"),
+                done.removed > 0,
+                "{}",
+                text
+            );
             proptest::prop_assert_eq!(text.contains("paused"), done.paused, "{}", text);
         }
         // With no refused record and a folder that allows removals, each fate has one outcome.

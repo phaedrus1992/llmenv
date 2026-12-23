@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Add `llmenv drain`, which records the whole queue of transcript events now and prints the progress, not 50 events at a time. It stops when a record fails, except a record on its third failure, which it removes with a notice. It exits with an error when records stay queued, records are lost, job files cannot be read or removed, or the queue cannot be counted, and it exits at once, with 0, when another drain holds the lock. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#drain). [feat:cli] [#4495]
+- Add `llmenv drain`, which records the whole queue of transcript events now and prints the progress, not 50 events at a time. It stops when a record fails, except a record on its third failure, which it removes with a notice. It exits with an error when records stay queued, records are lost or removed with no write, job files cannot be read or removed, or the queue cannot be counted, and it exits at once, with 0, when another drain holds the lock. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#drain). [feat:cli] [#4495]
 
 ### Fixed
 

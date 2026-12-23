@@ -260,7 +260,7 @@ fn a_job_removed_with_no_write_is_not_counted_as_written() {
     let mut calls = 0;
     let mut out = Vec::new();
 
-    run_on_demand_with(
+    let error = run_on_demand_with(
         dir.path(),
         &mut out,
         &mut |_checkpoint, _payload| {
@@ -269,13 +269,18 @@ fn a_job_removed_with_no_write_is_not_counted_as_written() {
         },
         &mut || {},
     )
-    .unwrap();
+    .unwrap_err();
 
     assert_eq!(calls, 3);
     assert_eq!(queued(dir.path()), 0);
     let out = text(out);
     assert!(out.contains("Queue empty. Records written: 3."), "{out}");
     assert!(out.contains("Records removed with no write: 1."), "{out}");
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("1 record is removed with no write"),
+        "{error}"
+    );
 }
 
 #[test]
