@@ -185,3 +185,43 @@ fn hook_cwd_prefers_the_payload_then_the_fallback() {
         std::path::PathBuf::from("/fallback")
     );
 }
+
+/// With adaptive recall off, the turn actions are tag recalls, and an automated message sends none.
+#[tokio::test]
+async fn a_stateless_turn_sends_no_recall_for_an_automated_message() {
+    for (prompt, recalls) in [
+        (
+            "<task-notification><task-id>b1</task-id></task-notification>",
+            false,
+        ),
+        ("check this <task-notification>x</task-notification>", true),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0", "id": 1,
+                "result": {"content": [{"type": "text", "text": ""}]}
+            })))
+            .mount(&server)
+            .await;
+        let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
+        let mut queries = tag_recall_queries(&["proj".to_string()]).unwrap();
+        run_event_memory(MemoryCall {
+            event: HookEvent::TurnStart,
+            client: &client,
+            settings: None,
+            session_id: Some("s1"),
+            state_dir: None,
+            payload: &json!({"prompt": prompt}),
+            actions: vec![Action::RecallTag(queries.remove(0))],
+            scope: Vec::new(),
+            wake: WakeUpArgs::default(),
+            query: "",
+            store_content: "",
+        })
+        .await
+        .unwrap();
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(!sent.is_empty(), recalls, "{prompt}");
+    }
+}

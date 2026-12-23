@@ -1,8 +1,6 @@
 //! Messages that the engine sends itself fire `UserPromptSubmit` too (#4647).
 //! The hook input has no field for this, so the tags in `prompt` are the only mark.
 
-use std::borrow::Cow;
-
 const TAGS: [&str; 3] = [
     "task-notification",
     "agent-message",
@@ -14,41 +12,39 @@ const PEER_LEAD: &str = "Another Claude session sent a message:";
 const PEER_NOTE: &str = "That \"other Claude session\"";
 
 /// The part of `prompt` that a person wrote, or `None` for an automated message.
-pub(super) fn person_text(prompt: &str) -> Option<Cow<'_, str>> {
-    if prompt.trim_start().starts_with(PEER_LEAD) {
-        return None;
-    }
-    let mut rest = Cow::Borrowed(prompt);
-    let mut removed = false;
+pub(super) fn person_text(prompt: &str) -> Option<String> {
+    let own = prompt.trim_start().strip_prefix(PEER_LEAD);
+    let mut rest = own.unwrap_or(prompt).to_owned();
     for tag in TAGS {
         while let Some(shorter) = without_block(&rest, tag) {
-            rest = Cow::Owned(shorter);
-            removed = true;
+            rest = shorter;
         }
     }
-    if !removed {
+    if rest == prompt {
         return Some(rest);
     }
     let text = rest.trim();
-    if text.is_empty() || text.starts_with(PEER_NOTE) {
-        return None;
-    }
-    Some(Cow::Owned(text.to_string()))
+    (!text.is_empty() && !text.starts_with(PEER_NOTE)).then(|| text.to_owned())
 }
 
-/// `text` without its first complete `<tag …>…</tag>` block, or `None` when it has none.
+/// `text` without one complete `<tag …>…</tag>` block, or `None` when it has none. A closing tag
+/// pairs with the nearest opening tag before it, so a tag name that a person mentions stays.
 fn without_block(text: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}");
     let close = format!("</{tag}>");
-    let (start, after) = text.match_indices(&open).find_map(|(at, _)| {
-        let after = text.get(at + open.len()..)?;
-        // A longer tag name, such as `<agent-messages>`, is not this tag.
-        after
-            .starts_with(|c: char| c == '>' || c.is_whitespace())
-            .then_some((at, after))
-    })?;
-    let (_, tail) = after.split_once(&close)?;
-    Some(format!("{}{tail}", text.get(..start)?))
+    text.match_indices(&close).find_map(|(end, _)| {
+        let head = text.get(..end)?;
+        let (start, _) = head.rmatch_indices(&open).find(|(at, _)| {
+            // A longer tag name, such as `<agent-messages>`, is not this tag.
+            head.get(at + open.len()..)
+                .is_some_and(|after| after.starts_with(|c: char| c == '>' || c.is_whitespace()))
+        })?;
+        Some(format!(
+            "{}{}",
+            text.get(..start)?,
+            text.get(end + close.len()..)?
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -87,6 +83,30 @@ mod tests {
     }
 
     #[test]
+    fn a_mention_before_a_block_keeps_the_text_between_them() {
+        let prompt = format!("what is <task-notification> for?\n{NOTIFICATION}");
+        assert_eq!(
+            person_text(&prompt).as_deref(),
+            Some("what is <task-notification> for?")
+        );
+    }
+
+    #[test]
+    fn a_stray_closing_tag_does_not_hide_a_later_block() {
+        let prompt = format!("</task-notification> then\n{NOTIFICATION}");
+        assert_eq!(
+            person_text(&prompt).as_deref(),
+            Some("</task-notification> then")
+        );
+    }
+
+    #[test]
+    fn text_that_a_person_adds_after_the_lead_line_stays() {
+        let prompt = "Another Claude session sent a message:\nwhat did it mean?";
+        assert_eq!(person_text(prompt).as_deref(), Some("what did it mean?"));
+    }
+
+    #[test]
     fn a_tag_name_in_a_sentence_is_not_a_block() {
         for prompt in [
             "what is <task-notification>?",
@@ -102,6 +122,17 @@ mod tests {
             prop_assume!(!prompt.trim_start().starts_with("Another Claude session"));
             let text = person_text(&prompt);
             prop_assert_eq!(text.as_deref(), Some(prompt.as_str()));
+        }
+
+        #[test]
+        fn the_body_of_a_block_never_reaches_the_person_text(
+            before in "[a-m]{1,20}",
+            body in "[n-z]{1,20}",
+            after in "[a-m]{1,20}",
+        ) {
+            let prompt = format!("{before} <task-notification>{body}</task-notification> {after}");
+            let text = person_text(&prompt).unwrap_or_default();
+            prop_assert_eq!(text, format!("{before}  {after}"));
         }
 
         #[test]
