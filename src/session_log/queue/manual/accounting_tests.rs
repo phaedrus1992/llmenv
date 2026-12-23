@@ -396,11 +396,9 @@ fn the_load_errors_of_real_files_are_classified_by_their_cause() {
     let denied = dir.path().join("denied.json");
     std::fs::write(&denied, "{}").unwrap();
     mode(&denied, 0o000);
+    let cannot_read = std::fs::read(&denied).is_err();
     let error = load_error(&denied);
     mode(&denied, 0o600);
-    // A user that ignores permissions (root) reads the file, so the case cannot arise.
-    if format!("{error:#}").contains("parsing checkpoint") {
-        return;
-    }
+    assert!(cannot_read, "this test cannot run as root");
     assert!(!is_corrupt(&error), "{error:#}");
 }
