@@ -63,3 +63,24 @@ fn a_drain_that_loses_a_record_exits_with_an_error_after_its_report() {
     );
     assert!(stderr.contains("1 record is lost"), "{stderr}");
 }
+
+#[test]
+fn a_relative_state_folder_is_refused_with_the_fix() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+
+    // The drain moves into the project of each job, so a relative folder would name another one.
+    let output = isolated_llmenv_cmd(dir.path())
+        .env("LLMENV_STATE_DIR", "relative-state")
+        .current_dir(dir.path())
+        .arg("drain")
+        .output()
+        .expect("run llmenv drain");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(stderr.contains("relative-state"), "{stderr}");
+    assert!(
+        stderr.contains("set LLMENV_STATE_DIR to an absolute path"),
+        "{stderr}"
+    );
+}
