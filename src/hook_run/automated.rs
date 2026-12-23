@@ -16,7 +16,8 @@ pub(super) fn person_text(prompt: &str) -> Option<String> {
     let own = prompt.trim_start().strip_prefix(PEER_LEAD);
     let mut rest = own.unwrap_or(prompt).to_owned();
     for tag in TAGS {
-        while let Some(shorter) = without_block(&rest, tag) {
+        // Each step must shorten the text, so the loop always ends.
+        while let Some(shorter) = without_block(&rest, tag).filter(|s| s.len() < rest.len()) {
             rest = shorter;
         }
     }
