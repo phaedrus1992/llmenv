@@ -89,6 +89,8 @@ pub enum ValidateError {
          clamps to this range; llmenv fails fast instead of silently truncating)"
     )]
     MemoryWakeupMaxTokensInvalid(u32),
+    #[error(transparent)]
+    MemoryPruneAfterInvalid(#[from] crate::PruneAfterError),
     #[error("features.codebase_memory entry has no `when` tags")]
     CodebaseMemoryNoTags,
     #[error(

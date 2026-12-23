@@ -179,7 +179,7 @@ fn a_restored_cache_with_an_old_mtime_is_still_used() {
     std::fs::write(&cache_file, serde_json::to_vec(&snap).unwrap()).unwrap();
     // Setting the mtime also sets the change time to now, as a restore by `cp -p` or `tar -x` does.
     let day_ago = SystemTime::now() - Duration::from_secs(86_400);
-    filetime::set_file_mtime(&cache_file, filetime::FileTime::from_system_time(day_ago)).unwrap();
+    crate::test_times::set_mtime(&cache_file, day_ago).unwrap();
 
     assert_eq!(try_read_cache(&cache_file, 300), Some(snap));
 }
@@ -214,7 +214,7 @@ fn a_cache_from_the_future_is_noticed_and_fetched_again() {
     let cache = dir.path().join("future-3314.json");
     std::fs::write(&cache, b"{}").unwrap();
     let ahead = SystemTime::now() + Duration::from_secs(3600);
-    filetime::set_file_mtime(&cache, filetime::FileTime::from_system_time(ahead)).unwrap();
+    crate::test_times::set_mtime(&cache, ahead).unwrap();
     assert_eq!(try_read_cache(&cache, 300), None);
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(notices.contains("future-3314.json"), "{notices}");
@@ -235,7 +235,7 @@ fn a_cache_with_a_far_future_mtime_is_judged_by_its_change_time() {
     };
     std::fs::write(&cache_file, serde_json::to_vec(&snap).unwrap()).unwrap();
     let far = SystemTime::now() + Duration::from_secs(365 * 86_400);
-    filetime::set_file_mtime(&cache_file, filetime::FileTime::from_system_time(far)).unwrap();
+    crate::test_times::set_mtime(&cache_file, far).unwrap();
 
     assert_eq!(
         try_read_cache_at(&cache_file, 300, SystemTime::now()),

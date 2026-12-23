@@ -4,13 +4,21 @@
 //! - `stats`  — record counts by tag/bundle/type
 //! - `list`   — list stored memories for the active scope
 //! - `diff`   — show what changed since last session
-//! - `prune`  — TTL-based memory forgetting (R4)
+//! - `prune`  — delete old memories of low importance
+//! - `consolidate` — merge a large topic, or restore a backup
 
 pub(crate) mod auto_prune;
+pub(crate) mod backup;
+pub(crate) mod consolidate;
 mod listing;
 pub(crate) mod project;
-pub mod prune;
+pub(crate) mod prune;
+pub(crate) mod read;
 pub(crate) mod recall_json;
+mod scope;
+#[cfg(test)]
+pub(crate) mod test_server;
+pub(crate) mod topics;
 
 use std::time::Duration;
 
@@ -35,48 +43,55 @@ pub(crate) fn is_no_backend(err: &anyhow::Error) -> bool {
 }
 
 fn connect_with_timeout(timeout: Duration) -> anyhow::Result<McpHttpClient> {
-    let config_path = crate::paths::config_path()?;
-    let config = crate::config::Config::load(&config_path)?;
-    let config_dir = config_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("config path has no parent"))?;
-    let env = crate::scope::matcher::Env::detect_for_config(&config)?;
-    let active = crate::scope::evaluate(&config, &env);
+    let (config, config_dir, active) = scope::current()?;
     // `into_url` fails only for an inactive endpoint, so every error here is "no backend".
-    let url = crate::hook_run::memory_url(&config, config_dir, &active)?
+    let url = crate::hook_run::memory_url(&config, &config_dir, &active)?
         .into_url()
         .map_err(|e| NoBackendForScope(format!("{e:#}")))?;
     McpHttpClient::new(url, timeout)
         .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e:#}"))
 }
 
-/// Bridge a synchronous CLI context to an async MCP tool call.
-/// Creates a single-threaded tokio runtime inside `thread::scope` to run the
-/// async call, then returns the result.
-fn call_tool_blocking(
-    client: McpHttpClient,
-    tool: &str,
-    args: serde_json::Value,
-) -> anyhow::Result<String> {
+/// A client for the memory server of `active`, for a command where the user waits.
+///
+/// # Errors
+/// No memory server is active, or its address is not valid.
+fn client_for(
+    config: &crate::config::Config,
+    config_dir: &std::path::Path,
+    active: &crate::scope::ActiveScopes,
+) -> anyhow::Result<McpHttpClient> {
+    let url = crate::hook_run::memory_url(config, config_dir, active)?.into_url()?;
+    McpHttpClient::new(url, CLI_TIMEOUT)
+        .map_err(|e| anyhow::anyhow!("invalid memory backend URL: {e:#}"))
+}
+
+/// The text of an error, safe for a terminal. The memory server and the model write a part of it.
+pub(crate) fn safe_error(e: &anyhow::Error) -> String {
+    crate::util::strip_unsafe_chars(&format!("{e:#}"))
+}
+
+/// Run `work` on its own runtime in another thread, and wait for it. A caller can already be inside
+/// a runtime, which cannot block on a second one. The error of `work` is safe for a terminal.
+pub(crate) fn blocking<T, F>(work: impl FnOnce() -> F + Send) -> anyhow::Result<T>
+where
+    T: Send,
+    F: Future<Output = anyhow::Result<T>>,
+{
     std::thread::scope(|s| {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        s.spawn(move || rt.block_on(client.call_tool(tool, args)))
-            .join()
-            .map_err(|_| anyhow::anyhow!("call_tool_blocking thread panicked"))?
+        s.spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(work())
+        })
+        .join()
+        .map_err(|_| anyhow::anyhow!("a memory server call panicked"))?
+        .map_err(|e| anyhow::anyhow!(safe_error(&e)))
     })
 }
 
-/// Same as `stats()` but returns the raw JSON string instead of printing it,
-/// for programmatic callers. Uses `CLI_TIMEOUT` — for an interactive command
-/// where the user is watching and waiting is acceptable.
-fn stats_json() -> anyhow::Result<String> {
-    let client = connect()?;
-    call_tool_blocking(client, "icm_memory_stats", serde_json::json!({}))
-}
-
-/// Same as `stats_json` but with an injectable timeout, for background
+/// The raw JSON of the ICM memory statistics, with a timeout for background
 /// collectors (the statusline data collector, #836) that must not stall a
 /// hot path — materialization, `llmenv export`, or session start — waiting
 /// on a slow/unreachable ICM backend. Returns `Err` when no memory backend
@@ -84,40 +99,44 @@ fn stats_json() -> anyhow::Result<String> {
 /// callers treat that as "no ICM stats available", not a hard error.
 pub(crate) fn stats_json_with_timeout(timeout: Duration) -> anyhow::Result<String> {
     let client = connect_with_timeout(timeout)?;
-    call_tool_blocking(client, "icm_memory_stats", serde_json::json!({}))
+    blocking(|| client.call_tool("icm_memory_stats", serde_json::json!({})))
 }
 
 /// Run the `stats` subcommand: connect to ICM and output memory stats.
 pub(crate) fn stats() -> anyhow::Result<()> {
-    println!("{}", stats_json()?);
+    println!("{}", stats_json_with_timeout(CLI_TIMEOUT)?);
     Ok(())
 }
 
-/// The `icm_memory_recall` arguments for the project that `cwd` belongs to.
-/// ICM's default filter is the ICM server's cwd, which is unrelated to this
-/// process when ICM runs on another host (#2253). No cwd, passed as `None`,
-/// searches all projects on purpose.
-///
-/// # Errors
-/// The project of `cwd` cannot be named. An unscoped recall would return other projects'
-/// memories, so the command stops instead (#2688).
-pub(crate) fn scope_recall_args(
-    cwd: Option<&std::path::Path>,
-) -> anyhow::Result<serde_json::Value> {
-    let Some(dir) = cwd else {
-        return Ok(serde_json::json!({ "query": "", "project": "" }));
-    };
-    let project = project::session_project(dir)?;
-    Ok(serde_json::json!({ "query": "", "project": project }))
+/// The records of each topic of `project`, and of the topics that ICM sends with every project.
+async fn project_records(client: &McpHttpClient, project: &str) -> anyhow::Result<read::TopicRead> {
+    let mut topics = read::list_topics(client).await?;
+    topics.retain(|t| topics::in_project(&t.name, project));
+    read::read_topics(client, &topics).await
 }
 
-/// The project's records, read from the JSON form of recall (#3421).
-fn scope_records() -> anyhow::Result<Vec<recall_json::RecallRecord>> {
+/// The project of `cwd`. A name with no letter and no digit has no part that a topic can hold, and
+/// icm then matches every topic, so it is an error.
+fn named_project(cwd: &std::path::Path) -> anyhow::Result<String> {
+    let project = project::session_project(cwd)?;
+    anyhow::ensure!(
+        project.chars().any(char::is_alphanumeric),
+        "llmenv cannot use the project name {project:?} of this folder. Fix: run the command \
+         inside a project folder"
+    );
+    Ok(project)
+}
+
+/// The records of the project that the working directory belongs to.
+///
+/// # Errors
+/// The project cannot be named, or a read fails. A read of every project would show other
+/// projects' memories, so the command stops instead (#2688).
+fn scope_records() -> anyhow::Result<read::TopicRead> {
     let client = connect()?;
-    let cwd = std::env::current_dir()?;
-    let args = listing::listing_args(scope_recall_args(Some(&cwd))?);
-    let body = call_tool_blocking(client, "icm_memory_recall", args)?;
-    recall_json::parse(&body).map_err(|e| anyhow::anyhow!("icm memory recall: {e}"))
+    let project = named_project(&std::env::current_dir()?)?;
+    blocking(|| project_records(&client, &project))
+        .map_err(|e| anyhow::anyhow!("cannot read the memories of {project}: {e:#}"))
 }
 
 /// Run the `list` subcommand: list stored memories for the active scope.
@@ -129,48 +148,28 @@ pub(crate) fn list() -> anyhow::Result<()> {
 /// Run the `diff` subcommand: compare the project's records with the last `diff` run, by id.
 pub(crate) fn diff() -> anyhow::Result<()> {
     let snapshot_path = crate::paths::state_dir()?.join(listing::DIFF_SNAPSHOT);
-    let records = scope_records()?;
-    // A recall at the limit holds only the first records. Saving it as the baseline would show the
-    // rest as new on the next run, so the baseline is kept and no diff is shown (#3508).
-    if let Some(note) = recall_json::read_limit_note(records.len()) {
-        println!("{note} The baseline is not changed, so no diff is shown.");
-        return Ok(());
+    let read = scope_records()?;
+    let previous = listing::read_snapshot(&snapshot_path)?;
+    match &previous {
+        None => println!(
+            "No previous snapshot to diff against. Saved current state as baseline.{}",
+            listing::not_compared(&read)
+        ),
+        Some(previous) => println!("{}", listing::render_diff(previous, &read)),
     }
-    let current: Vec<listing::SnapshotRecord> =
-        records.iter().map(listing::SnapshotRecord::from).collect();
-    let Some(previous) = listing::read_snapshot(&snapshot_path)? else {
-        listing::write_snapshot(&snapshot_path, &current)?;
-        println!("No previous snapshot to diff against. Saved current state as baseline.");
-        return Ok(());
-    };
-    let lines = listing::diff_lines(&previous, &current);
-    if lines.is_empty() {
-        println!("No changes since last snapshot.");
-    } else {
-        println!("Memory state has changed since last snapshot.");
-        println!();
-        for line in lines {
-            println!("{line}");
-        }
-        println!();
-        println!("{}", listing::count_note(current.len()));
-    }
-    listing::write_snapshot(&snapshot_path, &current)
+    let baseline = listing::next_baseline(previous.unwrap_or_default(), &read);
+    listing::write_snapshot(&snapshot_path, &baseline)
 }
 
-/// Run the `prune` subcommand: evaluate and forget expired memories.
-pub(crate) fn prune(dry_run: bool) -> anyhow::Result<()> {
-    let result = prune::run(dry_run)?;
-    if result.forgotten > 0 {
-        tracing::info!("memory prune: forgot {} record(s)", result.forgotten);
-    }
-    Ok(())
+/// Run the `prune` subcommand: delete the old memories of low importance.
+pub(crate) fn prune(mode: prune::PruneMode) -> anyhow::Result<()> {
+    prune::run(mode)
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use super::{NoBackendForScope, is_no_backend, scope_recall_args};
+    use super::{NoBackendForScope, is_no_backend};
 
     #[test]
     fn a_missing_backend_is_no_backend_and_a_failed_call_is_not() {
@@ -179,33 +178,20 @@ mod tests {
         assert!(!is_no_backend(&anyhow::anyhow!("MCP call timed out")));
     }
 
-    // #2253 variant: without `project`, ICM filters by the ICM server's cwd,
-    // not by the project that `llmenv memory list` runs in.
-    #[test]
-    fn scope_recall_args_name_the_cwd_project() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("some-project");
-        std::fs::create_dir(&dir).unwrap();
-        assert_eq!(
-            scope_recall_args(Some(&dir)).ok(),
-            Some(serde_json::json!({ "query": "", "project": "some-project" }))
-        );
-    }
-
-    #[test]
-    fn scope_recall_args_search_all_projects_without_a_cwd() {
-        assert_eq!(
-            scope_recall_args(None).ok(),
-            Some(serde_json::json!({ "query": "", "project": "" }))
-        );
-    }
-
-    #[test]
-    fn scope_recall_args_refuses_a_folder_it_cannot_name() {
-        let err = scope_recall_args(Some(std::path::Path::new("/"))).err();
-        assert!(
-            err.is_some_and(|e| format!("{e:#}").contains("cannot tell the project")),
-            "the root folder must stop the recall, not search all projects"
-        );
+    // #2253: ICM's own default project is the working folder of the server, so llmenv picks the
+    // topics itself.
+    #[tokio::test]
+    async fn the_records_come_from_the_topics_of_the_project() {
+        use super::test_server::{FakeIcm, record};
+        let icm = FakeIcm::start(vec![
+            record("mine", "context-p", "high", 1),
+            record("identity", "preferences", "high", 1),
+            record("theirs", "context-q", "high", 1),
+        ])
+        .await;
+        let read = super::project_records(&icm.client(), "p").await.unwrap();
+        let ids: Vec<&str> = read.records.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["mine", "identity"]);
+        assert_eq!(icm.calls("icm_memory_recall").len(), 2);
     }
 }

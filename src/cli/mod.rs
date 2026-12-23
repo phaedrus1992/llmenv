@@ -868,15 +868,24 @@ enum MemoryCommand {
     List,
     /// Show what changed since the last session.
     Diff,
-    /// Forget low- and medium-importance memories of the current project.
+    /// Delete old memories of low importance in the current project.
     ///
-    /// Keeps high and critical records. Reads at most 100 records. Refuses to run when the
-    /// active memory entry sets `retention`, or when the project cannot be told.
+    /// Deletes a low- or medium-importance memory that is older than `prune_after` and that ICM
+    /// gives a weight below 0.1. Keeps the topics that every project uses. Writes a backup file
+    /// before the first delete.
     Prune {
-        /// Preview without applying
+        /// List the memories that a real run deletes, and delete nothing
         #[arg(long)]
         dry_run: bool,
+        /// Read the memories of every project
+        #[arg(long)]
+        all_projects: bool,
     },
+    /// Merge the old memories of a large topic into a few summaries.
+    ///
+    /// Shows the summaries and changes nothing, unless you give --apply. Writes a backup file
+    /// before the first change, and --restore brings the records of a backup file back.
+    Consolidate(crate::memory::consolidate::ConsolidateArgs),
 }
 
 pub fn run() -> anyhow::Result<()> {

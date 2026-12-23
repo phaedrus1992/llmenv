@@ -165,7 +165,7 @@ impl McpHttpClient {
 
     /// The server URL without credentials or a query string, for error text that reaches a
     /// terminal.
-    fn display_url(&self) -> String {
+    pub(crate) fn display_url(&self) -> String {
         redact_url(&self.url)
     }
 

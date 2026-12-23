@@ -65,6 +65,12 @@ pub(super) fn run_clean(args: &CleanArgs, use_color: bool) -> anyhow::Result<()>
     };
     let sweep_failures = cache_gc::run(&cache_dir, &config, out, tmp_older_than)
         + super::task_retention::sweep(&config, out);
+    if let Some(line) = paths::state_dir()
+        .ok()
+        .and_then(|dir| crate::memory::backup::usage_line(&dir))
+    {
+        eprintln!("{line}");
+    }
     pruned?;
     // #1346: a cleanup that could not finish is not a success, even though each failure was
     // printed above. A script that sees exit 0 moves on with the files still there.

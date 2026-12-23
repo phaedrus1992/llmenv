@@ -266,7 +266,7 @@ mod tests {
                 let file = dir.path().join(format!("repo-{i}.db"));
                 std::fs::write(&file, "x").unwrap();
                 let mtime = now - Duration::from_secs(*age);
-                filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(mtime)).unwrap();
+                crate::test_times::set_mtime(&file, mtime).unwrap();
                 files.push(file);
             }
             let gone = dir.path().join("repo-gone.db-wal");

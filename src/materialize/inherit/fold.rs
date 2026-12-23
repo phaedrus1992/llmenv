@@ -278,7 +278,11 @@ mod tests {
         write(&src.join("f"), "content");
         let old_target = tmp.path().join("old-target");
         write(&old_target, "old");
-        filetime::set_file_mtime(&old_target, filetime::FileTime::from_unix_time(1, 0)).unwrap();
+        crate::test_times::set_mtime(
+            &old_target,
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
+        )
+        .unwrap();
         std::os::unix::fs::symlink(&old_target, dst.join("f")).unwrap();
 
         let src_dir = crate::paths::dirfd::open_dir_nofollow(&src).unwrap();
@@ -388,9 +392,9 @@ mod tests {
         let dst = tmp.path().join("dst");
         write(&src.join("s.jsonl"), "old");
         write(&dst.join("s.jsonl"), "new");
-        filetime::set_file_mtime(
+        crate::test_times::set_mtime(
             src.join("s.jsonl"),
-            filetime::FileTime::from_unix_time(1, 0),
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
         )
         .unwrap();
         let skipped = move_dir_newest_wins(&src, &dst).unwrap();
@@ -434,7 +438,11 @@ mod tests {
         let dst = tmp.path().join("dst");
         write(&src.join("x"), "file");
         write(&dst.join("x").join("inner"), "dir");
-        filetime::set_file_mtime(dst.join("x"), filetime::FileTime::from_unix_time(1, 0)).unwrap();
+        crate::test_times::set_mtime(
+            dst.join("x"),
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1),
+        )
+        .unwrap();
         let err = move_dir_newest_wins(&src, &dst).unwrap_err();
         assert!(format!("{err:#}").contains("moving"), "{err:#}");
         assert_eq!(std::fs::read_to_string(src.join("x")).unwrap(), "file");
