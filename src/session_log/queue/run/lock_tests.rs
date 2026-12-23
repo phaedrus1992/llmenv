@@ -8,6 +8,25 @@ use super::{Drained, NotLocked, Run, why_not_locked};
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::hook_run::job_lock;
 
+/// A run over `dir` with the record call of a test.
+fn new_run<'a>(
+    dir: &'a std::path::Path,
+    record: &'a mut dyn FnMut(
+        &checkpoint::Checkpoint,
+        crate::session_log::detached::RecordPayload,
+    ) -> Result<(), crate::session_log::Failure>,
+) -> Run<'a> {
+    Run {
+        state_dir: dir,
+        record,
+        queue: VecDeque::new(),
+        seen: HashSet::new(),
+        dropped: checkpoint::DroppedJobs::new(),
+        corrupt: CorruptJobs::new(),
+        done: Drained::default(),
+    }
+}
+
 #[test]
 fn a_job_file_that_cannot_be_checked_is_not_reported_as_held() {
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
@@ -31,15 +50,7 @@ fn the_record_gets_the_attempts_that_a_record_child_wrote_before_the_lock() {
         sent = Some(checkpoint.attempts);
         Ok(())
     };
-    let mut run = Run {
-        state_dir: dir.path(),
-        record: &mut record,
-        queue: VecDeque::new(),
-        seen: HashSet::new(),
-        dropped: checkpoint::DroppedJobs::new(),
-        corrupt: CorruptJobs::new(),
-        done: Drained::default(),
-    };
+    let mut run = new_run(dir.path(), &mut record);
 
     assert!(run.send(&job, held).is_ok());
 
@@ -60,15 +71,7 @@ fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
         recorded = true;
         Ok(())
     };
-    let mut run = Run {
-        state_dir: dir.path(),
-        record: &mut record,
-        queue: VecDeque::new(),
-        seen: HashSet::new(),
-        dropped: checkpoint::DroppedJobs::new(),
-        corrupt: CorruptJobs::new(),
-        done: Drained::default(),
-    };
+    let mut run = new_run(dir.path(), &mut record);
 
     assert!(run.send(&job, held).is_ok());
 
@@ -123,15 +126,7 @@ fn a_job_file_with_bad_content_leaves_no_lock_file() {
     // The file read well at the listing, and it does not parse when the run reads it.
     std::fs::write(&job, "not json").unwrap();
     let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
-    let mut run = Run {
-        state_dir: dir.path(),
-        record: &mut record,
-        queue: VecDeque::new(),
-        seen: HashSet::new(),
-        dropped: checkpoint::DroppedJobs::new(),
-        corrupt: CorruptJobs::new(),
-        done: Drained::default(),
-    };
+    let mut run = new_run(dir.path(), &mut record);
 
     run.unreadable(&job);
 
@@ -158,15 +153,7 @@ fn the_log_gives_the_cause_of_the_read_that_decided() {
     let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-6");
     std::fs::write(&job, "not json").unwrap();
     let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
-    let mut run = Run {
-        state_dir: dir.path(),
-        record: &mut record,
-        queue: VecDeque::new(),
-        seen: HashSet::new(),
-        dropped: checkpoint::DroppedJobs::new(),
-        corrupt: CorruptJobs::new(),
-        done: Drained::default(),
-    };
+    let mut run = new_run(dir.path(), &mut record);
 
     let cause = format!("{:#}", checkpoint::load(&job).unwrap_err());
     let logs = crate::test_log_capture::capture_logs(|| {
@@ -180,4 +167,22 @@ fn the_log_gives_the_cause_of_the_read_that_decided() {
         removed.is_some_and(|line| line.contains(&cause)),
         "the error of the second read is the reason ({cause}): {logs}"
     );
+}
+
+#[test]
+fn a_recorded_job_leaves_neither_its_job_file_nor_its_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-7");
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let lock = job_lock::beside(&job);
+    assert!(lock.exists(), "the held lock has a file");
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    let mut run = new_run(dir.path(), &mut record);
+
+    assert!(run.send(&job, held).is_ok());
+
+    assert_eq!(run.done.recorded, 1);
+    assert!(!job.exists() && !lock.exists());
 }
