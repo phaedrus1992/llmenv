@@ -94,6 +94,16 @@ async fn a_summary_is_removed_only_when_its_id_and_its_text_match() {
 }
 
 #[tokio::test]
+async fn a_summary_that_cannot_be_removed_is_counted() {
+    let icm = store_with("merged").await;
+    icm.fail("icm_memory_forget");
+    let out = run(&icm, &backup_of_a(vec![merge(Some("s"))])).await;
+    assert_eq!((out.stored, out.failed), (1, 1));
+    let named = "did not confirm the delete of the summary";
+    assert!(out.lines.iter().any(|l| l.contains(named)), "{out:?}");
+}
+
+#[tokio::test]
 async fn a_summary_that_somebody_made_critical_stays() {
     let icm = store_with("merged").await;
     icm.set("s", "importance", serde_json::json!("critical"));

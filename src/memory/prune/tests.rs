@@ -104,6 +104,7 @@ async fn all_projects_reads_every_topic_that_is_not_shared() {
 async fn a_dry_run_changes_nothing_and_writes_no_backup() {
     let case = Case::new(records()).await;
     let result = case.prune("p", true).await.unwrap();
+    assert!(result.dry_run);
     assert_eq!(result.expired.len(), 2);
     assert_eq!(result.deleted.forgotten, 0);
     assert_eq!(case.icm.ids().len(), 9);
@@ -200,7 +201,43 @@ async fn a_record_that_changed_after_the_first_read_is_kept() {
         (deleted.forgotten, deleted.changed, deleted.failed),
         (1, 1, 0)
     );
+    assert_eq!(deleted.late, 0);
     assert!(case.icm.ids().contains(&"old-low".to_string()));
+}
+
+#[tokio::test]
+async fn a_topic_that_cannot_be_read_again_loses_no_record() {
+    let topics = ["a", "b", "c", "d"].map(|t| record(t, &format!("context-{t}"), "low", 40));
+    let case = Case::new(topics.to_vec()).await;
+    let client = case.icm.client();
+    let mut old = Vec::new();
+    for t in ["a", "b", "c", "d"] {
+        let read = crate::memory::read::read_topic(&client, &format!("context-{t}")).await;
+        old.extend(read.unwrap());
+    }
+    let old: Vec<Expired> = old
+        .into_iter()
+        .map(|record| Expired { record, days: 40 })
+        .collect();
+    case.icm.fail("icm_memory_recall");
+    // One failed read does not end the pass.
+    let deleted = delete::delete(&client, &old[..2], StopTime::never()).await;
+    assert_eq!((deleted.failed, deleted.errors.len()), (2, 2));
+    // The third one does, so the fourth topic is not tried.
+    let deleted = delete::delete(&client, &old, StopTime::never()).await;
+    assert_eq!((deleted.failed, deleted.errors.len()), (4, 3));
+    assert_eq!(case.icm.ids().len(), 4);
+}
+
+#[tokio::test]
+async fn records_that_prune_cannot_place_are_kept_and_counted() {
+    let mut no_weight = record("no-weight", "context-p", "low", 400);
+    no_weight["weight"] = serde_json::Value::Null;
+    let odd = record("odd", "context-p", "urgent", 400);
+    let case = Case::new(vec![no_weight, odd]).await;
+    let result = case.prune("p", false).await.unwrap();
+    assert_eq!((result.no_data, result.unknown), (1, 1));
+    assert_eq!(case.icm.ids(), ["no-weight", "odd"]);
 }
 
 #[tokio::test]

@@ -94,6 +94,15 @@ mod tests {
     }
 
     #[test]
+    fn a_stamp_that_cannot_be_read_is_an_error() {
+        let state = tempfile::tempdir().unwrap();
+        let path = stamp_path(state.path(), &["p", "s"]);
+        std::fs::create_dir_all(path).unwrap();
+        let err = claim(state.path(), &["p", "s"], NOW).unwrap_err();
+        assert!(err.to_string().starts_with("cannot read"), "{err:#}");
+    }
+
+    #[test]
     fn a_stamp_that_cannot_be_written_is_an_error() {
         let state = tempfile::tempdir().unwrap();
         std::fs::write(state.path().join(DIR), "a file, not a folder").unwrap();
