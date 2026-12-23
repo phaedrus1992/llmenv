@@ -3545,7 +3545,7 @@ refresh_fixture() {
   git -C "$repo" branch trusted
   # The stub reads its own arguments, so the text stays unexpanded here.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nif [[ "$1" == metadata ]]; then exit "${STALE:-0}"; fi\necho fresh >Cargo.lock\n' \
+  printf '#!/usr/bin/env bash\nif [[ "$1" == metadata ]]; then if [[ "$(cat Cargo.lock)" == fresh ]]; then exit 0; fi; exit "${STALE:-0}"; fi\nif [[ "${UPDATE_FAILS:-0}" == 1 ]]; then exit 1; fi; echo fresh >Cargo.lock\n' \
     >"$repo/bin/cargo"
   chmod +x "$repo/bin/cargo"
 }
@@ -3560,6 +3560,7 @@ refresh_run() {
     cd "$repo" || exit 1
     PATH="$repo/bin:$PATH" bash -c "set -euo pipefail
 $(workflow_function regenerate_attribution)
+$(workflow_function tool_config_matches)
 $(workflow_function refresh_stale_lockfiles)
 refresh_stale_lockfiles $before trusted" 2>&1
   )
@@ -3577,7 +3578,7 @@ test_4602_stale_lockfile_is_regenerated() {
   lock=$(git -C "$repo" show HEAD:Cargo.lock)
   notices=$(git -C "$repo" show HEAD:THIRD-PARTY-LICENSES.md)
   trash "$repo" 2>/dev/null || true
-  [[ "$subject" == "chore(merge): regenerate stale lockfiles" && "$lock" == fresh && "$notices" == new ]]
+  [[ "$subject" == "chore(merge): refresh lockfiles after the merge" && "$lock" == fresh && "$notices" == new ]]
 }
 
 test_4602_fresh_lockfile_adds_no_commit() {
@@ -3606,6 +3607,91 @@ run_test "Issue #4602: a current lockfile adds no commit" \
   test_4602_fresh_lockfile_adds_no_commit
 run_test "Issue #4602: a merge with no manifest change skips the check" \
   test_4602_no_manifest_change_skips_the_check
+
+# The generator of the merged tree must not run while the job holds the App token.
+test_4602_generator_of_the_source_is_not_run() {
+  local repo out
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  printf '#!/usr/bin/env bash\necho from-source >THIRD-PARTY-LICENSES.md\n' >"$repo/scripts/gen-attribution.sh"
+  git -C "$repo" add scripts
+  git -C "$repo" commit -qm 'source changes the generator'
+  if out=$(STALE=101 refresh_run "$repo" Cargo.toml); then
+    printf '  out: %s\n' "$out" >&2
+    return 1
+  fi
+  local notices
+  notices=$(cat "$repo/THIRD-PARTY-LICENSES.md")
+  trash "$repo" 2>/dev/null || true
+  [[ "$notices" == old && "$out" == *"differs from the target's copy"* ]]
+}
+
+test_4602_failed_update_makes_no_commit() {
+  local repo subject
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  if STALE=101 UPDATE_FAILS=1 refresh_run "$repo" Cargo.toml >/dev/null; then
+    return 1
+  fi
+  subject=$(git -C "$repo" log -1 --format=%s)
+  trash "$repo" 2>/dev/null || true
+  [[ "$subject" == change ]]
+}
+
+test_4602_changed_cargo_config_skips_the_refresh() {
+  local repo out subject
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  mkdir -p "$repo/.cargo"
+  printf '[build]\n' >"$repo/.cargo/config.toml"
+  git -C "$repo" add .cargo
+  git -C "$repo" commit -qm 'source adds a cargo config'
+  out=$(STALE=101 refresh_run "$repo" Cargo.toml) || return 1
+  subject=$(git -C "$repo" log -1 --format=%s)
+  trash "$repo" 2>/dev/null || true
+  [[ "$subject" == change && "$out" == *"no lockfile is refreshed"* ]]
+}
+
+npm_fixture() {
+  local repo="$1" body="$2"
+  refresh_fixture "$repo"
+  printf 'old\n' >"$repo/website/package-lock.json"
+  git -C "$repo" add website
+  git -C "$repo" commit -qm lock
+  git -C "$repo" branch -f trusted
+  printf '#!/usr/bin/env bash\n%s\n' "$body" >"$repo/bin/npm"
+  chmod +x "$repo/bin/npm"
+}
+
+test_4602_npm_lock_is_refreshed() {
+  local repo lock
+  repo=$(mktemp -d)
+  npm_fixture "$repo" 'echo new >package-lock.json'
+  refresh_run "$repo" website/package.json >/dev/null || return 1
+  lock=$(git -C "$repo" show HEAD:website/package-lock.json)
+  trash "$repo" 2>/dev/null || true
+  [[ "$lock" == new ]]
+}
+
+test_4602_failed_npm_halts() {
+  local repo rc=0
+  repo=$(mktemp -d)
+  npm_fixture "$repo" 'exit 1'
+  refresh_run "$repo" website/package.json >/dev/null || rc=$?
+  trash "$repo" 2>/dev/null || true
+  [[ "$rc" -ne 0 ]]
+}
+
+run_test "Issue #4602: the generator of the source is not run" \
+  test_4602_generator_of_the_source_is_not_run
+run_test "Issue #4602: a failed cargo update makes no commit" \
+  test_4602_failed_update_makes_no_commit
+run_test "Issue #4602: a changed cargo config skips the refresh" \
+  test_4602_changed_cargo_config_skips_the_refresh
+run_test "Issue #4602: a stale npm lockfile is refreshed" \
+  test_4602_npm_lock_is_refreshed
+run_test "Issue #4602: a failed npm run halts" \
+  test_4602_failed_npm_halts
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

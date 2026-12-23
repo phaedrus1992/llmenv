@@ -703,11 +703,23 @@ jobs:
             }
           }
 
+          # cargo and npm read config from the tree, and that config can name a program to run.
+          # True when the merge brings no change to such a file, compared with $1, the target ref.
+          tool_config_matches() {
+            local changed
+            changed="$(git diff --name-only "$1" HEAD -- .cargo rust-toolchain rust-toolchain.toml \
+              .npmrc website/.npmrc)" || {
+              echo "::error::cannot compare the tool config with the target" >&2
+              return 2
+            }
+            [[ -z "$changed" ]]
+          }
+
           # A lockfile that merges with no conflict can still be stale (#4602).
           # $1 is HEAD before the merge, $2 is the target ref that holds the trusted scripts.
           # The fix is a new commit, because a fast-forward leaves no local commit to amend.
           refresh_stale_lockfiles() {
-            local before="$1" trusted="$2" changed file cargo_touched=0 npm_touched=0
+            local before="$1" trusted="$2" changed file cargo_touched=0 npm_touched=0 rc=0 why
             changed="$(git diff --name-only "$before" HEAD)" || {
               echo "::error::cannot list the files that the merge changed" >&2
               return 1
@@ -722,11 +734,27 @@ jobs:
                   ;;
               esac
             done <<< "$changed"
+            if [[ "$cargo_touched$npm_touched" == 00 ]]; then
+              return 0
+            fi
+            tool_config_matches "$trusted" || rc=$?
+            if [[ "$rc" -eq 1 ]]; then
+              # The checks on the pull request still find a stale lockfile.
+              echo "::warning::the merge changes the cargo or npm config, so no lockfile is refreshed here"
+              return 0
+            elif [[ "$rc" -ne 0 ]]; then
+              return 1
+            fi
             if [[ "$cargo_touched" -eq 1 ]] \
-                && ! cargo metadata --locked --format-version 1 >/dev/null 2>&1; then
-              echo "  Cargo.lock: stale after the merge, regenerating"
+                && ! why="$(cargo metadata --locked --format-version 1 2>&1 >/dev/null)"; then
+              why="${why//$'\n'/ }"
+              echo "  Cargo.lock: the locked check failed, regenerating: ${why//::/  }"
               if ! cargo update --workspace 2>&1 | sed -e 's/::/  /g'; then
                 echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
+                return 1
+              fi
+              if ! cargo metadata --locked --format-version 1 >/dev/null; then
+                echo "::error::Cargo.lock: the locked check still fails after the update" >&2
                 return 1
               fi
               git add -- Cargo.lock || {
@@ -749,7 +777,7 @@ jobs:
             if git diff --cached --quiet; then
               return 0
             fi
-            git commit -q -m "chore(merge): regenerate stale lockfiles" || {
+            git commit -q -m "chore(merge): refresh lockfiles after the merge" || {
               echo "::error::cannot commit the regenerated lockfiles" >&2
               return 1
             }
