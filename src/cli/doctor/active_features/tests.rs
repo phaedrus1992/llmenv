@@ -25,6 +25,7 @@ fn memory(when: &str, server_host: &str, backend: crate::config::ConsolidationBa
         default_importance: None,
         type_importance: BTreeMap::new(),
         retention: None,
+        prune_after: None,
         auto_prune: false,
         consolidation: Some(crate::config::ConsolidationConfig {
             enabled: true,

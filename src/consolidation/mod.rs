@@ -169,6 +169,21 @@ pub(crate) fn active_consolidation<'a>(
         .filter(|c| c.enabled)
 }
 
+/// Send one prompt to the configured model, and give its reply text.
+///
+/// # Errors
+/// The backend cannot start or be reached, times out, or gives no complete answer.
+pub(crate) async fn ask_model(
+    backend: &crate::config::ConsolidationBackend,
+    prompt: &str,
+) -> anyhow::Result<String> {
+    use crate::config::ConsolidationBackend;
+    match backend {
+        ConsolidationBackend::ClaudeCli => call_claude(prompt, CliOutput::Text).await,
+        ConsolidationBackend::AnthropicApi => call_anthropic_api(prompt).await,
+    }
+}
+
 /// What names one consolidation run: the project, and the id of the run that started it.
 struct RunScope<'a> {
     project: &'a str,
@@ -308,13 +323,7 @@ async fn distill(
     let summaries: Vec<String> = records.iter().map(|r| r.summary.clone()).collect();
     let prompt = build_prompt(cc.max_rules_per_session, &summaries);
     let llm_result = tracing::debug_span!("consolidation_llm_call")
-        .in_scope(|| async {
-            use crate::config::ConsolidationBackend;
-            match cc.backend {
-                ConsolidationBackend::ClaudeCli => call_claude(&prompt, CliOutput::Text).await,
-                ConsolidationBackend::AnthropicApi => call_anthropic_api(&prompt).await,
-            }
-        })
+        .in_scope(|| ask_model(&cc.backend, &prompt))
         .await;
 
     match llm_result {

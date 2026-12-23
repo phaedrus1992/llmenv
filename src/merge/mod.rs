@@ -563,40 +563,34 @@ mod tests {
         assert_eq!(features.memory[0].server_host, "still");
     }
 
-    // #1216: a bundle-contributed memory entry's `wakeup_max_tokens` must be
-    // rejected at bundle-read time when out of range, mirroring the
-    // `Config::validate()` check for top-level `features.memory` entries —
-    // otherwise a bundle can smuggle a value the top-level validator would
-    // reject straight past every llmenv check.
+    // The bundle mirror of the `Config::validate()` checks on memory settings: `wakeup_max_tokens`
+    // (#1216) and `prune_after` (#3420). Without it a bundle can pass a value that the top-level
+    // check rejects.
     #[test]
-    fn bundle_memory_wakeup_max_tokens_out_of_range_is_rejected() {
-        let tmp = tempdir().unwrap();
-        let bundle_dir = tmp.path().join("mem-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(
-            bundle_dir.join("bundle.yaml"),
-            concat!(
-                "features:\n",
-                "  memory:\n",
-                "    - server_host: still\n",
-                "      port: 9092\n",
-                "      when: [home]\n",
-                "      wakeup_max_tokens: 4001\n",
-            ),
-        )
-        .unwrap();
-
-        let bundle = BundleRef {
-            name: "mem-bundle".into(),
-            path: bundle_dir,
-            precedence: 1,
-        };
-
-        let err = merge(&Capabilities::default(), &BTreeMap::new(), &[bundle]).unwrap_err();
-        assert!(
-            err.to_string().contains("wakeup_max_tokens"),
-            "expected a wakeup_max_tokens range error, got: {err}"
-        );
+    fn a_bundle_memory_setting_out_of_range_is_rejected() {
+        for (setting, name) in [
+            ("wakeup_max_tokens: 4001", "wakeup_max_tokens"),
+            ("prune_after: { low: 0d }", "prune_after.low"),
+        ] {
+            let tmp = tempdir().unwrap();
+            let bundle_dir = tmp.path().join("mem-bundle");
+            std::fs::create_dir_all(&bundle_dir).unwrap();
+            std::fs::write(
+                bundle_dir.join("bundle.yaml"),
+                format!(
+                    "features:\n  memory:\n    - server_host: still\n      port: 9092\n      \
+                     when: [home]\n      {setting}\n"
+                ),
+            )
+            .unwrap();
+            let bundle = BundleRef {
+                name: "mem-bundle".into(),
+                path: bundle_dir,
+                precedence: 1,
+            };
+            let err = merge(&Capabilities::default(), &BTreeMap::new(), &[bundle]).unwrap_err();
+            assert!(err.to_string().contains(name), "{name}: {err}");
+        }
     }
 
     // #1224: a bundle-contributed memory entry whose `server_host` has no
