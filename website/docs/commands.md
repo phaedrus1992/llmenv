@@ -663,6 +663,10 @@ The exit status is not 0 in these cases:
 - Job files cannot be removed, whether the record was written or not.
 - The command cannot count the queue after the drain, or cannot write its report to stdout.
 
+A record that the drain removes with no write does not change the exit status.
+This covers a record on its third failure, a job that cannot run, and a payload that cannot be read.
+The report prints `Records removed with no write: N`, and the llmenv log names each one.
+
 ## `permissions`
 
 (added in v3.15.0)

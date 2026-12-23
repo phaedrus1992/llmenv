@@ -421,7 +421,8 @@ enum Command {
     /// a record fails, and exits with an error. A record on its third failure is removed with a
     /// notice, and the drain goes on. Exits with an error when records stay queued,
     /// records are lost, job files cannot be read or removed, or the queue cannot be counted.
-    /// Exits at once, with 0, when another drain holds the lock.
+    /// A record removed with no write does not change the status. Exits at once, with 0, when
+    /// another drain holds the lock.
     Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
