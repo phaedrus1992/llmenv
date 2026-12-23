@@ -165,6 +165,14 @@ proptest::proptest! {
         // is counted as stuck.
         let scan = pending_counted(dir.path()).unwrap();
         folder_mode(dir.path(), 0o700);
+        // A job file that the drain removed takes its lock file along.
+        for job in jobs.iter().filter(|job| !job.exists()) {
+            proptest::prop_assert!(
+                !job_lock::beside(job).exists(),
+                "the lock file of {} stays",
+                job.display()
+            );
+        }
         let completed = result.is_ok();
         let done = match result {
             Ok(done) => done,
