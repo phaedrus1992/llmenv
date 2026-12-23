@@ -183,4 +183,5 @@ pub(super) fn is_other_kind(path: &Path) -> bool {
 #[cfg(test)]
 mod kind_tests;
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
 mod settle_tests;
