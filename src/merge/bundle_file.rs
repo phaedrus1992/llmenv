@@ -156,6 +156,14 @@ pub(crate) fn read_bundle_yaml(
                     crate::config::WAKEUP_MAX_TOKENS_RANGE.end()
                 );
             }
+            if let Some(after) = &mem.prune_after {
+                after.ages().map_err(|e| {
+                    anyhow::anyhow!(
+                        "{context}: features.memory entry for '{}': {e}",
+                        mem.server_host
+                    )
+                })?;
+            }
         }
         for th in &features.throttle {
             if th.when.is_empty() {

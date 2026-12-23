@@ -41,12 +41,13 @@ pub use schema::{
     McpServer, McpTransport, Memory, MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef,
     ModelSource, NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER,
     OutputStyle, PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection,
-    ProxyCheck, ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule, ProxyTarget,
-    RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode, RepeatDetect, Sandbox, SandboxRuntime,
-    Scopes, SessionLog, SkillSource, SlippageControl, StateConfig, StateTool, StatuslineConfig,
-    StatuslineStyle, TaskRetention, TaskTracker, Throttle, TranscriptSinkConfig, UpgradeConfig,
-    UpgradeTrack, UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source,
-    dedup_hooks, github_owner_repo, is_reserved_official_marketplace, split_plugin_ref,
+    ProxyCheck, ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule, ProxyTarget, PruneAfter,
+    PruneAfterError, PruneAges, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
+    RepeatDetect, Sandbox, SandboxRuntime, Scopes, SessionLog, SkillSource, SlippageControl,
+    StateConfig, StateTool, StatuslineConfig, StatuslineStyle, TaskRetention, TaskTracker,
+    Throttle, TranscriptSinkConfig, UpgradeConfig, UpgradeTrack, UserMatch, UserScope,
+    WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks, github_owner_repo,
+    is_reserved_official_marketplace, split_plugin_ref,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};

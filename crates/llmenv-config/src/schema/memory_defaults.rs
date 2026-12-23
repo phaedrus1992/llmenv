@@ -34,6 +34,7 @@ impl Default for Memory {
             type_importance: std::collections::BTreeMap::new(),
             consolidation: None,
             retention: None,
+            prune_after: None,
             auto_prune: false,
             mcp_permissions: None,
             wakeup_max_tokens: None,

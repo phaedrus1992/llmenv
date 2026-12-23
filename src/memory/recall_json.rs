@@ -3,7 +3,7 @@
 //! The text form changes its layout between icm releases, and it has no record ids. The JSON
 //! form gives each record its id, so a reader does not have to parse free text.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 mod error;
 pub(crate) use error::RecallJsonError;
@@ -22,7 +22,7 @@ pub(crate) const BUDGET_MAX_LIMIT: u32 = 200;
 
 /// One record of a JSON recall reply. icm adds more fields, such as `score`, `bm25`, and
 /// `related_ids`; a reader that does not need them ignores them.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecallRecord {
     /// The icm record id. It is never blank.
     pub id: String,
@@ -32,6 +32,59 @@ pub(crate) struct RecallRecord {
     pub importance: String,
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// How much icm still values the record. It falls with time, and slower when recalls use it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub weight: Option<f64>,
+    /// The time of the first write, as RFC 3339 text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub created_at: Option<String>,
+    /// The time of the last write, as RFC 3339 text. A recall does not change it.
+    #[serde(default, deserialize_with = "lenient")]
+    pub updated_at: Option<String>,
+    /// The verbatim text stored with the record. icm cuts it at 2048 bytes in a reply.
+    #[serde(default, deserialize_with = "lenient")]
+    pub raw_excerpt: Option<String>,
+    /// The full size of `raw_excerpt`, which icm sends only when it cut the text.
+    #[serde(default, deserialize_with = "lenient")]
+    pub raw_excerpt_bytes: Option<u64>,
+}
+
+/// The size in bytes at which icm cuts an excerpt in a reply (`MAX_RAW_IN_RECALL` in
+/// `crates/icm-mcp/src/tools.rs`).
+const EXCERPT_CUT_BYTES: usize = 2048;
+
+impl RecallRecord {
+    /// Whether the reply possibly holds only a part of the excerpt. A backup of the record is then
+    /// not complete, so nothing may delete it.
+    pub(crate) fn excerpt_is_cut(&self) -> bool {
+        self.raw_excerpt_bytes.is_some()
+            || self
+                .raw_excerpt
+                .as_ref()
+                .is_some_and(|raw| raw.len() >= EXCERPT_CUT_BYTES)
+    }
+
+    /// Whether `other` is the same record with the same content. The weight and the score change
+    /// without a write, so they do not count.
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.topic == other.topic
+            && self.summary == other.summary
+            && self.importance == other.importance
+            && self.raw_excerpt == other.raw_excerpt
+            && self.updated_at == other.updated_at
+    }
+}
+
+/// Read an optional field, and read a value of another type as absent. The hooks need only the
+/// text of a record, so a changed extra field must not make the whole reply unreadable.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// The records of a JSON recall reply, in icm's rank order.
@@ -98,7 +151,19 @@ fn record(index: usize, value: serde_json::Value) -> Result<RecallRecord, Recall
         reason,
         shape: shape(value),
     };
-    let parsed = RecallRecord::deserialize(&value).map_err(|e| bad(e.to_string(), &value))?;
+    let mut parsed = RecallRecord::deserialize(&value).map_err(|e| bad(e.to_string(), &value))?;
+    let excerpt = value.get("raw_excerpt").unwrap_or(&serde_json::Value::Null);
+    if parsed.raw_excerpt.is_none() && !excerpt.is_null() {
+        // An excerpt that this reader cannot read counts as cut, so the record is never deleted.
+        parsed.raw_excerpt_bytes.get_or_insert(0);
+    }
+    if value
+        .get("raw_excerpt_bytes")
+        .is_some_and(|size| !size.is_null())
+    {
+        // icm sends the size only for an excerpt that it cut, so a size of another type counts too.
+        parsed.raw_excerpt_bytes.get_or_insert(0);
+    }
     if parsed.id.trim().is_empty() {
         return Err(bad("the id is blank".to_string(), &value));
     }
@@ -108,15 +173,3 @@ fn record(index: usize, value: serde_json::Value) -> Result<RecallRecord, Recall
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;
-
-/// The line that says the read reached the recall limit, or `None` below it. icm returns at most
-/// the limit, so a full read may hold more records than the summary counts (#3508).
-pub(crate) fn read_limit_note(total: usize) -> Option<String> {
-    let limit = usize::try_from(BUDGET_MAX_LIMIT).unwrap_or(usize::MAX);
-    (total >= limit).then(|| {
-        format!(
-            "  Read limit reached: this is the first {total} record(s), so more may exist. The \
-             summary is partial."
-        )
-    })
-}

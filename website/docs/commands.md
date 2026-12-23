@@ -760,10 +760,13 @@ queue in order at a bounded rate.
 ## `memory`
 
 ```text
-llmenv memory stats|list|diff|prune [--dry-run]
+llmenv memory stats|list|diff
+llmenv memory prune [--dry-run] [--all-projects]
+llmenv memory consolidate <topic> [--apply [--yes]] [--chunk-size 20]
+llmenv memory consolidate --restore <file> [--other-server]
 ```
 
-Inspect ICM memory state for the active scope.
+Inspect and clean up the ICM memories of the active scope.
 
 - `memory stats` — record counts by tag/bundle/type, last-written.
 - `memory list` — list stored memories for the active scope.
@@ -771,39 +774,67 @@ Inspect ICM memory state for the active scope.
   (changed in v3.12.0) It asks ICM for the memories of the project that the current folder belongs to.
   llmenv names the project like ICM does: the `origin` remote's repository name, else the main repository's folder name,
   else the folder name.
-  When llmenv cannot tell the project, it warns `cannot tell the project of this folder, so memories of all projects are
-  used` and lists every project.
+  When llmenv cannot tell the project, the command stops.
   Before v3.12.0 ICM filtered by the working directory of the ICM server, which is unrelated to your project when ICM
   runs on another host.
   (changed in v3.14.0) It prints one line for each memory, `[topic] summary (importance, id)`, then the count.
-  It asks ICM for at most 200 memories, and fewer come back when they do not fit in a 32000-token budget.
-  Before v3.14.0 it printed ICM's text reply, which held at most 5 memories.
+  (changed in v3.16.0) It reads each topic of the project on its own, and the topics that ICM shares with every project.
+  ICM returns at most 200 memories of a topic, and fewer when they do not fit in a 32000-token budget.
+  The last line says how many memories were not read.
+  Before v3.16.0 the list was empty with ICM 0.11, because ICM answers a blank query with nothing.
 - `memory diff` — show the memories that changed since the last `memory diff` run.
-  (changed in v3.12.0) It compares the same project-scoped recall as `memory list` and gives the same warning.
+  (changed in v3.12.0) It reads the same memories as `memory list`.
   (changed in v3.14.0) It matches memories by ICM id: `+` marks a new memory, `-` a removed one,
   and a `-` then `+` pair a changed one.
   It keeps its own snapshot in `memory_diff_snapshot.json` in the state folder,
   so an ICM upgrade that changes the text form shows no change.
   The first run after an upgrade saves a new baseline.
   Before v3.14.0 it compared ICM's text reply line by line, in the file that the session end hook also writes.
-- `memory prune [--dry-run]` — preview or apply forgetting by memory importance.
-  It forgets `low` and `medium` importance memories and keeps `high` and `critical` ones.
-  It reads at most 200 memories for each run, and fewer when they do not fit in a 32000-token budget.
-  Run it again to read the memories that one run did not reach.
-  (changed in v3.14.0) Before v3.14.0 ICM returned at most 20 memories for each run, because the request gave no token budget.
-  (changed in v3.12.0) It reads only the memories of the project that the current folder belongs to.
-  When llmenv cannot tell the project, the command refuses to run and forgets nothing.
-  Before v3.12.0 the command had no project filter, so ICM answered with the records of its own working folder.
-  `--dry-run` prints the counts and forgets nothing.
-  (changed in v3.12.0) The command refuses to run, and forgets nothing, while the active `features.memory` entry sets `retention`.
-  ICM's recall output has no memory type, so llmenv cannot apply the per-type durations.
-  Remove `retention` from that entry to use the importance-based prune.
-  A `retention` on an entry that is not active does not block the prune.
-  (changed in v3.13.0) It keeps a memory whose importance it does not know, and its summary counts it.
-  (changed in v3.14.0) It reads the JSON form of the ICM recall, so it needs icm 0.11.5 or later.
-  When the reply is not a JSON list of records, or one record has no id, the command fails and forgets nothing.
-  The `auto_prune` pass prints no summary, because the shell evaluates the output of `llmenv export`.
-  It prints a warning when it keeps such records, or when two active entries stop it from running.
+- `memory prune [--dry-run] [--all-projects]` — delete old memories of low importance.
+  (changed in v3.16.0) It deletes a `low` or `medium` memory when all of these are true:
+  it is older than `prune_after`, ICM gives it a weight below 0.1, and its topic is not shared.
+  See [Memory prune](configuration.md#memory-prune) for each rule.
+  Before v3.16.0 it selected memories by importance only, and it found none with ICM 0.11.
+  It reads the project that the current folder belongs to.
+  When llmenv cannot tell the project, the command stops and deletes nothing.
+  `--all-projects` (added in v3.16.0) reads the memories of every project.
+  Before the first delete it writes the memories to a file in `memory-backups/` in the state folder.
+  When it cannot write that file, it deletes nothing.
+  It reads each topic again before the deletes, and it keeps a memory that changed in the meantime.
+  It exits with an error when ICM did not delete a memory, and it stops after 3 failed calls with no delete between them.
+  A timeout can hide a delete that ICM completed, so the output then says that the delete is not confirmed.
+  `--dry-run` prints the topic, importance, age, weight, and first 80 characters of each memory that a real run deletes.
+  The command refuses to run while the active `features.memory` entry sets `retention`.
+  It needs icm 0.11.5 or later.
+- `memory consolidate <topic>` — merge the old memories of a large topic into a few summaries (added in v3.16.0).
+  `llmenv doctor` counts the topics that hold more than 100 memories, and names the three largest.
+  Without `--apply` it prints the summaries and changes nothing.
+  - It leaves alone each `critical` memory, and each memory that was written or changed in the last 14 days.
+    It also leaves alone each memory with an excerpt of 2048 bytes or more.
+  - It sorts the rest by age and splits them into chunks of 20. `--chunk-size` takes 2 to 100.
+    It stops when fewer than two full chunks of memories are left after the ones that it leaves alone.
+  - It asks the model that `consolidation.backend` names for one summary of each chunk. The `enabled` flag is not checked.
+  - `--apply` shows the summaries and asks you before it changes anything. `--yes` skips the question.
+    Without a terminal, `--apply` needs `--yes`.
+  - It writes a backup file to `memory-backups/` in the state folder, then replaces each chunk with its summary.
+    It skips a chunk when one of its memories changed after the first read.
+  - ICM can return a part of a very large topic only. The output says how many memories it read.
+    Run the command again to go on with the rest.
+- `memory consolidate --restore <file> [--other-server]` — bring the memories of a backup file back (added in v3.16.0).
+  It stops when the backup is from another memory server than the active one. `--other-server` restores it anyway.
+  It reads the backup files of `memory prune` and of `memory consolidate`.
+  It first removes each summary that replaced the memories, when the summary still has the same id and text.
+  A memory that is still in the topic is not stored again, and neither is one whose text another memory has.
+  Before it stores a memory, it saves the present memories of the topic to another file in `memory-backups/`.
+  A restored memory gets a new id and a new date, and it loses its links to other memories.
+  ICM can join it with a memory that is almost the same, and the output names each one.
+  When the restored memory has an excerpt, the join replaces the excerpt of that memory.
+  The output then names the file that holds the old excerpt, or its first 2048 bytes when it was longer.
+  With `auto_consolidate_enabled` in the ICM config of the server, ICM can roll up the whole topic after a store.
+  The restore stops for that topic and names the setting.
+  When ICM returns a part of the topic only, the output says so. A memory can then be in the topic two times.
+
+llmenv never deletes a backup file. `llmenv clean` prints how many there are and their total size.
 
 ## `consolidate`
 
