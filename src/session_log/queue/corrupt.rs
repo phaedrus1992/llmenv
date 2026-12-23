@@ -85,9 +85,15 @@ impl CorruptJobs {
     /// that read is the reason in the notice and the log.
     pub(super) fn settle(&mut self, path: &Path) -> FileFate {
         match checkpoint::load(path) {
-            // A checkpoint of another job kind is not a lost record of this queue.
-            Err(e) if is_corrupt(&e) && is_other_kind(path) => {
-                tracing::warn!(file = %path.display(), "a job file of another kind cannot be read, and stays");
+            // Another process removed the file after the listing.
+            Err(_) if is_absent(path) => FileFate::Untouched,
+            // A checkpoint of another job kind is not a record of this queue, whatever the error.
+            Err(e) if is_other_kind(path) => {
+                tracing::warn!(
+                    file = %path.display(),
+                    error = %format!("{e:#}"),
+                    "a job file of another kind cannot be read, and stays"
+                );
                 FileFate::Untouched
             }
             Err(e) if is_corrupt(&e) => {
@@ -98,8 +104,6 @@ impl CorruptJobs {
                     FileFate::Stuck
                 }
             }
-            // Another process removed the file after the listing.
-            Err(_) if is_absent(path) => FileFate::Untouched,
             Err(e) => {
                 self.files_kept += 1;
                 let example = path.display().to_string();
@@ -110,7 +114,10 @@ impl CorruptJobs {
                 FileFate::Kept
             }
             // The file reads now, so the next pass lists it as a job.
-            Ok(_) => FileFate::Untouched,
+            Ok(_) => {
+                tracing::warn!(file = %path.display(), "a job file failed its first read and reads now, so it stays");
+                FileFate::Untouched
+            }
         }
     }
 
@@ -175,3 +182,5 @@ pub(super) fn is_other_kind(path: &Path) -> bool {
 
 #[cfg(test)]
 mod kind_tests;
+#[cfg(test)]
+mod settle_tests;
