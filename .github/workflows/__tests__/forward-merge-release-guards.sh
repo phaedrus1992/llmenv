@@ -3524,6 +3524,89 @@ run_test "Issue #2972: a generator changed on the source is not run" \
 run_test "Issue #2972: a failing attribution regeneration bails" \
   test_2972_attribution_regeneration_failure_bails
 
+# ---------------------------------------------------------------------------
+# Issue #4602: a lockfile that merges cleanly can still be stale.
+# A real repo and real git. cargo and the generator are stubs.
+# ---------------------------------------------------------------------------
+refresh_fixture() {
+  local repo="$1"
+  git -C "$repo" init -q
+  git -C "$repo" config user.email t@example.invalid
+  git -C "$repo" config user.name t
+  git -C "$repo" config commit.gpgsign false
+  mkdir -p "$repo/scripts" "$repo/website/docs" "$repo/bin"
+  printf 'old\n' >"$repo/Cargo.lock"
+  printf 'old\n' >"$repo/THIRD-PARTY-LICENSES.md"
+  printf 'old\n' >"$repo/website/docs/third-party-licenses.md"
+  printf '#!/usr/bin/env bash\necho new >THIRD-PARTY-LICENSES.md\n' >"$repo/scripts/gen-attribution.sh"
+  printf 'bin/\n' >"$repo/.gitignore"
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm base
+  git -C "$repo" branch trusted
+  # The stub reads its own arguments, so the text stays unexpanded here.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nif [[ "$1" == metadata ]]; then exit "${STALE:-0}"; fi\necho fresh >Cargo.lock\n' \
+    >"$repo/bin/cargo"
+  chmod +x "$repo/bin/cargo"
+}
+
+refresh_run() {
+  local repo="$1" changed="$2" before
+  before=$(git -C "$repo" rev-parse HEAD)
+  printf 'x\n' >"$repo/$changed"
+  git -C "$repo" add -- "$changed"
+  git -C "$repo" commit -qm change
+  (
+    cd "$repo" || exit 1
+    PATH="$repo/bin:$PATH" bash -c "set -euo pipefail
+$(workflow_function regenerate_attribution)
+$(workflow_function refresh_stale_lockfiles)
+refresh_stale_lockfiles $before trusted" 2>&1
+  )
+}
+
+test_4602_stale_lockfile_is_regenerated() {
+  local repo out subject
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  out=$(STALE=101 refresh_run "$repo" Cargo.toml) || {
+    printf '  out: %s\n' "$out" >&2; return 1
+  }
+  subject=$(git -C "$repo" log -1 --format=%s)
+  local lock notices
+  lock=$(git -C "$repo" show HEAD:Cargo.lock)
+  notices=$(git -C "$repo" show HEAD:THIRD-PARTY-LICENSES.md)
+  trash "$repo" 2>/dev/null || true
+  [[ "$subject" == "chore(merge): regenerate stale lockfiles" && "$lock" == fresh && "$notices" == new ]]
+}
+
+test_4602_fresh_lockfile_adds_no_commit() {
+  local repo subject
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  STALE=0 refresh_run "$repo" Cargo.toml >/dev/null || return 1
+  subject=$(git -C "$repo" log -1 --format=%s)
+  trash "$repo" 2>/dev/null || true
+  [[ "$subject" == change ]]
+}
+
+test_4602_no_manifest_change_skips_the_check() {
+  local repo subject
+  repo=$(mktemp -d)
+  refresh_fixture "$repo"
+  STALE=101 refresh_run "$repo" notes.md >/dev/null || return 1
+  subject=$(git -C "$repo" log -1 --format=%s)
+  trash "$repo" 2>/dev/null || true
+  [[ "$subject" == change ]]
+}
+
+run_test "Issue #4602: a stale lockfile after a clean merge is regenerated" \
+  test_4602_stale_lockfile_is_regenerated
+run_test "Issue #4602: a current lockfile adds no commit" \
+  test_4602_fresh_lockfile_adds_no_commit
+run_test "Issue #4602: a merge with no manifest change skips the check" \
+  test_4602_no_manifest_change_skips_the_check
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
