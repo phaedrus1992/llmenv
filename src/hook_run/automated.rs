@@ -23,6 +23,12 @@ pub(super) fn person_text(prompt: &str) -> Option<String> {
     if rest == prompt {
         return Some(rest);
     }
+    // The harness can put its lead line and its note after the text of a person too.
+    let rest = rest.replace(PEER_LEAD, "");
+    let rest = rest
+        .split_once(PEER_NOTE)
+        .filter(|(person, _)| !person.trim().is_empty())
+        .map_or(rest.as_str(), |(person, _)| person);
     let text = rest.trim();
     (!text.is_empty() && !text.starts_with(PEER_NOTE)).then(|| text.to_owned())
 }
@@ -104,6 +110,12 @@ mod tests {
     fn text_that_a_person_adds_after_the_lead_line_stays() {
         let prompt = "Another Claude session sent a message:\nwhat did it mean?";
         assert_eq!(person_text(prompt).as_deref(), Some("what did it mean?"));
+    }
+
+    #[test]
+    fn a_harness_message_after_person_text_leaves_that_text_only() {
+        let prompt = "check this\nAnother Claude session sent a message:\n<agent-message>x</agent-message>\nThat \"other Claude session\" is an agent.";
+        assert_eq!(person_text(prompt).as_deref(), Some("check this"));
     }
 
     #[test]
