@@ -196,9 +196,13 @@ impl Run<'_> {
     /// it, as the listing does. A file that cannot be removed is also counted by the read of the
     /// queue after the run.
     fn unreadable(&mut self, path: &Path, error: &anyhow::Error) -> Step {
-        let reason = format!("{error:#}");
-        tracing::error!(file = %path.display(), %reason, "a queued job cannot be read");
-        match self.corrupt.settle(path) {
+        let fate = self.corrupt.settle(path);
+        // A file that reads now, or is of another kind, is not a read failure of this run.
+        if fate != FileFate::Untouched {
+            let reason = format!("{error:#}");
+            tracing::error!(file = %path.display(), %reason, ?fate, "a queued job cannot be read");
+        }
+        match fate {
             FileFate::Removed => self.done.unreadable += 1,
             FileFate::Stuck => self.done.unreadable_stuck += 1,
             FileFate::Kept => self.done.unreadable_kept += 1,

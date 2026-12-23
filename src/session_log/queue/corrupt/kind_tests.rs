@@ -41,10 +41,12 @@ proptest::proptest! {
             proptest::strategy::Just("session-log-record".to_string()),
             "[a-z]{1,10}(-[a-z]{1,10}){0,3}",
         ],
-        key in "[0-9a-f]{1,16}",
+        key in "[0-9a-z-]{0,16}",
     ) {
         let name = format!("{kind}-{key}.json");
-        let is_record = kind == "session-log-record";
+        // A kind of fewer words and a key that holds the rest also spell a record name.
+        proptest::prop_assume!(kind == "session-log-record" || !name.starts_with("session-log-record-"));
+        let is_record = kind == "session-log-record" && !key.is_empty() && !key.contains('-');
         proptest::prop_assert_eq!(is_other_kind(Path::new(&name)), !is_record, "{}", name);
     }
 }

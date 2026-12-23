@@ -54,11 +54,6 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             }
         }
     }
-    let (removed, stuck, kept) = (
-        corrupt.files_removed,
-        corrupt.files_stuck,
-        corrupt.files_kept,
-    );
     // A record whose time cannot be read sorts last. It is still recorded, and the file order
     // keeps it stable between two runs.
     jobs.sort_by(|a, b| {
@@ -72,9 +67,9 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
         .collect();
     Ok(Scan {
         jobs,
-        removed,
-        stuck,
-        kept,
+        removed: corrupt.files_removed,
+        stuck: corrupt.files_stuck,
+        kept: corrupt.files_kept,
     })
 }
 

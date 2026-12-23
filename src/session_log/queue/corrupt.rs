@@ -162,12 +162,15 @@ pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
 /// checkpoint folder, and this drain must not remove it.
 pub(super) fn is_other_kind(path: &Path) -> bool {
     let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
-    let key = path
+    let Some(key) = path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .and_then(|name| name.strip_suffix(".json"))
-        .and_then(|stem| stem.strip_prefix(&prefix));
-    !key.is_some_and(|key| !key.is_empty() && !key.contains('-'))
+        .and_then(|stem| stem.strip_prefix(&prefix))
+    else {
+        return true;
+    };
+    key.is_empty() || key.contains('-')
 }
 
 #[cfg(test)]
