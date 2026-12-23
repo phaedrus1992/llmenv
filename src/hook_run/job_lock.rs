@@ -95,8 +95,10 @@ pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
         )
     })?;
     match file.try_lock() {
-        Ok(()) if !is_the_file_at(&file, lock) => Ok(None),
         Ok(()) => {
+            if !is_the_file_at(&file, lock)? {
+                return Ok(None);
+            }
             record_holder(&file, lock, job);
             Ok(Some(file))
         }
@@ -110,21 +112,23 @@ pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
 
 /// Whether `lock` still names the open `file`. A finished job removes its lock file, and a job that
 /// opened the old file before then would hold a lock that no later job can see.
-fn is_the_file_at(file: &File, lock: &Path) -> bool {
+///
+/// # Errors
+/// The lock file cannot be checked for a reason other than its absence. The job is not held by
+/// another job then, so the caller must not report it as held.
+fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(lock)) {
-        (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
+        (Ok(open), Ok(named)) => Ok(open.dev() == named.dev() && open.ino() == named.ino()),
         // The lock file is gone, so a finished job removed it.
-        (_, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
-        (open, named) => {
-            tracing::error!(
-                lock = %lock.display(),
-                open_error = ?open.err(),
-                named_error = ?named.err(),
-                "cannot compare the lock file with the open file, so the job counts as held"
-            );
-            false
-        }
+        (_, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        (open, named) => Err(anyhow::anyhow!(
+            "the lock {} cannot be compared with the open file (open file: {:?}, named file: {:?}). \
+             Fix: check the permissions of the state folder.",
+            lock.display(),
+            open.err(),
+            named.err()
+        )),
     }
 }
 
@@ -325,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stat_error_on_the_lock_file_is_logged_and_does_not_pass_for_a_replaced_file() {
+    fn a_stat_error_on_the_lock_file_is_an_error_and_not_a_held_lock() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let lock = lock_of(dir.path(), "cbm-index-abc.json");
@@ -333,13 +337,13 @@ mod tests {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
         let cannot_stat = std::fs::metadata(&lock).is_err();
 
-        let logs = crate::test_log_capture::capture_logs(|| {
-            assert!(!is_the_file_at(&file, &lock));
-        });
+        let outcome = is_the_file_at(&file, &lock);
 
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(cannot_stat, "this test cannot run as root");
-        assert!(logs.contains("cannot compare the lock file"), "{logs}");
+        let text = format!("{:#}", outcome.unwrap_err());
+        assert!(text.contains("cannot be compared"), "{text}");
+        assert!(text.contains("Fix:"), "{text}");
     }
 
     #[test]
@@ -349,11 +353,7 @@ mod tests {
         let file = File::create(&lock).unwrap();
         std::fs::remove_file(&lock).unwrap();
 
-        let logs = crate::test_log_capture::capture_logs(|| {
-            assert!(!is_the_file_at(&file, &lock));
-        });
-
-        assert!(!logs.contains("cannot compare"), "{logs}");
+        assert!(!is_the_file_at(&file, &lock).unwrap());
     }
 
     #[test]
@@ -636,13 +636,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join("icm-store-6.lock");
         let file = std::fs::File::create(&lock).unwrap();
-        assert!(is_the_file_at(&file, &lock));
+        assert!(is_the_file_at(&file, &lock).unwrap());
         std::fs::remove_file(&lock).unwrap();
         std::fs::File::create(&lock).unwrap();
-        assert!(!is_the_file_at(&file, &lock));
+        assert!(!is_the_file_at(&file, &lock).unwrap());
         std::fs::remove_file(&lock).unwrap();
         assert!(
-            !is_the_file_at(&file, &lock),
+            !is_the_file_at(&file, &lock).unwrap(),
             "a removed file is not the lock"
         );
     }
