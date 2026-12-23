@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use super::pending::is_absent;
 use crate::hook_run::checkpoint;
 
 /// The one notice for the queued job files that were removed because they cannot be read (#4226).
@@ -86,7 +85,7 @@ impl CorruptJobs {
     pub(super) fn settle(&mut self, path: &Path) -> FileFate {
         match checkpoint::load(path) {
             // Another process removed the file after the listing.
-            Err(_) if is_absent(path) => FileFate::Untouched,
+            Err(_) if crate::hook_run::job_lock::finished(path) => FileFate::Untouched,
             // A checkpoint of another job kind is not a record of this queue, whatever the error.
             Err(e) if is_other_kind(path) => {
                 tracing::warn!(

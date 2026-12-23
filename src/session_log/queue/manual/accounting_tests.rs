@@ -6,7 +6,6 @@ use crate::hook_run::checkpoint::JobKind;
 use crate::hook_run::job_lock;
 
 use super::super::corrupt::{CorruptJobs, is_corrupt};
-use super::super::pending::is_absent;
 use super::super::tests::queue_at_with_id;
 use super::super::{Drained, drain_reporting};
 use super::leftover::{Files, leftover};
@@ -40,11 +39,13 @@ fn a_stat_error_is_not_a_confirmed_absence() {
     std::fs::write(folder.join("job.json"), "{}").unwrap();
     mode(&folder, 0o000);
 
-    let absent = is_absent(&folder.join("job.json"));
+    let absent = crate::hook_run::job_lock::finished(&folder.join("job.json"));
     mode(&folder, 0o700);
 
     assert!(!absent);
-    assert!(is_absent(&folder.join("none.json")));
+    assert!(crate::hook_run::job_lock::finished(
+        &folder.join("none.json")
+    ));
 }
 
 #[test]

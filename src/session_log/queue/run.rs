@@ -5,7 +5,6 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::corrupt::{CorruptJobs, FileFate};
-use super::pending::is_absent;
 use super::{
     JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
 };
@@ -161,7 +160,7 @@ impl Run<'_> {
         let checkpoint = match checkpoint::load(&path) {
             Ok(checkpoint) => checkpoint,
             // Another process finished the job after the listing.
-            Err(_) if is_absent(&path) => return Ok(Step::Next),
+            Err(_) if job_lock::finished(&path) => return Ok(Step::Next),
             Err(_) => return Ok(self.unreadable(&path)),
         };
         if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
@@ -226,15 +225,13 @@ impl Run<'_> {
     /// Record one job that this run holds the lock of. A record child of the same job can fail
     /// between the first read and the lock, so the job is read again under the lock.
     fn send(&mut self, path: &Path, held: File) -> Result<Step, Failure> {
-        let checkpoint = &match checkpoint::load(path) {
-            Ok(checkpoint) => checkpoint,
-            Err(_) => {
-                // The job file goes first, so the release removes the lock file with it.
-                let step = self.unreadable(path);
-                release(held, path);
-                return Ok(step);
-            }
+        let Ok(checkpoint) = checkpoint::load(path) else {
+            // The job file goes first, so the release removes the lock file with it.
+            let step = self.unreadable(path);
+            release(held, path);
+            return Ok(step);
         };
+        let checkpoint = &checkpoint;
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
             Ok(payload) => payload,
             Err(e) => {

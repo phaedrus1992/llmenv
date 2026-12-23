@@ -47,7 +47,7 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
             }
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.
-            Entry::Unreadable(path, _) if is_absent(&path) => {}
+            Entry::Unreadable(path, _) if crate::hook_run::job_lock::finished(&path) => {}
             Entry::Unreadable(path, _) => {
                 // The counts of `corrupt` hold the fate of the file. A removed job leaves no
                 // lock file behind.
@@ -86,9 +86,4 @@ pub(super) fn event_millis(checkpoint: &Checkpoint) -> Option<i128> {
         .parse::<jiff::Timestamp>()
         .ok()
         .map(|ts| i128::from(ts.as_millisecond()))
-}
-
-/// Whether the path is confirmed absent. A stat error is not a confirmed absence, and is logged.
-pub(super) fn is_absent(path: &Path) -> bool {
-    crate::hook_run::job_lock::finished(path)
 }
