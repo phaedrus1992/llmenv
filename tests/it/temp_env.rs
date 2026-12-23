@@ -154,6 +154,32 @@ fn the_state_folder_of_an_engine_does_not_move_the_shared_folder() {
     assert!(!entry.exists(), "clean did not sweep the shared folder");
 }
 
+/// `clean` deletes old files in the shared folder, so the environment does not name it (#4667).
+#[test]
+fn clean_does_not_sweep_the_folder_that_the_shell_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join(".cache/llmenv/claude-code/state");
+    std::fs::create_dir_all(&engine).unwrap();
+    let mine = dir.path().join("mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    let entry = mine.join("keep");
+    std::fs::write(&entry, "x").unwrap();
+    // `clean` rejects a zero age.
+    std::thread::sleep(Duration::from_secs(2));
+    llmenv(
+        dir.path(),
+        &["clean", "--tmp-older-than", "1s"],
+        &[
+            ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
+            ("LLMENV_TMPDIR", mine.to_str().unwrap()),
+        ],
+    );
+    assert!(
+        entry.exists(),
+        "clean deleted a file that llmenv does not own"
+    );
+}
+
 /// A temp folder that cannot be used costs the shell only that variable.
 #[test]
 fn export_prints_the_other_variables_when_the_temp_folder_is_not_usable() {

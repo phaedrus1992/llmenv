@@ -33,10 +33,6 @@ pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
     if !is_engine_state(&state) {
         return Ok(state.join("tmp"));
     }
-    // The first export recorded the folder, which keeps a custom state folder of the user.
-    if let Some(named) = std::env::var_os(SHARED_VAR).filter(|v| !v.is_empty()) {
-        return Ok(PathBuf::from(named));
-    }
     Ok(crate::paths::default_state_dir()?.join("tmp"))
 }
 
