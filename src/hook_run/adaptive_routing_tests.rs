@@ -186,15 +186,23 @@ fn hook_cwd_prefers_the_payload_then_the_fallback() {
     );
 }
 
-/// With adaptive recall off, the turn actions are tag recalls, and an automated message sends none.
+/// Without the adaptive flow the turn actions are tag recalls, and an automated message sends
+/// none. The adaptive flow needs a state folder, so a session with no state folder is stateless too.
 #[tokio::test]
 async fn a_stateless_turn_sends_no_recall_for_an_automated_message() {
-    for (prompt, recalls) in [
+    let adaptive = MemoryHookSettings {
+        adaptive_recall: true,
+        ..MemoryHookSettings::default()
+    };
+    let automated = "<task-notification><task-id>b1</task-id></task-notification>";
+    for (settings, prompt, recalls) in [
+        (None, automated, false),
+        (Some(&adaptive), automated, false),
         (
-            "<task-notification><task-id>b1</task-id></task-notification>",
-            false,
+            None,
+            "check this <task-notification>x</task-notification>",
+            true,
         ),
-        ("check this <task-notification>x</task-notification>", true),
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -209,7 +217,7 @@ async fn a_stateless_turn_sends_no_recall_for_an_automated_message() {
         run_event_memory(MemoryCall {
             event: HookEvent::TurnStart,
             client: &client,
-            settings: None,
+            settings,
             session_id: Some("s1"),
             state_dir: None,
             payload: &json!({"prompt": prompt}),
