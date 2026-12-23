@@ -125,13 +125,13 @@ fn conclude(
         Ok(done) => done,
         Err(stopped) => &stopped.done,
     };
-    let (left, mut files, count_error) = match last {
+    let (counted, mut files) = match last {
         Ok(scan) => {
             let files = Files {
                 lost: first.lost + scan.removed,
                 ..Files::of(&scan)
             };
-            (Some(scan.jobs.len()), files, None)
+            (Ok(scan.jobs.len()), files)
         }
         // The run met some files that it could not remove, and the read that would count them
         // again failed, so the run's own count is the best answer.
@@ -141,10 +141,11 @@ fn conclude(
                 kept: first.kept.max(ran.listed_kept) + ran.unreadable_kept,
                 ..first
             };
-            (None, files, Some(e))
+            (Err(e), files)
         }
     };
     files.lost += ran.unreadable;
+    let left = counted.as_ref().ok().copied();
     match result {
         Err(stopped) => {
             let done = &stopped.done;
@@ -154,21 +155,23 @@ fn conclude(
                 |left| format!(" Records still queued: {}.", unrecorded(done, left)),
             );
             report.line(&format!("Stopped on an error.{still}{}", waiting(done)));
-            Err(match count_error {
-                Some(e) => stopped.failure.error.context(format!(
+            Err(match counted {
+                Err(e) => stopped.failure.error.context(format!(
                     "the queue cannot be counted after the failed drain: {e:#}"
                 )),
-                None => stopped.failure.error,
+                Ok(_) => stopped.failure.error,
             })
         }
         Ok(done) => {
             summarize(report, &done, files, left);
-            let Some(left) = left else {
-                report.line("The queue count is not available. The llmenv log names the cause.");
-                let cause = count_error.unwrap_or_else(|| anyhow::anyhow!("no queue count"));
-                return Err(cause.context("the queue cannot be counted after the drain"));
-            };
-            leftover(&done, files, left).map_or(Ok(()), Err)
+            match counted {
+                Err(cause) => {
+                    report
+                        .line("The queue count is not available. The llmenv log names the cause.");
+                    Err(cause.context("the queue cannot be counted after the drain"))
+                }
+                Ok(left) => leftover(&done, files, left).map_or(Ok(()), Err),
+            }
         }
     }
 }
