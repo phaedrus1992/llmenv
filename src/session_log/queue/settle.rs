@@ -53,7 +53,10 @@ pub(super) fn settle_failure(
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?;
     }
-    if (!is_transient(&failure.error) || aged)
+    // A fault of the state folder or the config says nothing about the record, so it does not
+    // use an attempt. The drain stops, and the job stays queued until the fault is fixed.
+    let local = failure.notice == super::DRAIN_STATE_NOTICE;
+    if ((!is_transient(&failure.error) && !local) || aged)
         && checkpoint::note_failure(path)
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?
