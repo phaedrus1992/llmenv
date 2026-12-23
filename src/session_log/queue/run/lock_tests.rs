@@ -168,13 +168,16 @@ fn the_log_gives_the_cause_of_the_read_that_decided() {
         done: Drained::default(),
     };
 
+    let cause = format!("{:#}", checkpoint::load(&job).unwrap_err());
     let logs = crate::test_log_capture::capture_logs(|| {
         run.unreadable(&job);
     });
 
-    assert!(logs.contains("bad content was removed"), "{logs}");
+    let removed = logs
+        .lines()
+        .find(|line| line.contains("bad content was removed"));
     assert!(
-        logs.contains("expected"),
-        "the JSON error of the second read is the reason: {logs}"
+        removed.is_some_and(|line| line.contains(&cause)),
+        "the error of the second read is the reason ({cause}): {logs}"
     );
 }
