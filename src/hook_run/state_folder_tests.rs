@@ -12,6 +12,11 @@ fn state_folder(cmd: &Command) -> Option<PathBuf> {
         .and_then(|(_, value)| value.map(PathBuf::from))
 }
 
+/// The folder that a spawner resolves in this process.
+fn expected_state_folder() -> PathBuf {
+    super::checkpoint::state_folder::absolute_state_dir().expect("the state folder resolves")
+}
+
 #[test]
 fn a_respawned_job_sees_the_absolute_state_folder_in_its_own_working_folder() {
     let dir = tempfile::tempdir().expect("a temporary folder");
@@ -42,7 +47,7 @@ fn each_detached_command_carries_the_absolute_state_folder() {
         icm_store_command("/bin/llmenv".into(), None),
     ] {
         let folder = state_folder(&cmd).expect("the child gets the state folder");
-        assert!(folder.is_absolute(), "{}", folder.display());
+        assert_eq!(folder, expected_state_folder());
     }
 }
 
@@ -56,5 +61,5 @@ fn the_index_job_wrapper_carries_the_absolute_state_folder() {
 
     let folder = state_folder(&wrapped).expect("the child gets the state folder");
 
-    assert!(folder.is_absolute(), "{}", folder.display());
+    assert_eq!(folder, expected_state_folder());
 }
