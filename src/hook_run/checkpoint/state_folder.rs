@@ -148,6 +148,24 @@ mod tests {
             .and_then(|(_, value)| value.map(PathBuf::from))
     }
 
+    proptest::proptest! {
+        /// Whatever relative folder a caller sets, the child gets an absolute one, and a second
+        /// pin of that value changes nothing.
+        #[test]
+        fn a_folder_that_the_caller_set_always_reaches_the_child_absolute(
+            folder in "[a-z][a-z./-]{0,19}",
+        ) {
+            let mut cmd = std::process::Command::new("llmenv");
+            cmd.env("LLMENV_STATE_DIR", &folder);
+            pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+            let first = pinned(&cmd).unwrap();
+            proptest::prop_assert!(first.is_absolute(), "{}", first.display());
+
+            pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+            proptest::prop_assert_eq!(pinned(&cmd).unwrap(), first);
+        }
+    }
+
     #[test]
     fn a_relative_state_folder_reaches_a_child_as_an_absolute_path() {
         let mut cmd = std::process::Command::new("llmenv");
