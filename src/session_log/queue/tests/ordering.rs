@@ -53,6 +53,8 @@ proptest::proptest! {
             queue_at_with_id(dir.path(), &ts, &format!("id-{index}"));
         }
         let jobs = pending_records(dir.path()).unwrap();
+        // Every queued record comes back, dated or not.
+        prop_assert_eq!(jobs.len(), times.len());
         let keys: Vec<(Option<i128>, PathBuf)> = jobs
             .iter()
             .map(|(path, checkpoint)| (event_millis(checkpoint), path.clone()))
