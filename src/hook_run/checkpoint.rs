@@ -421,8 +421,8 @@ pub(crate) fn begin(
             Ok(earlier) => {
                 checkpoint.attempts = earlier.attempts.saturating_add(1).min(MAX_ATTEMPTS);
             }
-            // A stat error is not a confirmed absence.
-            Err(_) if matches!(earlier_path.try_exists(), Ok(false)) => {}
+            // `finished` is true only for a confirmed absence, not for a stat error.
+            Err(_) if super::job_lock::finished(&earlier_path) => {}
             // A count that restarts at 1 hides an indexer that always fails.
             Err(e) => {
                 tracing::error!(file = %earlier_path.display(), "the earlier checkpoint is unreadable");
