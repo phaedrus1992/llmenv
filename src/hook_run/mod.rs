@@ -485,6 +485,7 @@ async fn run_event_memory(call: MemoryCall<'_>) -> anyhow::Result<HookText> {
         global_topics: call.settings.map_or(&[], |s| &s.global_topics),
         failure_recall: call.settings.is_none_or(|s| s.failure_recall),
         state_dir,
+        wave2_cutoff: adaptive::WAVE2_CUTOFF,
     };
     match call.event {
         HookEvent::SessionStart => {
