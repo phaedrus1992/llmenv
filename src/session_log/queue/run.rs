@@ -116,7 +116,7 @@ pub(super) fn drain_reporting(
             }
             Err(failure) => {
                 return Err(Stopped {
-                    done: run.done,
+                    done: Box::new(run.done),
                     failure,
                 });
             }

@@ -176,7 +176,7 @@ proptest::proptest! {
         let completed = result.is_ok();
         let done = match result {
             Ok(done) => done,
-            Err(stopped) => stopped.done,
+            Err(stopped) => *stopped.done,
         };
 
         let left = scan.jobs.len();

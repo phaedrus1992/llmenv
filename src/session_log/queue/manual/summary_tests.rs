@@ -244,10 +244,10 @@ fn a_failed_count_after_a_drain_still_reports_what_the_drain_did() {
 #[test]
 fn a_failed_count_after_a_failed_drain_keeps_the_error_of_the_drain() {
     let stopped = Stopped {
-        done: Drained {
+        done: Box::new(Drained {
             recorded: 7,
             ..Drained::default()
-        },
+        }),
         failure: failed("the server refused the write"),
     };
     let mut result = Ok(());

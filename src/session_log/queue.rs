@@ -172,9 +172,10 @@ fn drain_with(
         .map_err(|stopped| stopped.failure)
 }
 
-/// A drain that ended on a failure, with what it did before the failure.
+/// A drain that ended on a failure, with what it did before the failure. The counts sit in a box,
+/// so the `Err` of a drain result stays small.
 struct Stopped {
-    done: Drained,
+    done: Box<Drained>,
     failure: Failure,
 }
 
