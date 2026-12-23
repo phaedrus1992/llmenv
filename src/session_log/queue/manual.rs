@@ -184,10 +184,20 @@ fn unrecorded(done: &Drained, left: usize) -> usize {
 
 /// The sentence about the jobs that wait for a record process, or an empty text when no job waits.
 fn waiting(done: &Drained) -> String {
-    if done.held == 0 {
-        return String::new();
+    let mut text = String::new();
+    if done.held > 0 {
+        text.push_str(&format!(
+            " Held by a running record process: {}.",
+            done.held
+        ));
     }
-    format!(" Held by a running record process: {}.", done.held)
+    if done.lock_faults > 0 {
+        text.push_str(&format!(
+            " Jobs whose lock cannot be taken: {}. Run `llmenv doctor` to check the state folder.",
+            done.lock_faults
+        ));
+    }
+    text
 }
 
 /// The lines about what a drain did. `left` is `None` when the drain ended on an error or the

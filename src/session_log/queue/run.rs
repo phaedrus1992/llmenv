@@ -38,6 +38,9 @@ pub(super) struct Drained {
     pub(super) listed_stuck: usize,
     /// Job files that the last listing of the run could not read, and left in the queue.
     pub(super) listed_kept: usize,
+    /// Jobs left in the queue because their lock file cannot be opened or checked. The run goes on
+    /// with the jobs behind them.
+    pub(super) lock_faults: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
     /// How many times the run listed the queue folder. Only a test reads it.
@@ -170,9 +173,21 @@ impl Run<'_> {
         }
         // A record child of this checkpoint can run now. It holds the same lock, so this drain
         // leaves the job to it (#4231).
-        let Some(held) =
-            job_lock::take_unfinished(&path, JobKind::SessionLogRecord).map_err(state_failure)?
-        else {
+        let held = match job_lock::take_unfinished(&path, JobKind::SessionLogRecord) {
+            Ok(held) => held,
+            // The fault belongs to this job. The jobs behind it can still run, and this one stays
+            // queued, so the run ends with an error that counts it.
+            Err(e) => {
+                tracing::error!(
+                    file = %path.display(),
+                    error = %format!("{e:#}"),
+                    "cannot take the lock of the job, so the job stays queued"
+                );
+                self.done.lock_faults += 1;
+                return Ok(Step::Next);
+            }
+        };
+        let Some(held) = held else {
             // The same answer means a held lock, or a job that a record child finished since the
             // listing. Only the first is a held job.
             match why_not_locked(path.try_exists()) {

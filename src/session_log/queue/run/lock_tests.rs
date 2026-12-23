@@ -84,6 +84,31 @@ fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
     );
 }
 
+#[test]
+fn a_job_whose_lock_cannot_be_taken_stays_queued_and_the_jobs_behind_it_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-4");
+    let good = queue_at_with_id(dir.path(), "2026-12-04T04:00:02Z", "id-5");
+    // A folder in place of the lock file cannot be opened as a lock.
+    std::fs::create_dir(job_lock::beside(&broken)).unwrap();
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+
+    let done = super::super::drain_reporting(
+        dir.path(),
+        super::super::MAX_DRAIN_PER_RUN,
+        &mut record,
+        &mut || {},
+        &mut |_| {},
+    )
+    .map_err(|stopped| stopped.failure.error)
+    .unwrap();
+
+    assert_eq!(done.lock_faults, 1);
+    assert_eq!(done.recorded, 1);
+    assert!(broken.exists(), "the job with the broken lock stays queued");
+    assert!(!good.exists(), "the job behind it is recorded");
+}
+
 /// A lock file that an earlier record child left beside a job.
 fn lock_beside(job: &std::path::Path) -> std::path::PathBuf {
     let lock = job_lock::beside(job);
