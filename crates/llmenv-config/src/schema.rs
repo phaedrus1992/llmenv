@@ -4,6 +4,7 @@ mod cache;
 mod hooks;
 mod memory_defaults;
 mod permissions;
+mod prune_after;
 mod task_tracker;
 mod throttle;
 
@@ -15,6 +16,7 @@ use memory_defaults::{default_adaptive_recall, default_failure_recall, default_g
 pub use permissions::{
     NativePermissionRules, PermissionMode, PermissionPreset, PermissionRule, Permissions,
 };
+pub use prune_after::{PruneAfter, PruneAfterError, PruneAges};
 pub use task_tracker::TaskTracker;
 pub use throttle::Throttle;
 
@@ -1161,15 +1163,16 @@ pub struct Memory {
     /// `consolidation.enabled` (default: false — opt-in).
     #[serde(default)]
     pub consolidation: Option<ConsolidationConfig>,
-    /// Per-type retention policy for memory pruning (R4). When `None`,
-    /// `llmenv memory prune` uses its importance-based prune. When
-    /// `Some(Config)`, `llmenv memory prune` refuses to run, because ICM's
-    /// recall output has no record age or type to apply the durations to
-    /// (#2386).
+    /// Per-type retention policy. When it is set, `llmenv memory prune` refuses to run, because an
+    /// ICM record has no memory type to apply the durations to (#2386). Use `prune_after`.
     #[serde(default)]
     pub retention: Option<RetentionConfig>,
-    /// Whether to automatically run `llmenv memory prune` during
-    /// `llmenv materialize`. Defaults to `false` — opt-in.
+    /// How old a low- or medium-importance memory must be before `llmenv memory prune` can delete
+    /// it (#3420). Unset means the defaults for the command, and no `auto_prune`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prune_after: Option<PruneAfter>,
+    /// Whether `llmenv export` and `llmenv regenerate` run `llmenv memory prune`, one time each
+    /// day for a project. It needs `prune_after`. Defaults to `false` — opt-in.
     #[serde(default)]
     pub auto_prune: bool,
     /// Per-tier permission override for the ICM MCP's tools (#946). Falls

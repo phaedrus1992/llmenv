@@ -122,10 +122,14 @@ fn validate_memory(mem: &Memory, host: &BTreeMap<String, HostEntry>) -> Result<(
     }
     match mem.wakeup_max_tokens {
         Some(n) if !crate::WAKEUP_MAX_TOKENS_RANGE.contains(&n) => {
-            Err(ValidateError::MemoryWakeupMaxTokensInvalid(n))
+            return Err(ValidateError::MemoryWakeupMaxTokensInvalid(n));
         }
-        _ => Ok(()),
+        _ => {}
     }
+    if let Some(after) = &mem.prune_after {
+        after.ages()?;
+    }
+    Ok(())
 }
 
 fn validate_throttle(th: &Throttle) -> Result<(), ValidateError> {

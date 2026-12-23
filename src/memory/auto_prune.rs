@@ -1,5 +1,7 @@
 //! The `auto_prune` pass that runs during materialize (#270, #2941, #2947).
 
+mod daily;
+
 /// Whether the active memory entry asks for `auto_prune`. `memory` is the merged list of the root
 /// config and the firing bundles, the list that picks the memory server. Only one entry can be
 /// active: with two, the server does not resolve and nothing is pruned. An inactive entry names a
@@ -45,6 +47,33 @@ fn ambiguous_notice(
     })
 }
 
+/// The notice for an `auto_prune: true` with no `prune_after`, or `None`. A prune deletes for good,
+/// so an entry from before the age rule does not start one by an upgrade (#3420).
+fn no_ages_notice(
+    memory: &[crate::config::Memory],
+    active_tags: &std::collections::BTreeSet<String>,
+) -> Option<String> {
+    single_active(memory, active_tags)
+        .is_some_and(|entry| entry.prune_after.is_none())
+        .then(|| {
+            "warning: auto_prune did not run: the memory entry has no `prune_after`. Fix: add \
+             `prune_after: { low: 30d, medium: 90d }` to it, or set auto_prune to false"
+                .to_string()
+        })
+}
+
+/// The time after which an automatic pass starts no more calls. It runs one time each day, and
+/// `llmenv export` holds the shell prompt for it, so the value is the wait that a user accepts.
+const DEFAULT_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether this project had no pass on `server` with this `entry` in the last day. It marks the
+/// pass as done.
+fn due_today(server: &str, entry: &str) -> anyhow::Result<bool> {
+    let project = super::project::session_project(&std::env::current_dir()?)?;
+    let now = crate::hook_run::session_state::unix_now();
+    daily::claim(&crate::paths::state_dir()?, &[&project, server, entry], now)
+}
+
 /// Run an automatic prune pass during materialize if the active memory entry has
 /// `auto_prune: true`. `active` is the scope set of the render, so with `--scope` the check and
 /// the prune use the same entry and the same server (#2947). Fail-soft: errors are printed as
@@ -71,17 +100,36 @@ pub(crate) fn auto_prune_if_enabled(
     if !wants_auto_prune(&merged.memory, &active.tags) {
         return;
     }
+    // The pass below reports a server that does not resolve, so here it only shares one stamp.
+    let server = crate::hook_run::memory_url(config, config_dir, active)
+        .and_then(|endpoint| endpoint.into_url())
+        .unwrap_or_default();
+    let entry = format!("{:?}", single_active(&merged.memory, &active.tags));
+    match due_today(&server, &entry) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            eprintln!(
+                "warning: auto_prune did not run: {e:#}. Fix: run llmenv in a project folder, and \
+                 make the state folder writable"
+            );
+            return;
+        }
+    }
+    if let Some(warning) = no_ages_notice(&merged.memory, &active.tags) {
+        eprintln!("{warning}");
+        return;
+    }
 
     tracing::info!("auto_prune: running memory prune pass during materialize");
-    match super::prune::run_with(config, config_dir, active, &merged.memory, false) {
+    let mode = super::prune::PruneMode {
+        time_limit: Some(DEFAULT_TIME_LIMIT),
+        ..Default::default()
+    };
+    match super::prune::run_with(config, config_dir, active, &merged.memory, mode) {
         Ok(result) => {
-            tracing::info!(
-                "auto_prune: forgot {} record(s) ({} total evaluated)",
-                result.forgotten,
-                result.total
-            );
-            if let Some(kept) = result.kept_unplaced() {
-                eprintln!("warning: auto_prune kept {kept}");
+            for line in result.notices() {
+                eprintln!("{line}");
             }
         }
         // `tracing` warnings are off at the default log level, and the user must learn that
@@ -209,6 +257,20 @@ mod tests {
                 proptest::prop_assert_eq!(wants_auto_prune(&memory, &active), expected);
             }
         }
+    }
+
+    #[test]
+    fn auto_prune_without_prune_after_names_the_key() {
+        let entry = |extra: &str| -> crate::config::Memory {
+            serde_yaml::from_str(&format!(
+                "{{server_host: h, port: 1, when: [t], auto_prune: true{extra}}}"
+            ))
+            .unwrap()
+        };
+        let tags = std::collections::BTreeSet::from(["t".to_string()]);
+        let notice = no_ages_notice(&[entry("")], &tags).unwrap();
+        assert!(notice.contains("add `prune_after:"), "{notice}");
+        assert_eq!(no_ages_notice(&[entry(", prune_after: {}")], &tags), None);
     }
 
     #[test]

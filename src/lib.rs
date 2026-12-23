@@ -30,7 +30,7 @@ pub mod materialize;
 mod materialize_trace;
 pub mod mcp;
 mod mcp_trace;
-pub mod memory;
+pub(crate) mod memory;
 pub mod merge;
 pub(crate) mod onboarding;
 pub mod panic_hook;
