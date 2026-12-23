@@ -26,6 +26,7 @@ mod marketplace_names;
 use marketplace_names::{report_declared_names, unused_marketplaces};
 mod marketplace_pins;
 mod mcp_text;
+mod memory_growth;
 mod network;
 mod opencode;
 mod orphan_codebase_memory;
@@ -668,6 +669,45 @@ fn run_doctor_codex(
             config_path.display()
         ),
     }
+}
+
+/// Check the size of the memory store on the active server. Prints nothing when the active scope
+/// has no memory server that resolves, because the `ICM server:` section reports that.
+fn run_doctor_memory_growth(
+    use_color: bool,
+    config: &Config,
+    config_dir: &Path,
+    active: &crate::scope::ActiveScopes,
+) {
+    let scope = icm_server_scope(config, config_dir, active);
+    let url = crate::memory::memory_url(config, config_dir, active)
+        .and_then(crate::memory::MemoryEndpoint::into_url);
+    let Ok(url) = url else { return };
+    let transcripts = config
+        .session_log_resolved()
+        .transcript
+        .is_some_and(|t| t.enabled);
+    // A server that only this host uses has no cleanup job to expect.
+    let shared =
+        scope == IcmServerScope::Remote || listens_on_the_network(config, config_dir, active);
+    memory_growth::run_doctor_memory_growth(use_color, url, transcripts, shared);
+}
+
+/// Whether this host serves memory to other hosts.
+fn listens_on_the_network(
+    config: &Config,
+    config_dir: &Path,
+    active: &crate::scope::ActiveScopes,
+) -> bool {
+    // The caller has a resolved address, so an unreadable bundle was already reported.
+    let Ok(merged) = crate::memory::merged_memory(config, config_dir, active) else {
+        return false;
+    };
+    super::find_local_memory_entry(&merged.memory, active).is_some_and(|m| {
+        m.listen_host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| !ip.is_loopback())
+    })
 }
 
 /// Claude Code field-prefix patterns: a bare `<field>:<value>` filter, as
@@ -1660,6 +1700,7 @@ pub(super) fn run_doctor(
     match crate::paths::state_dir() {
         Ok(state_dir) => {
             background::run_doctor_checkpoints(use_color, &state_dir, &config);
+            run_doctor_memory_growth(use_color, &config, &config_dir, &active);
             recall_health::run_doctor_recall_health(use_color, &state_dir);
         }
         Err(e) => eprintln!(

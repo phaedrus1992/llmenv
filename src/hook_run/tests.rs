@@ -728,6 +728,7 @@ fn memory_url_uses_persisted_cache_when_key_matches() {
         default_importance: None,
         type_importance: std::collections::BTreeMap::new(),
         retention: None,
+        prune_after: None,
         auto_prune: false,
         consolidation: None,
         mcp_permissions: None,
