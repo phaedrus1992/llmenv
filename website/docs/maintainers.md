@@ -36,7 +36,7 @@ details in [release.md](release.md).
 
 The workflows are in `.github/workflows/`.
 
-- `ci` runs on each pull request. The `test` job runs `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo nextest run --profile ci`. The `deny` and `hawk` jobs run `cargo deny` and `scripts/hawk-check.sh`. `test`, `deny`, and `hawk` are required checks, and each job skips itself when its files did not change.
+- `ci` runs on each pull request. (changed in v3.16.0) A push to `release/**` also runs the `test`, `deny`, and `hawk` jobs, and a newer push to the same branch cancels the run. The local pre-push hook runs no clippy and no hawk. The `test` job runs `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo nextest run --profile ci`. The `deny` and `hawk` jobs run `cargo deny` and `scripts/hawk-check.sh`. `test`, `deny`, and `hawk` are required checks, and each job skips itself when its files did not change.
 - `coverage` runs `cargo llvm-cov` on a pull request that changes Rust, test, script, or changelog files. It fails when total line coverage is below 64%. Raise the floor when the coverage rises; never lower it.
 - `mutants` runs `cargo mutants` on a pull request that touches `crates/llmenv-config`, `src/merge`, or `src/hook_run`. It tests only the mutants on the changed lines, and the job fails when one survives. A full sweep runs every Monday at 04:00 UTC and only reports.
 - `codeql` scans Python, JavaScript and TypeScript, Rust, and the workflows. A pull request scans only the languages whose files changed, and uploads an empty result for the others. A push to `main` or `release/**` and the weekly run (Monday 05:00 UTC) scan every language, so an unchanged language never closes its open alerts.
@@ -46,7 +46,7 @@ The workflows are in `.github/workflows/`.
 
 ## Developer tooling
 
-- `scripts/hawk-check.sh` (the CI `hawk` job and the `cargo-hawk` pre-push hook) builds into `target/hawk`,
+- `scripts/hawk-check.sh` (the CI `hawk` job, and you by hand) builds into `target/hawk`,
   so `cargo clean` removes the hawk build.
   Before this, hawk built into `$TMPDIR/cargo-hawk-target/`, which nothing cleaned.
   Remove old directories once with `trash "${TMPDIR:-/tmp}/cargo-hawk-target"`.
