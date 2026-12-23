@@ -27,6 +27,25 @@ pub(crate) fn absolute_state_dir() -> anyhow::Result<PathBuf> {
     absolute(&crate::paths::state_dir()?)
 }
 
+/// The state folder of `llmenv drain`, which must be an absolute path. The drain moves into the
+/// project of each job, and a lookup of `LLMENV_STATE_DIR` there would name another folder.
+///
+/// # Errors
+/// The state folder cannot be found, or `LLMENV_STATE_DIR` holds a relative path.
+pub(crate) fn drain_state_dir() -> anyhow::Result<PathBuf> {
+    require_absolute(crate::paths::state_dir()?)
+}
+
+fn require_absolute(dir: PathBuf) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(
+        dir.is_absolute(),
+        "the state folder {} is a relative path, and `llmenv drain` moves into the project of each \
+         job. Fix: set LLMENV_STATE_DIR to an absolute path.",
+        dir.display()
+    );
+    Ok(dir)
+}
+
 /// The state folder that the spawner writes checkpoints into. The child checks its `--checkpoint`
 /// path against the absolute folder, so the spawner writes the path in that form. `None` when the
 /// folder is not known, and `skipped` names the loss in a notice.
@@ -72,6 +91,26 @@ mod tests {
         let dir = spawner_dir(Ok(PathBuf::from("relative-state")), "a test").unwrap();
         assert!(dir.is_absolute(), "{}", dir.display());
         assert_eq!(dir, std::env::current_dir().unwrap().join("relative-state"));
+    }
+
+    #[test]
+    fn the_drain_refuses_a_relative_state_folder_and_names_the_fix() {
+        let error = require_absolute(PathBuf::from("relative-state")).unwrap_err();
+        let text = format!("{error:#}");
+        assert!(text.contains("relative-state"), "{text}");
+        assert!(
+            text.contains("set LLMENV_STATE_DIR to an absolute path"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_drain_takes_an_absolute_state_folder_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            require_absolute(tmp.path().to_path_buf()).unwrap(),
+            tmp.path().to_path_buf()
+        );
     }
 
     #[test]

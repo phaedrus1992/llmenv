@@ -642,6 +642,9 @@ The record stays queued, with every record behind it.
 A record that fails for the third time is removed with a notice, and the drain goes on with the next record.
 A failure from a slow server does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).
 
+The command moves into the project of each job, so it needs an absolute `LLMENV_STATE_DIR`, or none.
+It refuses a relative path and names the fix.
+
 One drain runs at a time.
 The detached drainer and `llmenv drain` use the same lock.
 A hook can start the detached drainer at any event, so the lock can be held when you run the command.
