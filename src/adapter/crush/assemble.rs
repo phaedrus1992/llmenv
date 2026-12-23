@@ -156,10 +156,7 @@ fn build_doc(
     );
     // Crush shell-expands each value at startup, so a literal `$` needs escaping.
     // #4260: Crush and what it starts use the llmenv temp folder. A value of a bundle wins.
-    let mut env: std::collections::BTreeMap<String, String> =
-        crate::adapter::temp_dir::engine_env()?
-            .into_iter()
-            .collect();
+    let mut env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env)?;
     env.extend(manifest.capabilities.env.clone());
     insert(&mut doc, "env", Some(render::render_env(&env)));
     apply_native(manifest, serde_json::Value::Object(doc))

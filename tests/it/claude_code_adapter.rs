@@ -1303,11 +1303,14 @@ fn two_bundles_merge_into_deterministic_settings_json() {
     }
     let tmp_dir = tmp.path().to_string_lossy().into_owned();
     let parsed_str = serde_json::to_string_pretty(&parsed).expect("serialize");
-    let shared_tmp = llmenv::paths::state_dir().expect("state dir").join("tmp");
+    let shared_tmp = parsed["env"]["LLMENV_TMPDIR"]
+        .as_str()
+        .expect("LLMENV_TMPDIR")
+        .to_owned();
     let stable = claude_hooks::redact_llmenv_program(
         &parsed_str
             .replace(&tmp_dir, "<CACHE_DIR>")
-            .replace(shared_tmp.to_str().expect("utf-8"), "<LLMENV_TMP>"),
+            .replace(&shared_tmp, "<LLMENV_TMP>"),
     );
     let stable_parsed: serde_json::Value = serde_json::from_str(&stable).expect("re-parse");
     insta::assert_yaml_snapshot!(stable_parsed);

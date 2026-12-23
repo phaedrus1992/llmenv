@@ -213,3 +213,38 @@ describe("temp folder", () => {
     expect(await shellEnv("")).toEqual({ TERM: "xterm" });
   });
 });
+
+describe("temp folder of hooks and bundles", () => {
+  it("gives a hook command the llmenv temp folder", async () => {
+    vi.stubEnv("LLMENV_TMPDIR", "/s/tmp");
+    const { default: plugin } = await loadPlugin(
+      tableOf(hook("SessionEnd", `printf 'dir=%s' "$TMPDIR"`)),
+    );
+    const { ctx } = fakeContext([
+      { type: "session.created", data: { sessionID: "s1" } },
+      { type: "session.deleted", data: { sessionID: "s1" } },
+    ]);
+    await plugin.setup(ctx);
+    await vi.waitFor(() => expect(logged).toHaveBeenCalledWith("dir=/s/tmp"));
+    vi.unstubAllEnvs();
+  });
+
+  it("lets a temp variable of a bundle win", async () => {
+    vi.stubEnv("LLMENV_TMPDIR", "/s/tmp");
+    const { default: plugin } = await loadPlugin({ ...tableOf(), env: { TMPDIR: "/bundle" } });
+    const { ctx, handlers } = fakeContext([]);
+    await plugin.setup(ctx);
+    const event = { env: {} };
+    await handlers["shell.create.before"](event);
+    expect(event.env).toEqual({ TMPDIR: "/bundle", TMP: "/s/tmp", TEMP: "/s/tmp" });
+    vi.unstubAllEnvs();
+  });
+
+  it("says so when opencode has no shell hook", async () => {
+    const { default: plugin } = await loadPlugin(tableOf());
+    const { ctx } = fakeContext([]);
+    delete ctx.shell;
+    await plugin.setup(ctx);
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("no shell hook"));
+  });
+});

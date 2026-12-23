@@ -227,7 +227,7 @@ impl Cutoff {
     }
 }
 
-/// Sweep `state/tmp`, which `TMPDIR` points at (#2814). Its age is `cache.tmp_retention_hours`
+/// Sweep `state/tmp`, the temp folder of the engine sessions (#2814). Its age is `cache.tmp_retention_hours`
 /// (#4046).
 fn sweep_state_tmp(
     state_dir: &Path,

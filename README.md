@@ -182,8 +182,12 @@ cargo nextest run --workspace --profile ci
 cargo deny check
 ```
 
-`cargo hawk` needs its own install.
-See the header of `scripts/hawk-check.sh`.
+`cargo hawk` needs its own install, and you install it again after each Rust stable update:
+
+```bash
+rustup component add rust-src rustc-dev llvm-tools-preview
+RUSTC_BOOTSTRAP=1 cargo install --locked cargo-hawk
+```
 
 Install `prek` from <https://github.com/j178/prek> if you don't have it.
 

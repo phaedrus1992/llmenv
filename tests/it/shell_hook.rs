@@ -22,7 +22,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 /// The literal already-active guard line `emit_hook_guards` emits.
-const ALREADY_ACTIVE_GUARD: &str = "[[ -n \"$LLMENV_STATE_DIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return";
+const ALREADY_ACTIVE_GUARD: &str = "[[ -n \"$LLMENV_STATE_DIR\" && -n \"$LLMENV_TMPDIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return";
 
 /// The non-interactive guard must appear inside the zsh hook function.
 #[test]
@@ -213,8 +213,11 @@ fn guard_falls_through(
     cmd.arg("-c").arg(&script).current_dir(cwd);
     cmd.env_remove("LLMENV_STATE_DIR")
         .env_remove("LLMENV_PROJECT_ROOT");
+    cmd.env_remove("LLMENV_TMPDIR");
     if let Some(d) = state_dir {
-        cmd.env("LLMENV_STATE_DIR", d);
+        // An export sets both variables together.
+        cmd.env("LLMENV_STATE_DIR", d)
+            .env("LLMENV_TMPDIR", "/some/tmp");
     }
     if let Some(r) = project_root {
         cmd.env("LLMENV_PROJECT_ROOT", r);
@@ -301,6 +304,24 @@ fn guard_falls_through_when_state_dir_unset() {
         guard_falls_through(None, None, cwd.path()),
         "guard must fall through when LLMENV_STATE_DIR was never set"
     );
+}
+
+/// A shell that an earlier llmenv set up has no `$LLMENV_TMPDIR`. It exports one time, so its
+/// old temp variables are unset (#4260).
+#[test]
+fn guard_falls_through_in_a_shell_of_an_earlier_llmenv() {
+    let cwd = TempDir::new().unwrap();
+    let script = format!("f() {{ {ALREADY_ACTIVE_GUARD}; echo FELL_THROUGH; }}; f");
+    let output = Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .current_dir(cwd.path())
+        .env_remove("LLMENV_PROJECT_ROOT")
+        .env_remove("LLMENV_TMPDIR")
+        .env("LLMENV_STATE_DIR", "/some/state")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("FELL_THROUGH"));
 }
 
 /// Extract the body of a shell function `fn_name() { ... }` from the given output.

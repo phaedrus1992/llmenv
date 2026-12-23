@@ -285,10 +285,11 @@ materialized inside the llmenv cache directory.
 | `LLMENV_TMPDIR`                | `<llmenv state>/tmp`                              | the llmenv temp folder (changed in v3.16.0)                                                                      |
 
 (changed in v3.16.0) `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP`, so your shell keeps its own temp folder.
-Only an engine and what it starts get the three variables, set to the llmenv temp folder:
+The engines get the three variables, set to the llmenv temp folder:
 
 - Claude Code and Crush get them through the `env` key of their rendered config.
-- opencode gets them through the llmenv plugin, for the shells that it starts.
+- opencode gets them through the llmenv plugin, for its shells and the llmenv hook commands. The opencode process and its MCP servers keep the system temp folder.
+- A temp variable that a bundle sets in `capabilities.env` keeps its value.
 
 When a shell still holds a folder that an earlier llmenv exported, `llmenv export` unsets that variable.
 A value that you set stays.

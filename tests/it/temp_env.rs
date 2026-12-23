@@ -17,6 +17,9 @@ fn llmenv(dir: &Path, args: &[&str], temp_vars: &[(&str, &str)]) -> String {
         .env_remove("TMPDIR")
         .env_remove("TMP")
         .env_remove("TEMP")
+        // The tests can run inside an engine, which changes what `export` unsets.
+        .env_remove("CLAUDECODE")
+        .env_remove("OPENCODE_TERMINAL")
         .envs(temp_vars.iter().copied())
         .current_dir(dir)
         .args(args)
@@ -80,11 +83,58 @@ fn a_render_keeps_the_env_entries_that_llmenv_does_not_own() {
         .unwrap();
 
     let env = &read()["env"];
-    let shared = llmenv::paths::state_dir().unwrap().join("tmp");
+    let shared = env["LLMENV_TMPDIR"].as_str().unwrap();
     assert_eq!(env["MINE"], "kept");
     for name in ["TMPDIR", "TMP", "TEMP"] {
-        assert_eq!(env[name], shared.to_str().unwrap(), "{env}");
+        assert_eq!(env[name], shared, "{env}");
     }
+}
+
+/// A dropped name of the config goes, and a name of the user stays.
+#[test]
+fn a_render_removes_the_env_name_that_the_config_dropped() {
+    let out = tempfile::tempdir().unwrap();
+    let mut manifest = llmenv::merge::MergedManifest::default();
+    manifest.native.insert(
+        "claude_code".into(),
+        serde_yaml::from_str("env: { DROPPED: one }").unwrap(),
+    );
+    let path = out.path().join("settings.json");
+    ClaudeCodeAdapter
+        .materialize(&manifest, out.path())
+        .unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("DROPPED"));
+
+    manifest.native.clear();
+    ClaudeCodeAdapter
+        .materialize(&manifest, out.path())
+        .unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("DROPPED"));
+}
+
+/// #4260: `export` in a shell of an engine keeps the temp variables that the engine set.
+#[test]
+fn export_in_an_engine_shell_unsets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("tmp");
+    let out = llmenv(
+        dir.path(),
+        &["export"],
+        &[("CLAUDECODE", "1"), ("TMPDIR", shared.to_str().unwrap())],
+    );
+    assert!(!out.contains("unset "), "{out}");
+}
+
+/// #1379 and #4260: the state folder of one engine does not move the shared folder.
+#[test]
+fn a_render_writes_the_folder_into_settings_and_creates_it() {
+    let out = tempfile::tempdir().unwrap();
+    ClaudeCodeAdapter
+        .materialize(&llmenv::merge::MergedManifest::default(), out.path())
+        .unwrap();
+    let raw = std::fs::read_to_string(out.path().join("settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(Path::new(settings["env"]["TMPDIR"].as_str().unwrap()).is_dir());
 }
 
 fn run(dir: &Path, tmp: &Path, program: &str, args: &[&str]) {
@@ -106,11 +156,16 @@ fn run(dir: &Path, tmp: &Path, program: &str, args: &[&str]) {
 #[test]
 fn a_signed_commit_works_after_a_config_edit_and_a_clean() {
     let dir = tempfile::tempdir().unwrap();
-    llmenv(dir.path(), &["export"], &[]);
-    let tmp = dir.path().join("tmp");
+    let out = llmenv(dir.path(), &["export"], &[]);
+    let tmp = out
+        .lines()
+        .find_map(|l| l.strip_prefix("export LLMENV_TMPDIR='")?.strip_suffix('\''))
+        .map(std::path::PathBuf::from)
+        .unwrap();
+    assert_eq!(tmp, dir.path().join("tmp"));
     std::fs::write(
         dir.path().join("config.yaml"),
-        "scope: {}\ntag:\n  extra: \"\"\n",
+        "scope: {}\ntag:\n  extra: \"\"\ncache:\n  tmp_retention_hours: 0\n",
     )
     .unwrap();
     llmenv(dir.path(), &["clean"], &[]);

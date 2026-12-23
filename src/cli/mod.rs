@@ -2601,9 +2601,10 @@ fn emit_hook_guards() {
     // parent's config/tags/cache path and never re-exported. A recorded
     // project root that no longer contains `$PWD` means the environment is
     // stale; no recorded root at all (no project scope was active) has
-    // nothing to compare, so it stays on the fast path.
+    // nothing to compare, so it stays on the fast path. A shell with no `$LLMENV_TMPDIR` comes
+    // from an earlier llmenv, so it exports one time and gets its temp variables unset (#4260).
     println!(
-        "  [[ -n \"$LLMENV_STATE_DIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
+        "  [[ -n \"$LLMENV_STATE_DIR\" && -n \"$LLMENV_TMPDIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
     );
 }
 

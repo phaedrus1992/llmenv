@@ -1452,7 +1452,8 @@ llmenv tmp-guard
 
 (added in v3.15.0) Deny a tool call that writes under `/tmp`, and name `$LLMENV_TMPDIR` as the fix (changed in v3.16.0).
 llmenv sets `LLMENV_TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
-(changed in v3.16.0) Each engine and what it starts get `TMPDIR`, `TMP`, and `TEMP` set to that folder.
+(changed in v3.16.0) Claude Code, Crush, and what they start get `TMPDIR`, `TMP`, and `TEMP` set to that folder.
+For opencode, only its shells and the llmenv hook commands get them.
 Your shell keeps its own.
 `CLAUDE_CODE_TMPDIR` still names the folder of Claude Code.
 Nothing cleans `/tmp`, so a scratch file written there stays for good.

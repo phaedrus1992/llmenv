@@ -31,6 +31,7 @@ pub(crate) mod version;
 #[cfg(test)]
 use seed::classify_claude_path;
 mod commands;
+mod env_settings;
 mod guard_hooks;
 mod hook_events;
 mod hook_json;
@@ -1047,15 +1048,8 @@ fn generate_settings_json(out: &Path, manifest: &MergedManifest) -> anyhow::Resu
     settings_permissions::insert_permission_settings(&mut settings, out, manifest);
     insert_scalar_settings(&mut settings, manifest);
     // #4260: Claude Code and what it starts use the llmenv temp folder.
-    let temp_env = crate::adapter::temp_dir::engine_env()?;
-    settings.insert(
-        "env".into(),
-        temp_env
-            .into_iter()
-            .map(|(name, dir)| (name, json!(dir)))
-            .collect::<serde_json::Map<_, _>>()
-            .into(),
-    );
+    let temp_env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env)?;
+    settings.insert("env".into(), json!(temp_env));
     // Plugins (#59): the marketplaces and the enabled plugins. llmenv owns the clone of each
     // marketplace in its cache, so Claude Code reads that checkout through a `directory` source.
     render_plugins(&mut settings, manifest);
@@ -1141,6 +1135,7 @@ fn persist_settings(
     mut settings_value: serde_json::Value,
 ) -> anyhow::Result<()> {
     let settings_path = out.join("settings.json");
+    let env = env_settings::EnvMerge::prepare(out, &mut settings_value);
 
     // #2144: `modelSettings` is shared with Claude Code's `/effort`, so it must
     // not pass through reconcile as a wholesale replace. It merges after reconcile.
@@ -1180,6 +1175,7 @@ fn persist_settings(
         prev_owned_hooks.as_ref(),
         prev_plugin_paths.as_ref(),
     )?;
+    env.apply(&mut reconciled);
     model_effort.apply(&mut reconciled)?;
     let json_str = serde_json::to_string_pretty(&reconciled)?;
 
@@ -1193,6 +1189,7 @@ fn persist_settings(
     )?;
 
     model_effort.persist(out)?;
+    env.persist(out);
 
     write_hooks_sidecar(&hooks_sidecar, rendered_hooks);
     write_plugin_paths_sidecar(&plugin_paths_sidecar, &rendered_plugin_paths);
@@ -1461,20 +1458,9 @@ fn passthrough_native_keys(
     fresh_obj: &serde_json::Map<String, serde_json::Value>,
 ) {
     for (key, val) in fresh_obj {
-        if LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
-            continue;
+        if !LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
+            merged_obj.insert(key.clone(), val.clone());
         }
-        // Claude Code and the user add entries to `env` too, so it merges name by name (#4260).
-        if key == "env"
-            && let (Some(on_disk), Some(rendered)) = (
-                merged_obj.get_mut(key).and_then(|v| v.as_object_mut()),
-                val.as_object(),
-            )
-        {
-            on_disk.extend(rendered.clone());
-            continue;
-        }
-        merged_obj.insert(key.clone(), val.clone());
     }
 }
 

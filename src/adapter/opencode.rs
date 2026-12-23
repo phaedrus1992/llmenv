@@ -755,6 +755,7 @@ impl AgentAdapter for OpencodeAdapter {
             &all_hooks,
             &hook_bridge::pre_tool_hook_tools(manifest),
             &mcp_servers,
+            &manifest.capabilities.env,
         )?);
 
         // 12. Bundle-level commands/agents from manifest.files
