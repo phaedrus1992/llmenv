@@ -16,7 +16,7 @@ use anyhow::Context as _;
 /// The variable that names the shared temp folder in the shell of the user.
 pub(crate) const SHARED_VAR: &str = "LLMENV_TMPDIR";
 /// The variables that programs read to find their temp folder.
-pub(crate) const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
+const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 
 /// The shared temp folder, `<llmenv state>/tmp`. `llmenv clean` sweeps it.
 ///
