@@ -122,8 +122,17 @@ pub(super) fn drain_reporting(
             }
         }
     }
+    if run.done.lock_faults > 0 {
+        crate::agent_notice::record_logged(LOCK_FAULT_NOTICE);
+    }
     Ok(run.done)
 }
+
+/// The notice for jobs that stay queued because their lock file cannot be opened or checked. The
+/// log names each lock file. Without the notice, the background drain would end with status 0.
+const LOCK_FAULT_NOTICE: &str = "llmenv: a queued session log record stays queued, because its \
+     lock file cannot be checked. Fix: run `llmenv doctor` to check the state folder. The cause \
+     is in the llmenv log.";
 
 impl Run<'_> {
     /// The next job file that this run has not met. A new listing also picks up the events that

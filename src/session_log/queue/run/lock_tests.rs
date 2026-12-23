@@ -104,6 +104,9 @@ fn a_job_whose_lock_cannot_be_taken_stays_queued_and_the_jobs_behind_it_run() {
     .unwrap();
 
     assert_eq!(done.lock_faults, 1);
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(notices.contains("lock file cannot be checked"), "{notices}");
+    crate::agent_notice::forget_containing("lock file cannot be checked");
     assert_eq!(done.recorded, 1);
     assert!(broken.exists(), "the job with the broken lock stays queued");
     assert!(!good.exists(), "the job behind it is recorded");
