@@ -11,8 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+### Added
+
+- `llmenv memory consolidate <topic>` merges the old memories of a large topic into a few summaries. It shows the summaries first, writes a backup file before `--apply` changes anything, and `--restore` brings the memories back. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [feat:memory] [#4410]
+- `features.memory[].prune_after` sets how old a memory must be before `llmenv memory prune` deletes it, and `--all-projects` prunes every project. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
+- `llmenv doctor` warns when ICM holds too many transcript messages, when its oldest transcript shows that the cleanup job does not run, and when a topic holds more than 100 memories. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp#icm-growth). [feat:doctor] [#4410] [#3892]
+
+### Changed
+
+- `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
+- `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
+
 ### Fixed
 
+- Read the memories again in `llmenv memory list`, `diff`, and `prune`. ICM 0.11 answers the blank query that they sent with nothing, so all three saw an empty store. They now read one topic at a time and say which memories ICM did not return. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [fix:memory] [#4621]
+- Read the memories again in the consolidation at session end, which sent the same blank query and so never ran with ICM 0.11. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#post-session-consolidation). [fix:memory] [#4621]
 - Say that a folder listing at or below the top folder stopped, when a content scope walk gets an error that does not name the folder. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4594]
 - Treat a content scope as unknown, not as "no match", when the walk cannot read an entry at the depth limit of the scope. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4594] [#4595]
 - Name macOS Local Network privacy when a memory server connect fails with `No route to host`, and add a `Local Network:` check to `llmenv doctor`. A failed transcript start waits 10 minutes before the next try, so the Stop hook no longer reports it every turn. See [Troubleshooting](https://phaedrus1992.github.io/llmenv/docs/troubleshooting#no-route-to-host-from-the-memory-server-on-macos). [fix:hook] [#4456]

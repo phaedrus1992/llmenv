@@ -1163,6 +1163,30 @@ fn memory_wakeup_max_tokens_in_range_is_accepted() {
 }
 
 #[test]
+fn memory_prune_after_is_checked() {
+    let validate = |low: &str| {
+        let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
+        mem.prune_after = Some(crate::PruneAfter {
+            low: low.to_string(),
+            ..crate::PruneAfter::default()
+        });
+        let host = std::collections::BTreeMap::from([(
+            "h".to_string(),
+            crate::HostEntry {
+                addr: "127.0.0.1".to_string(),
+            },
+        )]);
+        config_with_memory_and_host(vec![mem], host).validate()
+    };
+    assert!(validate("30d").is_ok());
+    assert!(validate("never").is_ok());
+    assert!(matches!(
+        validate("30"),
+        Err(ValidateError::MemoryPruneAfterInvalid(_))
+    ));
+}
+
+#[test]
 fn memory_wakeup_max_tokens_unset_is_accepted() {
     assert!(validate_with_wakeup_max_tokens(None).is_ok());
 }
