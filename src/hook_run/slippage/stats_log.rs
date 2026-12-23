@@ -132,7 +132,8 @@ fn move_aside(path: &Path) -> std::io::Result<PathBuf> {
         } else {
             PathBuf::from(format!("{}.{n}", base.display()))
         };
-        if candidate.exists() {
+        // Only a confirmed absence makes the name free. A stat error ends the move.
+        if candidate.try_exists()? {
             continue;
         }
         std::fs::rename(path, &candidate)?;
