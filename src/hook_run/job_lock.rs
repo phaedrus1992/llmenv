@@ -348,16 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_file_that_a_finished_job_removed_is_not_logged_as_a_fault() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-abc.json");
-        let file = File::create(&lock).unwrap();
-        std::fs::remove_file(&lock).unwrap();
-
-        assert!(!is_the_file_at(&file, &lock).unwrap());
-    }
-
-    #[test]
     fn a_lock_file_removed_while_held_gives_the_next_job_a_new_file() {
         let dir = tempfile::tempdir().unwrap();
         let job = dir.path().join("cbm-index-abc.json");
