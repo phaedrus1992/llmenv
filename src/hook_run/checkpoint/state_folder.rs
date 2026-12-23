@@ -76,6 +76,8 @@ fn pin_to(cmd: &mut std::process::Command, dir: anyhow::Result<PathBuf>) {
             .map(PathBuf::from),
         _ => dir,
     };
+    // A caller value that cannot resolve here stays on the command. The child reads it with the
+    // same rules, fails with the same error, and so never runs in another folder.
     if let Some(dir) = spawner_dir(dir, "a detached job may use another state folder") {
         cmd.env("LLMENV_STATE_DIR", dir);
     }
@@ -185,6 +187,24 @@ mod tests {
         pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
 
         assert_eq!(pinned(&cmd), Some(tmp.path().to_path_buf()));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_resolve_stays_for_the_child_to_refuse() {
+        use std::os::unix::ffi::OsStringExt;
+        let cause = "LLMENV_STATE_DIR is not valid UTF-8";
+        let raw = std::ffi::OsString::from_vec(b"relative-\xff-state".to_vec());
+        let mut cmd = std::process::Command::new("llmenv");
+        cmd.env("LLMENV_STATE_DIR", &raw);
+
+        pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
+
+        // The child reads the same bytes, and `paths::state_dir` refuses them.
+        let kept = cmd.get_envs().find(|(name, _)| *name == "LLMENV_STATE_DIR");
+        assert_eq!(kept.and_then(|(_, value)| value), Some(raw.as_os_str()));
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(notices.contains(cause), "{notices}");
+        crate::agent_notice::forget_containing(cause);
     }
 
     #[test]
