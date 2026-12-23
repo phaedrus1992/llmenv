@@ -364,10 +364,11 @@ mod tests {
             .materialize(&empty_manifest(), tmp.path())
             .unwrap();
         let raw = std::fs::read_to_string(tmp.path().join(CRUSH_JSON_FILE)).unwrap();
+        let tmp_dir = crate::paths::state_dir().unwrap().join("tmp");
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(
             doc,
-            serde_json::json!({ "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
+            serde_json::json!({ "env": { "TEMP": tmp_dir, "TMP": tmp_dir, "TMPDIR": tmp_dir }, "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
         );
     }
 

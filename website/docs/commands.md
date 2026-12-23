@@ -562,7 +562,7 @@ The age-based sweeps remove:
   `--dry-run` lists each item with the rule that made it stale.
   A task with no session is stale at once.
   `task ls --abandoned` lists what the step closed.
-- Old entries in the state temp folder, `state/tmp`, which `TMPDIR` points at.
+- Old entries in the state temp folder, `state/tmp`, which `LLMENV_TMPDIR` names.
   (changed in v3.15.0) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
   An entry that a process holds open is kept.
   (changed in v3.14.0) An entry's age comes from the newest file in it, not from folder mtimes.
@@ -1450,9 +1450,10 @@ warning as the JSON envelope that Crush shows the model.
 llmenv tmp-guard
 ```
 
-(added in v3.15.0) Deny a tool call that writes under `/tmp`, and name `$TMPDIR` as the fix.
-llmenv sets `TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
-(changed in v3.15.0) Every engine gets the same `TMPDIR`, `TMP`, and `TEMP`, so two engines in one shell cannot disagree.
+(added in v3.15.0) Deny a tool call that writes under `/tmp`, and name `$LLMENV_TMPDIR` as the fix (changed in v3.16.0).
+llmenv sets `LLMENV_TMPDIR` to `state/tmp`, and `llmenv clean` removes old entries there.
+(changed in v3.16.0) Each engine and what it starts get `TMPDIR`, `TMP`, and `TEMP` set to that folder.
+Your shell keeps its own.
 `CLAUDE_CODE_TMPDIR` still names the folder of Claude Code.
 Nothing cleans `/tmp`, so a scratch file written there stays for good.
 The auto-registered `PreToolUse` hook runs this command in every session.
@@ -1473,7 +1474,7 @@ with an error that names the fix.
 Crush has no fail-closed setting for a hook.
 A missing `llmenv` binary there prints the shell's `command not found` error, and the call runs.
 
-The deny message is `Use "$TMPDIR" for scratch files. /tmp is not cleaned up.`, with the path that the call writes.
+The deny message is `Use "$LLMENV_TMPDIR" for scratch files. /tmp is not cleaned up.`, with the path that the call writes.
 
 The guard denies a write under `/tmp`, `/private/tmp`, `/var/folders`, `/private/var/folders`, `/var/tmp`,
 `/private/var/tmp`, or `/dev/shm`.

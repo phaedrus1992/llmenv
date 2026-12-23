@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP` now, so your shell keeps its own temp folder. It sets `LLMENV_TMPDIR`, and only an engine and what it starts use that folder. It also unsets a value that an earlier llmenv left in your shell. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:export] [#4260]
 - `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 - `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 

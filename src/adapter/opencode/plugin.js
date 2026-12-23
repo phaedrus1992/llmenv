@@ -7,6 +7,12 @@
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
+/** The temp variables for what opencode starts, from the folder that `llmenv export` names. */
+function tempEnv() {
+  const dir = process.env.LLMENV_TMPDIR;
+  return dir ? { TMPDIR: dir, TMP: dir, TEMP: dir } : {};
+}
+
 const TABLE_URL = new URL("./llmenv-hooks.json", import.meta.url);
 const DEFAULT_TIMEOUT_MS = 30000;
 
@@ -197,7 +203,8 @@ function spawnHook(command, timeoutMs, payload) {
   return new Promise((resolve, reject) => {
     // An absolute shell: a bare `sh` is looked up in PATH, which can name the project folder.
     // The hook leads its own process group, so a timeout stops its children too.
-    const child = spawn("/bin/sh", ["-c", command], { stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const env = { ...process.env, ...tempEnv() };
+    const child = spawn("/bin/sh", ["-c", command], { env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -374,6 +381,10 @@ export default {
   id: "llmenv",
   setup: async (ctx) => {
     if (ctx.location?.directory) workDir = ctx.location.directory;
+    // The shells that opencode starts use the llmenv temp folder (#4260).
+    await ctx.shell?.hook("create.before", (e) => {
+      Object.assign(e.env, tempEnv());
+    });
     await ctx.tool.hook("execute.before", async (e) => {
       // Without a usable hook table no gate runs, so a tool call is refused with the reason
       // rather than run unguarded.

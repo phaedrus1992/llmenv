@@ -282,7 +282,16 @@ materialized inside the llmenv cache directory.
 |--------------------------------|---------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
 | `OPENCODE_CONFIG_DIR`          | `<cache>` (the directory holding `opencode.json`) | opencode reads `opencode.json`, `AGENTS.md`, `service.json`, and the `plugin/` folder from here                  |
 | `OPENCODE_DISABLE_CLAUDE_CODE` | `1`                                               | opencode does not load skills from `~/.claude` or a project `.claude` folder (added in v3.13.0)                  |
-| `TMPDIR`, `TMP`, `TEMP`        | `<llmenv state>/tmp`                              | temp files of every engine stay in llmenv's state folder (changed in v3.15.0)                                    |
+| `LLMENV_TMPDIR`                | `<llmenv state>/tmp`                              | the llmenv temp folder (changed in v3.16.0)                                                                      |
+
+(changed in v3.16.0) `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP`, so your shell keeps its own temp folder.
+Only an engine and what it starts get the three variables, set to the llmenv temp folder:
+
+- Claude Code and Crush get them through the `env` key of their rendered config.
+- opencode gets them through the llmenv plugin, for the shells that it starts.
+
+When a shell still holds a folder that an earlier llmenv exported, `llmenv export` unsets that variable.
+A value that you set stays.
 
 `CRUSH_GLOBAL_CONFIG` and `CLAUDE_CONFIG_DIR` use separate namespaces and can
 coexist in a single shell session without conflict.

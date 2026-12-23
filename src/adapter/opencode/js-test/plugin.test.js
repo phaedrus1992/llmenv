@@ -26,6 +26,7 @@ function fakeContext(events) {
   const ctx = {
     location: { directory: "/work" },
     tool: { hook: register("tool") },
+    shell: { hook: register("shell") },
     session: { hook: register("session") },
     event: {
       subscribe: async function* () {
@@ -189,5 +190,26 @@ describe("session start matcher", () => {
     const e = { sessionID: "s1", system: [] };
     await handlers["session.context"](e);
     expect(e.system.map((part) => part.text)).not.toContain("start text");
+  });
+});
+
+describe("temp folder", () => {
+  async function shellEnv(dir) {
+    vi.stubEnv("LLMENV_TMPDIR", dir);
+    const { default: plugin } = await loadPlugin(tableOf());
+    const { ctx, handlers } = fakeContext([]);
+    await plugin.setup(ctx);
+    const event = { env: { TERM: "xterm" } };
+    await handlers["shell.create.before"](event);
+    vi.unstubAllEnvs();
+    return event.env;
+  }
+
+  it("gives each shell the llmenv temp folder", async () => {
+    expect(await shellEnv("/s/tmp")).toEqual({ TERM: "xterm", TMPDIR: "/s/tmp", TMP: "/s/tmp", TEMP: "/s/tmp" });
+  });
+
+  it("leaves the shell environment alone when llmenv names no folder", async () => {
+    expect(await shellEnv("")).toEqual({ TERM: "xterm" });
   });
 });

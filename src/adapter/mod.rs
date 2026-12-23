@@ -16,7 +16,7 @@ pub(crate) use json_nulls::strip_json_nulls;
 mod plugin_payload;
 mod remote_transport;
 pub(crate) mod skills;
-mod temp_dir;
+pub(crate) mod temp_dir;
 pub(crate) mod tools;
 pub(crate) use remote_transport::remote_transport_type_str;
 

@@ -73,7 +73,7 @@ Defaults: `cache_dir` = `~/.cache/llmenv`, `sync_interval_minutes` = `15`,
 With `null`, `llmenv clean` (and the deprecated `llmenv doctor --gc`) skips every age-based sweep (fixed in v3.13.0: before, `null` used the 168-hour default).
 That covers the cache, `state/tmp`, session-log, and codebase-memory sweeps, and SessionStart shows no stale `state/tmp` hint.
 
-`tmp_retention_hours` (added in v3.15.0) is the keep time of an entry in `state/tmp`, which `TMPDIR` points at.
+`tmp_retention_hours` (added in v3.15.0) is the keep time of an entry in `state/tmp`, which `TMPDIR` points at in an engine session.
 The default is `168`.
 A number in `cache_retention_hours` does not change it, because a scratch file needs a shorter time than a cache folder.
 A `null` value turns off the `state/tmp` sweep only, and SessionStart shows no stale `state/tmp` hint.
@@ -97,7 +97,7 @@ cache:
 
 (added in v3.13.0)
 
-`llmenv clean` applies the same window to the state temp folder, `state/tmp`, which `TMPDIR` points at, and to session-log rotations (see `session_log` below).
+`llmenv clean` applies the same window to the state temp folder, `state/tmp`, which `LLMENV_TMPDIR` names, and to session-log rotations (see `session_log` below).
 An entry in `state/tmp` is kept while a process holds a file open in it.
 (changed in v3.14.0) The age of a cache entry and of a `state/tmp` entry comes from the newest file in it, not from folder mtimes.
 A session-log rotation is aged by the later of its modification time and its change time. A file restored with an old modification time, such as by `tar -x` or `cp -p`, is kept until its change time is past the window.

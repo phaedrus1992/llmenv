@@ -210,9 +210,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
         let mut vars = vec![("CLAUDE_CONFIG_DIR".into(), dir.to_owned())];
 
         // Claude Code appends /claude-{uid}/ to CLAUDE_CODE_TMPDIR on Unix.
-        let (tmp, temp_vars) = crate::adapter::temp_dir::temp_dir_vars(state_dir)?;
+        let tmp = crate::adapter::temp_dir::create(&state_dir.join("tmp"))?;
         vars.push(("CLAUDE_CODE_TMPDIR".into(), tmp));
-        vars.extend(temp_vars);
 
         // Durable plugin root in the state dir (#632): despite the misleading
         // "CACHE" in its name, CLAUDE_CODE_PLUGIN_CACHE_DIR controls the ENTIRE
@@ -1047,6 +1046,16 @@ fn generate_settings_json(out: &Path, manifest: &MergedManifest) -> anyhow::Resu
     settings.insert("hooks".into(), settings_hooks::render_hooks(out, manifest)?);
     settings_permissions::insert_permission_settings(&mut settings, out, manifest);
     insert_scalar_settings(&mut settings, manifest);
+    // #4260: Claude Code and what it starts use the llmenv temp folder.
+    let temp_env = crate::adapter::temp_dir::engine_env()?;
+    settings.insert(
+        "env".into(),
+        temp_env
+            .into_iter()
+            .map(|(name, dir)| (name, json!(dir)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+    );
     // Plugins (#59): the marketplaces and the enabled plugins. llmenv owns the clone of each
     // marketplace in its cache, so Claude Code reads that checkout through a `directory` source.
     render_plugins(&mut settings, manifest);
@@ -1452,9 +1461,20 @@ fn passthrough_native_keys(
     fresh_obj: &serde_json::Map<String, serde_json::Value>,
 ) {
     for (key, val) in fresh_obj {
-        if !LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
-            merged_obj.insert(key.clone(), val.clone());
+        if LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
+            continue;
         }
+        // Claude Code and the user add entries to `env` too, so it merges name by name (#4260).
+        if key == "env"
+            && let (Some(on_disk), Some(rendered)) = (
+                merged_obj.get_mut(key).and_then(|v| v.as_object_mut()),
+                val.as_object(),
+            )
+        {
+            on_disk.extend(rendered.clone());
+            continue;
+        }
+        merged_obj.insert(key.clone(), val.clone());
     }
 }
 

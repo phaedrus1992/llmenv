@@ -206,12 +206,28 @@ pub(crate) fn run_export_core(
     // Auto-prune: TTL-based memory retention pass after materialization (#270)
     crate::memory::auto_prune::auto_prune_if_enabled(&config, &config_dir, &use_active);
 
+    // #4260: one folder for every engine. It does not depend on an installed engine.
+    let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
+    vars.insert(
+        crate::adapter::temp_dir::SHARED_VAR.to_owned(),
+        crate::adapter::temp_dir::create(&shared_tmp)?,
+    );
+
     let bundle_list = firing
         .iter()
         .map(|b| b.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     print_exports(&vars, explain.then_some(bundle_list.as_str()))?;
+    // #4260: a shell that an earlier llmenv set up gets its own temp variables back.
+    let stale = crate::adapter::temp_dir::stale_shell_vars(
+        |name| std::env::var_os(name),
+        &shared_tmp,
+        &cache_dir_root,
+    );
+    for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
+        println!("unset {name}");
+    }
 
     crate::export_trace::emit_phase_trace(
         "export",

@@ -289,7 +289,7 @@ enum Command {
         #[arg(long, default_value = "claude_code")]
         engine: String,
     },
-    /// Deny a tool call that writes under /tmp, and name `$TMPDIR` as the fix (#4045).
+    /// Deny a tool call that writes under /tmp, and name `$LLMENV_TMPDIR` as the fix (#4045).
     ///
     /// Invoked by the auto-registered PreToolUse hook. Reads the tool call from stdin and
     /// prints a deny envelope, or nothing to let the call run. Exits 0 in every case.
