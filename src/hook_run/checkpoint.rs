@@ -213,16 +213,18 @@ pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyho
 }
 
 /// Delete a checkpoint, and the lock file of its job. A missing file is not an error: the job may
-/// have finished twice. Every path that removes a job ends here, so no caller removes a lock file
-/// of its own.
+/// have finished twice. Every path that removes a job ends here, so the drain and `restart` keep
+/// no lock file removal of their own. The caller may still hold the lock. That is safe, because a
+/// later `take` checks the inode of the lock file, and `take_unfinished` and `run_locked` check
+/// that the checkpoint still exists once they hold the lock.
 ///
 /// # Errors
 /// The file exists and cannot be removed.
 pub(crate) fn complete(path: &Path) -> anyhow::Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("removing checkpoint {}", path.display())),
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e).with_context(|| format!("removing checkpoint {}", path.display()));
     }
     super::job_lock::remove_if_finished(path);
     Ok(())

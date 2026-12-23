@@ -172,7 +172,7 @@ pub(crate) fn note_busy(lock: &Path, kind: JobKind) {
 /// lock, or when `checkpoint` is named and no longer exists: the job that held the lock before
 /// this one finished it. The first job settles the checkpoint, so a stopped job leaves it alone.
 /// A stopped job gives back the resume attempt that started it, so a busy lock never makes a job
-/// give up. A lock beside a finished checkpoint is removed after the job releases it.
+/// give up. The job removes the lock file of its checkpoint through `checkpoint::complete`.
 ///
 /// # Errors
 /// The lock cannot be opened or taken.
@@ -195,19 +195,14 @@ pub(crate) fn run_locked<T>(
             "the {} job already finished, so this job stops",
             kind.as_str()
         );
-        drop(held);
         if beside(path) == lock {
             remove_if_finished(path);
         }
+        drop(held);
         return Ok(None);
     }
     let result = job();
     drop(held);
-    if let Some(path) = checkpoint
-        && beside(path) == lock
-    {
-        remove_if_finished(path);
-    }
     Ok(Some(result))
 }
 
@@ -227,13 +222,14 @@ pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Resul
         return Ok(Some(held));
     }
     // The checkpoint is gone, and the lock above made its file again.
-    drop(held);
     remove_if_finished(checkpoint);
+    drop(held);
     Ok(None)
 }
 
-/// Remove the lock file beside `checkpoint` when the checkpoint is gone. Call it after the lock
-/// is released. A file that cannot be removed is logged, and the prune removes it later.
+/// Remove the lock file beside `checkpoint` when the checkpoint is gone. The caller may hold the
+/// lock, because the removal runs before the lock is released, and a later `take` checks the inode
+/// of the lock file. A file that cannot be removed is logged, and the prune removes it later.
 pub(crate) fn remove_if_finished(checkpoint: &Path) {
     let lock = beside(checkpoint);
     if finished(checkpoint)
@@ -358,6 +354,24 @@ mod tests {
         });
 
         assert!(!logs.contains("cannot compare"), "{logs}");
+    }
+
+    #[test]
+    fn a_lock_file_removed_while_held_gives_the_next_job_a_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = dir.path().join("cbm-index-abc.json");
+        let held = take_unfinished(&job, KIND).unwrap();
+        assert!(held.is_none(), "a job file that is gone gives no lock");
+        let lock = beside(&job);
+        let first = take(&lock, KIND).unwrap().unwrap();
+
+        remove_if_finished(&job);
+
+        // The checkpoint is gone, so the lock file is gone too, and the next job gets a new file.
+        assert!(!lock.exists());
+        let second = take(&lock, KIND).unwrap();
+        assert!(second.is_some(), "the new file is free");
+        drop(first);
     }
 
     #[test]
@@ -591,7 +605,7 @@ mod tests {
         assert_eq!(checkpoint::load(&file).unwrap().attempts, 0);
     }
 
-    /// A job that finishes its checkpoint removes its own lock file after it releases the lock.
+    /// A job that finishes its checkpoint removes its own lock file with it.
     #[test]
     fn a_job_that_finishes_its_checkpoint_removes_its_lock_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -599,7 +613,7 @@ mod tests {
         std::fs::write(&checkpoint, "{}").unwrap();
         let lock = beside(&checkpoint);
         run_locked(&lock, JobKind::IcmStore, Some(&checkpoint), || {
-            std::fs::remove_file(&checkpoint).unwrap();
+            crate::hook_run::checkpoint::complete(&checkpoint).unwrap();
         })
         .unwrap();
         assert!(!lock.exists());
