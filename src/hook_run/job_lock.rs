@@ -114,7 +114,17 @@ fn is_the_file_at(file: &File, lock: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(lock)) {
         (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
-        _ => false,
+        // The lock file is gone, so a finished job removed it.
+        (_, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => false,
+        (open, named) => {
+            tracing::error!(
+                lock = %lock.display(),
+                open_error = ?open.err(),
+                named_error = ?named.err(),
+                "cannot compare the lock file with the open file, so the job counts as held"
+            );
+            false
+        }
     }
 }
 
@@ -316,6 +326,38 @@ mod tests {
 
     fn lock_of(dir: &Path, name: &str) -> PathBuf {
         beside(&dir.join(name))
+    }
+
+    #[test]
+    fn a_stat_error_on_the_lock_file_is_logged_and_does_not_pass_for_a_replaced_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let lock = lock_of(dir.path(), "cbm-index-abc.json");
+        let file = File::create(&lock).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let cannot_stat = std::fs::metadata(&lock).is_err();
+
+        let logs = crate::test_log_capture::capture_logs(|| {
+            assert!(!is_the_file_at(&file, &lock));
+        });
+
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(cannot_stat, "this test cannot run as root");
+        assert!(logs.contains("cannot compare the lock file"), "{logs}");
+    }
+
+    #[test]
+    fn a_lock_file_that_a_finished_job_removed_is_not_logged_as_a_fault() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = lock_of(dir.path(), "cbm-index-abc.json");
+        let file = File::create(&lock).unwrap();
+        std::fs::remove_file(&lock).unwrap();
+
+        let logs = crate::test_log_capture::capture_logs(|| {
+            assert!(!is_the_file_at(&file, &lock));
+        });
+
+        assert!(!logs.contains("cannot compare"), "{logs}");
     }
 
     #[test]
