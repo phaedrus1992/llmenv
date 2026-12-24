@@ -1,5 +1,6 @@
 //! Tests of the drop of a queued record that failed too often (#4217, #4467).
 
+use super::super::state_failure;
 use super::*;
 
 #[test]
@@ -70,4 +71,30 @@ fn a_job_dropped_after_three_failures_leaves_no_lock_file() {
     }
     assert!(!job.exists());
     assert!(!crate::hook_run::job_lock::beside(&job).exists());
+}
+
+// A fault of the state folder or the config is not a failed record, so a job that meets it three
+// times keeps its file and its attempts.
+#[test]
+fn a_local_fault_never_uses_up_the_attempts_of_a_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = queue_at(dir.path(), "2026-12-04T04:00:01Z");
+
+    for _ in 0..4 {
+        let result = drain_with(
+            dir.path(),
+            MAX_DRAIN_PER_RUN,
+            &mut |_checkpoint, _payload| {
+                Err(state_failure(anyhow::anyhow!(
+                    "cannot enter the project folder"
+                )))
+            },
+            &mut || {},
+        );
+        assert_eq!(result.unwrap_err().notice, DRAIN_STATE_NOTICE);
+    }
+
+    assert!(path.exists(), "the job stays queued");
+    // A new job starts at one attempt.
+    assert_eq!(pending_records(dir.path()).unwrap()[0].1.attempts, 1);
 }

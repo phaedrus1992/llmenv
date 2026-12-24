@@ -253,14 +253,12 @@ async fn a_hook_records_its_recall_calls_for_doctor() {
     assert_eq!(health.failed, health.calls, "{health:?}");
 }
 
-/// A reply slow enough that the main recalls pass the wave 2 cutoff.
-struct SlowReply(crate::hook_run::test_recall::ToolReply);
-
-impl wiremock::Respond for SlowReply {
-    fn respond(&self, request: &wiremock::Request) -> wiremock::ResponseTemplate {
-        self.0
-            .respond(request)
-            .set_delay(WAVE2_CUTOFF + Duration::from_millis(100))
+/// A context whose cutoff is zero, so the main recalls always took longer than the cutoff. The
+/// result then does not depend on how long a real reply takes on a busy machine.
+fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'a> {
+    AdaptiveCtx {
+        wave2_cutoff: Duration::ZERO,
+        ..ctx(f, payload)
     }
 }
 
@@ -269,7 +267,7 @@ impl wiremock::Respond for SlowReply {
 static SKIP_NOTICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
-async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
+async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -278,9 +276,9 @@ async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .respond_with(SlowReply(crate::hook_run::test_recall::ToolReply(
+        .respond_with(crate::hook_run::test_recall::ToolReply(
             "[context-llmenv] slow fact".to_string(),
-        )))
+        ))
         .mount(&server)
         .await;
     let f = fixture(&server);
@@ -289,7 +287,7 @@ async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
         l.project = Some("llmenv".to_string());
     });
     let turn = json!({"prompt": "slow"});
-    turn_start(&ctx(&f, &turn), vec![]).await.unwrap();
+    turn_start(&slow_ctx(&f, &turn), vec![]).await.unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(
         notices.contains("extra memory recall(s) were skipped"),
@@ -298,7 +296,7 @@ async fn slow_main_recalls_skip_the_fanouts_and_tell_the_agent() {
 }
 
 #[tokio::test]
-async fn slow_main_recalls_with_no_fanout_give_no_skip_notice() {
+async fn a_main_recall_past_the_cutoff_with_no_fanout_gives_no_skip_notice() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     crate::agent_notice::forget_containing("extra memory recall");
     let server = MockServer::start().await;
@@ -308,16 +306,14 @@ async fn slow_main_recalls_with_no_fanout_give_no_skip_notice() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .respond_with(SlowReply(crate::hook_run::test_recall::ToolReply(
-            String::new(),
-        )))
+        .respond_with(crate::hook_run::test_recall::ToolReply(String::new()))
         .mount(&server)
         .await;
     let f = fixture(&server);
     // No project means no fanout, so the slow recalls skip nothing.
     f.store.update("s1", |l| l.set_scope_sent(MAIN_AGENT));
     let turn = json!({"prompt": "slow"});
-    turn_start(&ctx(&f, &turn), vec![]).await.unwrap();
+    turn_start(&slow_ctx(&f, &turn), vec![]).await.unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(!notices.contains("extra memory recall"), "{notices}");
 }
@@ -464,4 +460,37 @@ async fn a_slow_server_cannot_hold_a_turn_past_the_turn_start_budget() {
         notices.contains("turn start recall budget of 3 s"),
         "{notices}"
     );
+}
+
+#[tokio::test]
+async fn an_automated_message_makes_no_prompt_recall() {
+    let server = server_with(&[("\"limit\":10", "[context-p] fact")]).await;
+    let f = fixture(&server);
+    f.store.update("s1", |l| {
+        l.set_scope_sent(MAIN_AGENT);
+        l.last_turn_at = 7;
+    });
+    let turn =
+        json!({"prompt": "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"});
+    let out = turn_start(&ctx(&f, &turn), vec![]).await.unwrap().text();
+    assert_eq!(out, "");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    // The next person turn must still see what failed before the notification.
+    assert_eq!(f.store.load("s1").unwrap().last_turn_at, 7);
+}
+
+#[tokio::test]
+async fn a_mixed_message_recalls_on_the_person_text_only() {
+    let server = server_with(&[("\"limit\":10", "[context-p] fact")]).await;
+    let f = fixture(&server);
+    f.store.update("s1", |l| l.set_scope_sent(MAIN_AGENT));
+    let turn = json!({"prompt": "walrus\n<task-notification>zebra</task-notification>"});
+    turn_start(&ctx(&f, &turn), vec![]).await.unwrap().text();
+    let requests = server.received_requests().await.unwrap();
+    let bodies: String = requests
+        .iter()
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .collect();
+    assert!(bodies.contains("walrus"), "{bodies}");
+    assert!(!bodies.contains("zebra"), "{bodies}");
 }

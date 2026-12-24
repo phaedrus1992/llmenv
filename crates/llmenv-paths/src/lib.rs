@@ -131,6 +131,18 @@ pub fn state_dir() -> anyhow::Result<PathBuf> {
     state_dir_with_env(&|name| std::env::var(name).ok())
 }
 
+/// [`state_dir`] without the `LLMENV_STATE_DIR` override.
+///
+/// # Errors
+/// `$HOME` is unset or empty.
+pub fn default_state_dir() -> anyhow::Result<PathBuf> {
+    state_dir_with_env(&|name| {
+        std::env::var(name)
+            .ok()
+            .filter(|_| name != "LLMENV_STATE_DIR")
+    })
+}
+
 /// [`state_dir`] with an injectable env-var provider so tests can exercise
 /// the set-but-empty override case without mutating real process env vars.
 fn state_dir_with_env(get_env: &impl Fn(&str) -> Option<String>) -> anyhow::Result<PathBuf> {

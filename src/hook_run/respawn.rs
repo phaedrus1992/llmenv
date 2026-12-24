@@ -77,6 +77,7 @@ pub(crate) fn spawn_detached(
     cwd: &std::path::Path,
 ) -> anyhow::Result<()> {
     cmd.current_dir(cwd);
+    crate::hook_run::checkpoint::state_folder::pin(&mut cmd);
     crate::session_log::redirect_stderr_to_detached_log(
         &mut cmd,
         crate::session_log::detached_child_log_path,

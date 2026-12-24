@@ -1,4 +1,4 @@
-use super::check_git_remote;
+use super::git_repo::check_git_remote;
 
 #[test]
 fn a_directory_outside_git_is_not_a_repo() {

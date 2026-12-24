@@ -16,26 +16,16 @@ fn materialize_turns_off_the_shared_background_server() {
 }
 
 #[test]
-fn env_vars_put_the_temp_folder_in_the_shared_state_dir() {
-    let cache = tempfile::tempdir().unwrap();
-    let state = tempfile::tempdir().unwrap();
-    let vars = OpencodeAdapter
-        .env_vars(cache.path(), state.path())
-        .unwrap();
-    // One folder for every engine, so a second engine in the same shell cannot change TMPDIR
-    // (#4260). The engine folder in `state` is not the one the variables name.
-    let tmp = crate::paths::state_dir().unwrap().join("tmp");
-    assert_ne!(tmp, state.path().join("tmp"));
+fn env_vars_set_no_temp_variable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vars = OpencodeAdapter.env_vars(tmp.path(), tmp.path()).unwrap();
+    // The plugin sets them for the shells of opencode, so the shell of the user keeps its own
+    // (#4260).
     assert!(
-        tmp.is_dir(),
-        "the temp folder must exist before a shell uses it"
+        vars.iter()
+            .all(|(name, _)| !["TMPDIR", "TMP", "TEMP"].contains(&name.as_str())),
+        "{vars:?}"
     );
-    for name in ["TMPDIR", "TMP", "TEMP"] {
-        assert!(
-            vars.contains(&(name.into(), tmp.to_string_lossy().into_owned())),
-            "{name} missing: {vars:?}"
-        );
-    }
 }
 
 #[test]

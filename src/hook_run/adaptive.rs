@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::automated::person_text;
 use crate::agent_notice;
 #[cfg(test)]
 use crate::hook_run::HookEvent;
@@ -52,7 +53,7 @@ const FANOUT_LIMIT: u8 = 3;
 const FAILURE_LIMIT: u8 = 5;
 const TAIL_CHARS: usize = 300;
 /// Wave 2 would push a slow backend past the latency that a prompt tolerates.
-const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
+pub(super) const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
 /// The mark icm puts at the end of a record it cut short.
 const CUT_MARKER: &str = "[…]";
 /// The topic of the fixes that work in every project.
@@ -73,6 +74,8 @@ pub(super) struct AdaptiveCtx<'a> {
     pub(super) failure_recall: bool,
     /// Where the recall health ring lives (#2919).
     pub(super) state_dir: &'a Path,
+    /// How long the main recalls may take before the second wave of recalls is skipped.
+    pub(super) wave2_cutoff: Duration,
 }
 
 /// A recall across all projects. ICM's default project filter is the ICM
@@ -328,12 +331,16 @@ pub(super) async fn turn_start(
     let tail = ctx.payload["transcript_path"]
         .as_str()
         .and_then(|p| transcript::last_assistant_text(Path::new(p), TAIL_CHARS));
-    let text = relevance::turn_query(&TurnSignals {
-        prompt: ctx.payload["prompt"].as_str().unwrap_or_default(),
-        activity: ledger.activity(),
-        errors: ledger.errors(),
-        last_turn_at: ledger.last_turn_at,
-        assistant_tail: tail.as_deref(),
+    // An automated message gets no query, so the recall waves do not run (#4647).
+    let person = person_text(ctx.payload["prompt"].as_str().unwrap_or_default());
+    let text = person.as_deref().map_or_else(String::new, |prompt| {
+        relevance::turn_query(&TurnSignals {
+            prompt,
+            activity: ledger.activity(),
+            errors: ledger.errors(),
+            last_turn_at: ledger.last_turn_at,
+            assistant_tail: tail.as_deref(),
+        })
     });
     let query_hash = record_hash(&text);
     let repeated = ledger.last_query_hash.as_deref() == Some(query_hash.as_str())
@@ -357,7 +364,10 @@ pub(super) async fn turn_start(
     let now = unix_now();
     let (updated, timing) = ctx.store.update_timed(ctx.session_id, |l| {
         l.mark_sent(MAIN_AGENT, kept);
-        l.last_turn_at = now;
+        // The next person turn still needs the errors from before this message.
+        if person.is_some() {
+            l.last_turn_at = now;
+        }
         // A failed recall is not a finished query; the skip rule must not reuse it.
         if main_ok {
             l.last_query_hash = Some(query_hash);

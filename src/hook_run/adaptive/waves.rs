@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use super::{AdaptiveCtx, FANOUT_LIMIT, MAIN_LIMIT, Outcome, WAVE2_CUTOFF, query, recall};
+use super::{AdaptiveCtx, FANOUT_LIMIT, MAIN_LIMIT, Outcome, query, recall};
 use crate::hook_run::action::{RecallQuery, Reply};
 use crate::hook_run::recall::RecallBudget;
 use crate::hook_run::relevance;
@@ -77,7 +77,7 @@ pub(super) async fn waves(
     let fanouts = [keyword(0), keyword(1), topic(0), topic(1)];
     if budget.is_full() {
         budget.skip_actions(fanouts.iter().flatten().count());
-    } else if start.elapsed() < WAVE2_CUTOFF {
+    } else if start.elapsed() < ctx.wave2_cutoff {
         let [k0, k1, t0, t1] = fanouts;
         let (k0, k1, t0, t1) = tokio::join!(
             recall(client, k0),
@@ -95,7 +95,7 @@ pub(super) async fn waves(
              {:?} (limit {:?}). Fix: run `llmenv doctor` to check the memory server.",
             fanouts.iter().flatten().count(),
             start.elapsed(),
-            WAVE2_CUTOFF
+            ctx.wave2_cutoff
         ));
     }
     (outcome, main_ok)

@@ -148,13 +148,10 @@ fn build_doc(
         render::render_options(out, has_skills, &disabled_tools)?,
     );
     // Crush shell-expands each value at startup, so a literal `$` needs escaping.
-    if !manifest.capabilities.env.is_empty() {
-        insert(
-            &mut doc,
-            "env",
-            Some(render::render_env(&manifest.capabilities.env)),
-        );
-    }
+    // #4260: Crush and what it starts use the llmenv temp folder. A value of a bundle wins.
+    let mut env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env);
+    env.extend(manifest.capabilities.env.clone());
+    insert(&mut doc, "env", Some(render::render_env(&env)));
     apply_native(manifest, serde_json::Value::Object(doc))
 }
 

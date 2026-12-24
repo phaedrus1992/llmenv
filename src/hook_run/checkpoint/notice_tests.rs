@@ -192,3 +192,30 @@ fn a_checkpoint_that_cannot_be_written_gives_a_notice_with_no_error_text() {
     assert!(!ours[0].contains("os error"), "no error text: {}", ours[0]);
     assert!(!ours[0].contains("Not a directory"), "{}", ours[0]);
 }
+
+#[test]
+fn an_earlier_index_checkpoint_that_cannot_be_checked_is_not_taken_for_absent() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let inputs = serde_json::json!({ "root": "/r-stat-4558" });
+    let earlier = begin(Some(dir.path()), JobKind::CbmIndex, &inputs, None).unwrap();
+    let folder = earlier.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // A user that ignores permissions (root) can read the folder, so the case cannot arise.
+    let readable = std::fs::read_dir(&folder).is_ok();
+
+    // The folder lets nobody in, so the file can be neither read nor found.
+    let _ = begin(Some(dir.path()), JobKind::CbmIndex, &inputs, None);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(
+        !readable,
+        "this test needs a user that the folder permissions apply to, so it cannot run as root"
+    );
+    let notices = notices();
+    let path = earlier.display().to_string();
+    assert!(
+        notices.contains("earlier code index checkpoint") && notices.contains(&path),
+        "{notices}"
+    );
+}

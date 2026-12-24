@@ -709,6 +709,8 @@ So a long outage does not drop it after three tries.
 A job that is older than seven days is dropped, with a notice.
 A session start starts the one transcript drain, and it does not start a process for each queued record.
 
+(added in v3.16.0) The command [`llmenv drain`](commands.md#drain) records the whole queue on demand and prints the progress.
+
 (added in v3.15.0) The hook processes of one memory server share one MCP session.
 The first process negotiates the session and saves its id in the state folder, in a file named `mcp-session-<hash>.json` that only the owner can read.
 Each later process reads the id for up to 10 minutes, so it skips the `initialize` round trip.

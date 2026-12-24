@@ -170,7 +170,24 @@ prek install --hook-type pre-commit --hook-type pre-push
 - `shfmt` and `shellcheck` run on every commit that touches a shell script.
   They need both tools on your path, and the style is in the `[*.sh]` section of `.editorconfig`.
   Run `scripts/shell-lint.sh` to check every tracked script.
-- `cargo clippy -D warnings`, `cargo test`, and `cargo deny check` run on push (slower).
+- The changelog sync check runs on every push.
+
+Clippy, `cargo hawk`, the tests, and `cargo deny` run in CI, on each pull request and on each push to a release branch.
+To run them by hand:
+
+```bash
+cargo clippy --all-features --tests -- -D warnings
+bash scripts/hawk-check.sh -D warnings
+cargo nextest run --workspace --profile ci
+cargo deny check
+```
+
+`cargo hawk` needs its own install, and you install it again after each Rust stable update:
+
+```bash
+rustup component add rust-src rustc-dev llvm-tools-preview
+RUSTC_BOOTSTRAP=1 cargo install --locked cargo-hawk
+```
 
 Install `prek` from <https://github.com/j178/prek> if you don't have it.
 
