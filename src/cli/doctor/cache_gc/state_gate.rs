@@ -40,8 +40,11 @@ pub(super) fn state_may_have_stale_entries(
 }
 
 /// Whether the `state/tmp` sweep could remove an entry older than the cutoff. An entry that cannot
-/// be read counts as possibly stale.
+/// be read counts as possibly stale, and so does a link, which the sweep then reports.
 fn tmp_has_stale_entries(tmp: &Path, cutoff: super::Cutoff) -> bool {
+    if tmp_sweep::is_link(tmp) {
+        return true;
+    }
     match tmp_sweep::stale_summary_in(tmp, cutoff.rule(), &[], cutoff.now) {
         Ok(summary) => summary.count > 0 || summary.unreadable > 0,
         Err(e) => {

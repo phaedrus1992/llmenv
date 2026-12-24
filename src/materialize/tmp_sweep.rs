@@ -8,9 +8,13 @@ mod claude_root;
 
 mod remove;
 mod summary;
+pub(crate) use remove::is_link;
 pub use remove::sweep;
 mod walk;
 
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod link_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod walk_tests;
