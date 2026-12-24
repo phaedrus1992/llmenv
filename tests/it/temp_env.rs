@@ -130,6 +130,13 @@ fn export_in_an_engine_shell_unsets_nothing() {
     }
 }
 
+/// Runs `clean` on entries that are older than one second.
+fn clean_old_entries(dir: &Path, env: &[(&str, &str)]) {
+    // `clean` rejects a zero age.
+    std::thread::sleep(Duration::from_secs(2));
+    llmenv(dir, &["clean", "--tmp-older-than", "1s"], env);
+}
+
 /// An export in a shell of one engine names the shared folder, and `clean` sweeps that folder.
 #[test]
 fn the_state_folder_of_an_engine_does_not_move_the_shared_folder() {
@@ -144,17 +151,11 @@ fn the_state_folder_of_an_engine_does_not_move_the_shared_folder() {
 
     let entry = shared.join("scratch");
     std::fs::write(&entry, "x").unwrap();
-    // `clean` rejects a zero age.
-    std::thread::sleep(Duration::from_secs(2));
-    llmenv(
-        dir.path(),
-        &["clean", "--tmp-older-than", "1s"],
-        &engine_var,
-    );
+    clean_old_entries(dir.path(), &engine_var);
     assert!(!entry.exists(), "clean did not sweep the shared folder");
 }
 
-/// `clean` deletes old files in the shared folder, so the environment does not name it (#4667).
+/// `clean` deletes old files in the shared folder, so `LLMENV_TMPDIR` does not name it (#4667).
 #[test]
 fn clean_does_not_sweep_the_folder_that_the_shell_names() {
     let dir = tempfile::tempdir().unwrap();
@@ -164,11 +165,8 @@ fn clean_does_not_sweep_the_folder_that_the_shell_names() {
     std::fs::create_dir_all(&mine).unwrap();
     let entry = mine.join("keep");
     std::fs::write(&entry, "x").unwrap();
-    // `clean` rejects a zero age.
-    std::thread::sleep(Duration::from_secs(2));
-    llmenv(
+    clean_old_entries(
         dir.path(),
-        &["clean", "--tmp-older-than", "1s"],
         &[
             ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
             ("LLMENV_TMPDIR", mine.to_str().unwrap()),

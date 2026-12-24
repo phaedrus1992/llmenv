@@ -24,7 +24,8 @@ const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 /// The shared temp folder, `<llmenv state>/tmp`. `llmenv clean` sweeps it.
 ///
 /// `export` sets `LLMENV_STATE_DIR` to the state folder of one engine. A later llmenv run in that
-/// shell must still name the one shared folder, so such a value does not count here.
+/// shell must still name a shared folder, so such a value does not count here. It names the
+/// folder under the default state folder, also when the user set a custom one (#4667).
 ///
 /// # Errors
 /// The state folder cannot be found.
