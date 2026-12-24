@@ -186,18 +186,13 @@ jobs:
       # RUSTUP_TOOLCHAIN to it via the `name` output (not a second hardcoded
       # literal) so the two can't drift apart.
       #
-      # `toolchain: stable` here (not an exact version) is deliberate (#1584):
-      # cargo-hawk links rustc_private internals that aren't semver-stable
-      # across Rust releases, and each cargo-hawk release is built against
-      # whatever Rust version was current stable when its maintainers cut it.
-      # Pinning this toolchain to an exact version while the cargo-hawk
-      # install below tracks latest (or vice versa) reintroduces exactly the
-      # frozen-pin-vs-moving-tool mismatch #1584 fixed -- both must float
-      # together so a Rust release and hawk's next release stay in lockstep.
+      # cargo-hawk links rustc_private internals, which change between Rust releases, so the
+      # toolchain and cargo-hawk have to move together (#1584). cargo-hawk 0.1.18 does not build
+      # with Rust 1.101.0, so the toolchain is pinned here until a later release does (#4687).
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8  # master at 683b588
         id: toolchain
         with:
-          toolchain: stable
+          toolchain: "1.100.1"
           components: rust-src, rustc-dev, llvm-tools-preview
       # Hawk uses rustc_private and must build against the exact toolchain
       # above (with rust-src/rustc-dev/llvm-tools-preview, per its install

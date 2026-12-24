@@ -62,6 +62,14 @@ pub struct StaleSummary {
     pub unreadable: usize,
 }
 
+/// Whether `tmp_root` is a link. llmenv does not make a temp folder through a link, so the
+/// files behind one belong to another folder.
+pub(crate) fn is_link(tmp_root: &Path) -> bool {
+    tmp_root
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_symlink())
+}
+
 /// Remove the entries of `tmp_root` that are older than `older_than` and not in use.
 ///
 /// `in_use` lists paths that a process holds open. An entry that contains one of them is kept,
@@ -70,6 +78,8 @@ pub struct StaleSummary {
 ///
 /// A failure on one entry is recorded and the sweep goes on, so one unreadable entry does not
 /// block the others (#1372).
+///
+/// A `tmp_root` that is a link is not swept, because the files there belong to another folder.
 ///
 /// With `dry_run`, the report lists the same entries and nothing is removed (#2917). Each entry is
 /// judged against `now`, so a caller can judge several sweeps by one clock (#3374).
@@ -80,6 +90,14 @@ pub fn sweep(
     dry_run: bool,
     now: SystemTime,
 ) -> anyhow::Result<GcReport> {
+    if is_link(tmp_root) {
+        let mut report = GcReport::new(dry_run);
+        report.failed.insert(
+            tmp_root.to_path_buf(),
+            "is a link, so it is not swept. Fix: replace the link with a folder".to_owned(),
+        );
+        return Ok(report);
+    }
     let scan = scan(tmp_root, rule, in_use, now, Heal::for_dry_run(dry_run))?;
     let mut report = GcReport {
         kept: scan.kept,
@@ -133,6 +151,15 @@ pub fn stale_summary_in(
     in_use: &[PathBuf],
     now: SystemTime,
 ) -> anyhow::Result<StaleSummary> {
+    // The sweep removes nothing behind a link, so there is nothing to count.
+    if is_link(tmp_root) {
+        return Ok(StaleSummary {
+            count: 0,
+            bytes: 0,
+            bytes_partial: false,
+            unreadable: 0,
+        });
+    }
     let scan = scan(tmp_root, rule, in_use, now, Heal::Report)?;
     // A stale entry whose size cannot be read is counted as unreadable, and the other entries
     // keep their sizes, so one bad folder does not hide the whole summary (#3277).
@@ -291,6 +318,9 @@ mod summary_tests;
     reason = "test code: a failed setup step should abort the test"
 )]
 mod entry_tests;
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod link_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;

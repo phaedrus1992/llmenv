@@ -12,6 +12,7 @@ autoMode:
     - "Trusted folders: <CACHE_DIR>/agents, <CACHE_DIR>/commands, <CACHE_DIR>/hooks, <CACHE_DIR>/output-styles, <CACHE_DIR>/rules, <CACHE_DIR>/skills. llmenv rendered the skills and scripts there from the user's own config, and the user installed the plugins there."
 env:
   LLMENV_ENGINE_TMP: "1"
+  LLMENV_STATE_ROOT: "<LLMENV_STATE>"
   LLMENV_TMPDIR: "<LLMENV_TMP>"
   TEMP: "<LLMENV_TMP>"
   TMP: "<LLMENV_TMP>"
