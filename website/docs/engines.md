@@ -334,9 +334,10 @@ The engines get the three variables, set to the llmenv temp folder:
 - opencode gets them through the llmenv plugin, for its shells and the llmenv hook commands. The opencode process and its MCP servers keep the system temp folder.
 - A temp variable that a bundle sets in `capabilities.env` keeps its value.
 
-If you set a custom `LLMENV_STATE_DIR`, the first `llmenv export` names the temp folder under it.
-That export also sets `LLMENV_STATE_DIR` to the state folder of one engine.
-A later `llmenv` run in that shell then uses the temp folder of the default state folder ([#4667](https://github.com/phaedrus1992/llmenv/issues/4667)).
+(added in v3.16.0) `llmenv export` sets `LLMENV_STATE_DIR` to the state folder of one engine.
+It records your own state folder in `LLMENV_STATE_ROOT`, so a later run in that shell keeps the temp folder there.
+llmenv accepts a recorded folder only when the folder holds the `.llmenv-state` file that llmenv writes.
+`llmenv clean` deletes files in that folder, so any other value falls back to the default state folder.
 
 When a shell still holds a folder that an earlier llmenv exported, `llmenv export` unsets that variable.
 A value that you set stays.

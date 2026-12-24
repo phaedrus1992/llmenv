@@ -926,6 +926,7 @@ The age-based sweeps remove:
   A task with no session is stale at once.
   `task ls --abandoned` lists what the step closed.
 - Old entries in the state temp folder, `state/tmp`, which `LLMENV_TMPDIR` names.
+  A `state/tmp` that is a link is not swept, and `clean` reports it (added in v3.16.0).
   (changed in v3.15.0) An entry is old after `tmp_retention_hours`, not after `cache_retention_hours`.
   An entry that a process holds open is kept.
   (changed in v3.14.0) An entry's age comes from the newest file in it, not from folder mtimes.
