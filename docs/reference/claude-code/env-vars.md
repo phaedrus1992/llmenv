@@ -81,3 +81,34 @@ A variable that Claude Code ignores in a settings `env` block still works that w
 
 `DISABLE_COMPACT` is not new, but since 2.1.311 a settings file or a mod can only turn compaction off with it.
 The official page documents the value `1` only, so a value of `0` is not a way to turn compaction back on.
+
+## Changes in Claude Code 2.1.336 to 2.1.347
+
+Audit date: 2026-12-24.
+Binary: Claude Code 2.1.358.
+Each name below is a string in that binary.
+Sources: the [env-vars page](https://code.claude.com/docs/en/env-vars) and the [changelog](https://code.claude.com/docs/en/changelog).
+The "Release" column is the changelog release that added or changed the variable.
+A variable marked "changelog only" has no row of its own on the env-vars page.
+
+| Variable | Release | Effect |
+| --- | --- | --- |
+| `CLAUDE_CODE_RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS` | 2.1.336 | Ends the wait of a subagent at some usage limits in unattended retry mode (changelog only). |
+| `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS` | 2.1.336 | Lengthens the default time limit of background shell commands in Agent SDK and cloud sessions (changelog only). |
+| `CLAUDE_CODE_WEBFETCH_SILENCE_MS` | 2.1.336 | Time limit for a WebFetch with no data. The default is `30000` from 2.1.336. `0` turns the limit off. With `0` or a value above `60000`, a fetch can still time out after 60 seconds with no data. |
+| `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` | 2.1.337 | `1` keeps `is_error` false when auto mode could not check an action. Read from the launch environment only. |
+| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | 2.1.337 (in a fix) | `1` turns off terminal title updates and the model request that makes a session title. |
+| `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` | 2.1.339 | `1` turns off the "This session belongs to another account" dialog. From 2.1.341 it also lets `claude -p` continue (changelog only). |
+| `CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS` | 2.1.341 | Hosts besides Google that a Google Cloud credential file can name, as `host` or `host:port`. |
+| `CLAUDE_CODE_DISABLE_SHELL_HEAD_START` | 2.1.327, 2.1.346 | `1` stops the early run of shell startup files and, on Windows, the early PowerShell start. 2.1.346 extends that early start to Bedrock, Vertex, Foundry and sessions with telemetry off. |
+| `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` | 2.1.346 | `0` turns off the stream of tool inputs, which 2.1.346 also turned on for Bedrock on AWS GovCloud. |
+| `CLAUDE_CODE_ATTRIBUTION_HEADER` | 2.1.346 | `0` omits the attribution block and, from 2.1.346, `cc_entrypoint` in gateway requests. |
+| `OTEL_LOG_SYSTEM_PROMPTS` | 2.1.346 | Puts custom and appended system prompts on OpenTelemetry trace spans. Off by default (changelog only). |
+| `CLAUDE_CODE_DISABLE_MCP_TASKS` | 2.1.347 | `1` turns off MCP tasks, which are long-running tool calls (changelog only). |
+| `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` | 2.1.347 | `1` removes pre-release beta headers and fields. 2.1.347 added one beta header to cloud and gateway requests. |
+| `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | 2.1.347 | Stream idle limit, minimum `300000`. From 2.1.347 the first response wait on gateways and clouds ends at 5 minutes. |
+
+Two changes in the same range affect variables that already existed:
+
+- From 2.1.339, a numeric variable reads `64k` as 64000 and ignores a duration such as `60s`.
+- From 2.1.345, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on Linux no longer stops Bash from a load of `~/.profile`.
