@@ -33,7 +33,7 @@ pub(super) fn person_text(prompt: &str) -> Option<String> {
 
 /// `text` without each complete `<tag …>…</tag>` block. A closing tag pairs with the nearest
 /// opening tag before it, so a tag name that a person mentions stays. One pass, because the sender
-/// of a message controls this text.
+/// of a message controls this text. So a tag that a removal joins together stays.
 fn without_blocks(text: &str, tag: &str) -> String {
     let close = format!("/{tag}>");
     let mut out = String::with_capacity(text.len());
@@ -76,13 +76,20 @@ mod tests {
         assert_eq!(person_text("fix the bug").as_deref(), Some("fix the bug"));
     }
 
-    // A sender of a message controls this text, so the parse time must stay linear.
+    // The input is large, so a parser that searches the text again for each tag runs for minutes.
     #[test]
-    fn stray_closing_tags_do_not_slow_the_block_removal() {
+    fn stray_closing_tags_stay_when_many_blocks_follow() {
         let stray = "</agent-message>".repeat(2000);
         let blocks = "<agent-message>x</agent-message>".repeat(2000);
         let prompt = format!("{stray}{blocks}");
         assert_eq!(person_text(&prompt).as_deref(), Some(stray.as_str()));
+    }
+
+    #[test]
+    fn a_tag_that_a_removal_joins_together_stays() {
+        let spliced = "<agent-<agent-message></agent-message>message>hi</agent-message>";
+        let joined = "<agent-message>hi</agent-message>";
+        assert_eq!(person_text(spliced).as_deref(), Some(joined));
     }
 
     #[test]

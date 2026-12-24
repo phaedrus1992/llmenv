@@ -155,7 +155,7 @@ fn the_state_folder_of_an_engine_does_not_move_the_shared_folder() {
     assert!(!entry.exists(), "clean did not sweep the shared folder");
 }
 
-/// `clean` deletes old files in the shared folder, so `LLMENV_TMPDIR` does not name it (#4667).
+/// `clean` deletes old files, so it does not take the folder to sweep from `LLMENV_TMPDIR` (#4667).
 #[test]
 fn clean_does_not_sweep_the_folder_that_the_shell_names() {
     let dir = tempfile::tempdir().unwrap();
