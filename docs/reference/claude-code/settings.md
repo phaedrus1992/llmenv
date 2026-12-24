@@ -232,3 +232,23 @@ The official settings reference lists four fields for a `modelPricing` override:
 `cacheWrite` covers both the five-minute and the one-hour cache write.
 The 2.1.337 binary also holds the keys `cacheWrite5m`, `cacheWrite1h`, and `longPrompt`, which 2.1.334 added.
 The official page does not document those three keys, so their rules are not known.
+
+## Keys added or changed in Claude Code 2.1.336 to 2.1.347
+
+Audit date: 2026-12-24.
+Binary: Claude Code 2.1.358.
+Each key name below is a string in that binary.
+Sources: the [settings reference](https://code.claude.com/docs/en/settings-reference) and the [changelog](https://code.claude.com/docs/en/changelog).
+The sandbox network keys of this range are not in this table.
+
+| Key | Release | Scope | Effect |
+| --- | --- | --- | --- |
+| `allowedAdminConsoleOrgUUIDs` | 2.1.336 | Managed | Enterprise Admin Console organizations whose settings a machine accepts. |
+| `remoteControlAtStartup` | 2.1.339 | Any file | Connects Remote Control at session start. From 2.1.339 the terminal asks before Remote Control turns on by default. |
+| `lockedEffortLevel` | 2.1.340 | Managed | Locks the effort level for an organization. |
+| `customHeadersHelper` | 2.1.341 | User or managed | Command that prints a JSON object of HTTP headers for a gateway. |
+| `permissions.webFetchAllowRulesSkipAsk` | 2.1.345 | Managed | An allowed WebFetch site is fetched with no prompt, also when a rule asks for all other sites. |
+| `sandbox.allowManagedExcludedCommandsOnly` | 2.1.345 | Managed | Only an administrator can exclude commands from the sandbox. |
+| `sandbox.allowNewRepositories` | 2.1.346 | User or managed | macOS: sandboxed commands can create or clone a repository in the working directory. It weakens the sandbox. |
+| `inferenceIdpOidc` | 2.1.347 | Managed | Company sign-in to an LLM gateway. |
+| `disableDirectMcpSkills` | 2.1.347 | Managed | Controls skills from MCP servers other than connectors. |
