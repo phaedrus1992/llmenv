@@ -8,6 +8,7 @@ mod claude_root;
 
 mod remove;
 mod summary;
+pub(crate) use remove::is_link;
 pub use remove::sweep;
 mod walk;
 

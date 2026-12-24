@@ -323,15 +323,16 @@ fn clean_does_not_sweep_a_temp_folder_that_is_a_link() {
     std::fs::write(&entry, "x").unwrap();
     std::os::unix::fs::symlink(&mine, dir.path().join("tmp")).unwrap();
     std::thread::sleep(Duration::from_secs(2));
-    // `clean` reports the link as a failed entry, so only its effect is checked.
     let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
     std::fs::write(dir.path().join("config.yaml"), "scope: {}\n").unwrap();
     cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
         .env("LLMENV_STATE_DIR", dir.path())
         .args(["clean", "--tmp-older-than", "1s"])
-        .timeout(Duration::from_secs(60))
-        .output()
-        .unwrap();
+        .timeout(Duration::from_secs(60));
+    let out = cmd.output().unwrap();
+    let text = [out.stdout, out.stderr].concat();
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("is a link, so it is not swept"), "{text}");
     assert!(entry.exists(), "clean deleted a file behind a link");
 }
 

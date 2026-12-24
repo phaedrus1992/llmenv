@@ -58,33 +58,50 @@ fn resolve_root() -> anyhow::Result<(PathBuf, bool)> {
     let recorded = PathBuf::from(value);
     match check_root(&recorded) {
         Ok(()) => Ok((recorded, true)),
-        Err(reason) => {
+        Err(Rejected { reason, never }) => {
             crate::agent_notice::record_logged(format!(
                 "llmenv: {ROOT_VAR} is {}, which {reason}, so the temp folder is under the \
                  default state folder. Fix: run `llmenv export` with LLMENV_STATE_DIR set to your \
                  state folder.",
                 recorded.display()
             ));
-            let never = !recorded.is_absolute() || is_engine_state(&recorded);
             Ok((crate::paths::default_state_dir()?, never))
         }
     }
 }
 
+/// Why a recorded folder is not accepted.
+#[derive(Debug, PartialEq)]
+struct Rejected {
+    reason: String,
+    /// No later run can accept the value, so it does not stay in the shell.
+    never: bool,
+}
+
 /// Whether a recorded folder is one of llmenv. `clean` deletes files under it, so it must hold
 /// [`ROOT_MARKER`] (#4667).
-fn check_root(dir: &Path) -> Result<(), String> {
+fn check_root(dir: &Path) -> Result<(), Rejected> {
+    let never = |reason: &str| {
+        Err(Rejected {
+            reason: reason.to_owned(),
+            never: true,
+        })
+    };
     if !dir.is_absolute() {
-        return Err("is not an absolute path".to_owned());
+        return never("is not an absolute path");
     }
     if is_engine_state(dir) {
-        return Err("is the state folder of an engine".to_owned());
+        return never("is the state folder of an engine");
     }
-    match std::fs::metadata(dir.join(ROOT_MARKER)) {
-        Ok(marker) if marker.is_file() => Ok(()),
-        Ok(_) => Err(format!("has a {ROOT_MARKER} entry that is not a file")),
-        Err(e) => Err(format!("has no readable {ROOT_MARKER} file ({e})")),
-    }
+    let reason = match std::fs::metadata(dir.join(ROOT_MARKER)) {
+        Ok(marker) if marker.is_file() => return Ok(()),
+        Ok(_) => format!("has a {ROOT_MARKER} entry that is not a file"),
+        Err(e) => format!("has no readable {ROOT_MARKER} file ({e})"),
+    };
+    Err(Rejected {
+        reason,
+        never: false,
+    })
 }
 
 /// Puts [`ROOT_MARKER`] into the state folder of the user, so a later run accepts it. A folder that
@@ -161,8 +178,9 @@ pub(crate) fn engine_env(bundle_env: &BTreeMap<String, String>) -> BTreeMap<Stri
     env
 }
 
-/// Adds [`ROOT_VAR`] to `vars` and marks that folder. A recorded folder that is not accepted now
-/// stays as it is, and a folder name that is not UTF-8 is not recorded.
+/// Adds [`ROOT_VAR`] to `vars` and marks that folder. A recorded folder that a later run can accept
+/// stays as it is. A relative value or an engine state folder is replaced with the default state
+/// folder. A folder name that is not UTF-8 is not recorded.
 pub(crate) fn record_root(vars: &mut BTreeMap<String, String>) {
     // A state folder that cannot be found has no temp folder either, which is reported there.
     let Ok((root, true)) = resolve_root() else {

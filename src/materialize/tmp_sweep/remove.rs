@@ -10,7 +10,7 @@ use super::walk::scan;
 
 /// Whether `tmp_root` is a link. llmenv does not make a temp folder through a link, so the
 /// files behind one belong to another folder.
-pub(super) fn is_link(tmp_root: &Path) -> bool {
+pub(crate) fn is_link(tmp_root: &Path) -> bool {
     tmp_root
         .symlink_metadata()
         .is_ok_and(|meta| meta.is_symlink())
