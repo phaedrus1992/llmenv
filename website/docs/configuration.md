@@ -2048,6 +2048,9 @@ with `/`, `~`, `./`, or `../` is a path.
 A `plugin-collection` fires by tag like a bundle; its plugins are
 `<marketplace>:<plugin>` references. See [Plugins](plugins.md).
 
+(added in v3.16.0) A reference can end in `@<pin>` to hold that plugin at a version or a commit.
+See [Pin a plugin version](plugins.md#pin-a-plugin-version).
+
 A marketplace `name` must match `[A-Za-z0-9._-]+`, must not be `.` or `..`, and must not start with `-`.
 The names `claude-plugins-official`, `claude-code-plugins`, `claude-code-marketplace`, `anthropic-marketplace`, and `anthropic-plugins` are reserved.
 They need a GitHub `source` in the `anthropics` org.
