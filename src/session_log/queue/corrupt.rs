@@ -1,0 +1,198 @@
+//! The job files of the queue folder that cannot be read.
+
+use std::path::Path;
+
+use crate::hook_run::checkpoint;
+
+/// The one notice for the queued job files that were removed because they cannot be read (#4226).
+/// The example is a path, because the notice spools to another project (#3507).
+fn corrupt_removed_notice(count: usize, example: &str) -> String {
+    let (records, are) = if count == 1 {
+        ("record", "is")
+    } else {
+        ("records", "are")
+    };
+    format!(
+        "llmenv: removed {count} queued session log {records} that cannot be read, so the \
+         {records} {are} lost. The first is {example}, and the llmenv log lists each one. Fix: run \
+         `llmenv doctor` to check the state folder."
+    )
+}
+
+/// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
+fn corrupt_stuck_notice(count: usize, example: &str) -> String {
+    let files = if count == 1 { "file" } else { "files" };
+    format!(
+        "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
+         The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
+         check the state folder."
+    )
+}
+
+/// The one notice for the queued job files that cannot be read now and stay queued.
+fn kept_notice(count: usize, example: &str) -> String {
+    let files = if count == 1 { "file" } else { "files" };
+    format!(
+        "llmenv: {count} queued session log job {files} cannot be read now, so the {files} stay \
+         queued. The first is {example}, and the llmenv log lists each one. Fix: run `llmenv \
+         doctor` to check the permissions of the state folder."
+    )
+}
+
+/// The job files of one pass that cannot be read. Each outcome gives one notice when the value is
+/// dropped, with the count and the first path. The log keeps each file with its cause.
+pub(super) struct CorruptJobs {
+    removed: crate::agent_notice::Batch,
+    stuck: crate::agent_notice::Batch,
+    kept: crate::agent_notice::Batch,
+    /// The job files that this pass removed.
+    pub(super) files_removed: usize,
+    /// The job files that this pass could not remove.
+    pub(super) files_stuck: usize,
+    /// The job files that this pass could not read and left in the queue.
+    pub(super) files_kept: usize,
+}
+
+/// What `CorruptJobs::settle` did with a job file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileFate {
+    /// The content is bad, and the file is removed.
+    Removed,
+    /// The content is bad, and the file cannot be removed.
+    Stuck,
+    /// The file cannot be read now, and stays queued.
+    Kept,
+    /// The file is of another kind, is gone, or reads now.
+    Untouched,
+}
+
+impl CorruptJobs {
+    pub(super) fn new() -> Self {
+        Self {
+            removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
+            stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
+            kept: crate::agent_notice::Batch::new(kept_notice),
+            files_removed: 0,
+            files_stuck: 0,
+            files_kept: 0,
+        }
+    }
+
+    /// Remove a job file that could not be read, when its content is bad. A read that failed for
+    /// another reason leaves the file queued and counted, and the pass goes on, so one file that
+    /// never reads does not block the jobs behind it. The file is read again here, and the cause of
+    /// that read is the reason in the notice and the log.
+    pub(super) fn settle(&mut self, path: &Path) -> FileFate {
+        match checkpoint::load(path) {
+            // Another process removed the file after the listing.
+            Err(_) if crate::hook_run::job_lock::finished(path) => FileFate::Untouched,
+            // A checkpoint of another job kind is not a record of this queue, whatever the error.
+            Err(e) if is_other_kind(path) => {
+                tracing::warn!(
+                    file = %path.display(),
+                    error = %format!("{e:#}"),
+                    "a job file of another kind cannot be read, and stays"
+                );
+                FileFate::Untouched
+            }
+            Err(e) if is_corrupt(&e) => {
+                // The counts and the notice of this value record whether the file is gone.
+                if self.drop_file(path, &format!("{e:#}")) {
+                    FileFate::Removed
+                } else {
+                    FileFate::Stuck
+                }
+            }
+            Err(e) => {
+                self.files_kept += 1;
+                tracing::error!(
+                    file = %path.display(),
+                    error = %format!("{e:#}"),
+                    "a queued job cannot be read now, and stays"
+                );
+                let example = path.display().to_string();
+                self.kept.add(
+                    format!("the queued session log job {example} cannot be read now: {e:#}"),
+                    example,
+                );
+                FileFate::Kept
+            }
+            // The file reads now, so the next pass lists it as a job.
+            Ok(_) => {
+                tracing::warn!(file = %path.display(), "a job file failed its first read and reads now, so it stays");
+                FileFate::Untouched
+            }
+        }
+    }
+
+    /// Remove a job file that cannot be read, and count it. Its record is lost. Returns whether the
+    /// file is gone.
+    #[must_use]
+    fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
+        let example = path.display().to_string();
+        match checkpoint::complete(path) {
+            Ok(()) => {
+                tracing::error!(file = %path.display(), reason, "a queued job file with bad content was removed");
+                self.files_removed += 1;
+                self.removed.add(
+                    format!("removed the queued session log record {example}: {reason}"),
+                    example,
+                );
+                true
+            }
+            Err(e) => {
+                tracing::error!(
+                    file = %path.display(),
+                    reason,
+                    error = %format!("{e:#}"),
+                    "a queued job file with bad content cannot be removed"
+                );
+                self.files_stuck += 1;
+                self.stuck.add(
+                    format!(
+                        "the queued session log record {example} cannot be read ({reason}) and \
+                         its job file cannot be removed: {e:#}"
+                    ),
+                    example,
+                );
+                false
+            }
+        }
+    }
+}
+
+/// Whether a load error says that the content of the job file is bad: a size above the limit, text
+/// that is not UTF-8, a file that is not a regular file, or JSON that does not parse. Any other
+/// error is a failed read, and a retry can succeed.
+pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<serde_json::Error>()
+            || cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::InvalidData)
+    })
+}
+
+/// Whether the job file name says that the file is a job of another kind. The name holds the kind
+/// (`{kind}-{key}.json`), so a file that cannot be parsed or read keeps its kind. A key has no
+/// hyphen, so a name with more words after the kind of a record is a kind of its own. Another
+/// version of llmenv, or a build next to the installed release, writes such a file into the shared
+/// checkpoint folder, and this drain must not remove it.
+pub(super) fn is_other_kind(path: &Path) -> bool {
+    let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
+    let Some(key) = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .and_then(|name| name.strip_suffix(".json"))
+        .and_then(|stem| stem.strip_prefix(&prefix))
+    else {
+        return true;
+    };
+    key.is_empty() || key.contains('-')
+}
+
+#[cfg(test)]
+mod kind_tests;
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod settle_tests;

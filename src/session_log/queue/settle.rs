@@ -14,6 +14,8 @@ use super::state_failure;
 pub(super) enum Settled {
     /// The job used its attempts and was removed. The drain goes on with the next job.
     Dropped,
+    /// The job used its attempts, but its job file cannot be removed. The drain goes on.
+    Stuck,
     /// The open write breaker skipped the call. The drain ends with no notice, because the breaker
     /// already told the agent, and the job keeps its attempts (#4338).
     Quiet,
@@ -51,7 +53,10 @@ pub(super) fn settle_failure(
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?;
     }
-    if (!is_transient(&failure.error) || aged)
+    // A fault of the state folder or the config says nothing about the record, so it does not
+    // use an attempt. The drain stops, and the job stays queued until the fault is fixed.
+    let local = failure.notice == super::DRAIN_STATE_NOTICE;
+    if ((!is_transient(&failure.error) && !local) || aged)
         && checkpoint::note_failure(path)
             .with_context(|| format!("after the queued record failed: {cause}"))
             .map_err(state_failure)?
@@ -59,7 +64,7 @@ pub(super) fn settle_failure(
         // The drop notice spools to whichever project runs the next hook, so it carries a fixed
         // reason and the chain stays in the log (#3507).
         tracing::error!(error = %cause, "the queued record used all its attempts");
-        dropped.drop_failed_job(
+        let removed = dropped.drop_failed_job(
             path,
             checkpoint,
             &format!(
@@ -67,7 +72,11 @@ pub(super) fn settle_failure(
                 crate::hook_run::checkpoint::MAX_ATTEMPTS
             ),
         );
-        return Ok(Settled::Dropped);
+        return Ok(if removed {
+            Settled::Dropped
+        } else {
+            Settled::Stuck
+        });
     }
     if is_server_slow(&failure.error) {
         tracing::warn!(error = %cause, "the memory server is slow, so the queued record waits");

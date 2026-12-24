@@ -407,9 +407,14 @@ mod tests {
             .unwrap();
         let raw = std::fs::read_to_string(tmp.path().join(CRUSH_JSON_FILE)).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let tmp_dir = doc["env"]["LLMENV_TMPDIR"].clone();
+        assert!(
+            tmp_dir.as_str().is_some_and(|d| d.ends_with("/tmp")),
+            "{doc}"
+        );
         assert_eq!(
             doc,
-            serde_json::json!({ "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
+            serde_json::json!({ "env": { "LLMENV_ENGINE_TMP": "1", "LLMENV_TMPDIR": tmp_dir, "TEMP": tmp_dir, "TMP": tmp_dir, "TMPDIR": tmp_dir }, "hooks": { "PreToolUse": [{ "command": hook_command("hook-run --engine crush pre_tool_use").unwrap() }, { "command": hook_command("tmp-guard --engine crush").unwrap() }, { "matcher": "^(write|edit|multiedit|download|lsp_replace_symbol|lsp_rename)$", "command": hook_command("config-guard --engine crush").unwrap() }] } })
         );
     }
 

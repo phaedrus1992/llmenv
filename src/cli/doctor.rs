@@ -15,6 +15,7 @@ pub(super) mod cache_gc;
 mod cbm_index;
 mod claude_config_dir;
 mod dependent_tools;
+mod disabled_memory;
 use dependent_tools::run_doctor_dependent_tools;
 mod hook_command;
 mod hook_programs;
@@ -41,6 +42,7 @@ mod session_log_path;
 mod tool_availability;
 use tool_availability::run_doctor_tool_availability;
 mod version;
+use disabled_memory::memory_orphaned_by_disable_bundles;
 
 /// The warning for the first of `keys` whose value is not UTF-8, or `None` when all are readable.
 fn non_utf8_message(keys: &[&str]) -> Option<String> {
@@ -228,35 +230,6 @@ fn cached_version_folders(adapter_cache: &Path) -> anyhow::Result<Option<Vec<Str
 #[must_use]
 fn network_scope_cannot_match(m: &crate::config::NetworkMatch) -> bool {
     m.gateway_mac.is_none() && m.ssid.is_none() && m.cidr.is_none()
-}
-
-/// Returns the bundles that declare `features.memory` but that the active
-/// scopes suppress via `disable_bundles`, when nothing else supplies a backend.
-///
-/// Every other memory check builds from the post-disable firing set, so the
-/// entry is already gone before doctor looks: memory works in `~/` and silently
-/// stops inside the project, with a green doctor (#1131).
-fn memory_orphaned_by_disable_bundles(
-    config: &Config,
-    config_dir: &Path,
-    active: &crate::scope::ActiveScopes,
-    bundle_caps: &Capabilities,
-) -> Vec<String> {
-    // Tag-active, not merely present (#1140): a `features.memory` entry gated
-    // on a `when` tag that isn't active right now supplies nothing, so its
-    // mere existence must not mask the disabled bundle actually being the
-    // only supplier the active scope has.
-    let declares_active_memory = |caps: &Option<crate::config::Features>| {
-        caps.as_ref().is_some_and(|f| {
-            f.memory
-                .iter()
-                .any(|m| crate::mcp::resolve::memory_is_tag_active(m, &active.tags))
-        })
-    };
-    if declares_active_memory(&config.features) || declares_active_memory(&bundle_caps.features) {
-        return Vec::new();
-    }
-    crate::memory::suppressed_memory_bundles(config, config_dir, active)
 }
 
 /// Check whether a host address string is a loopback / local-only address.
@@ -1197,7 +1170,7 @@ pub(super) fn run_doctor(
         false
     });
     if in_git_repo {
-        match super::check_git_remote(&config_dir) {
+        match super::git_repo::check_git_remote(&config_dir) {
             Ok(remote) => {
                 let safe_url = crate::git::sanitize_git_url(&remote);
                 eprintln!("{pass} Git remote configured: {}", safe_url);

@@ -133,6 +133,7 @@ pub(super) fn index_job_command(
                 .arg(path)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null());
+            super::checkpoint::state_folder::pin(&mut cmd);
             cmd
         }
         _ => direct(),

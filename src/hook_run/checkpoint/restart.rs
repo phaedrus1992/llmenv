@@ -88,14 +88,11 @@ fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFail
         Ok(true) => {}
         Ok(false) => {
             tracing::info!(checkpoint = %path.display(), "the job finished while the resume ran");
-            drop(held);
             // The job removed its lock file with its checkpoint, and the lock above made it again.
-            if lock == job_lock::beside(path)
-                && let Err(e) = std::fs::remove_file(&lock)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::error!("cannot remove the job lock {}: {e}", lock.display());
+            if lock == job_lock::beside(path) {
+                job_lock::remove_if_finished(path);
             }
+            drop(held);
             return false;
         }
         Err(e) => {

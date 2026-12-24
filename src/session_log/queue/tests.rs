@@ -11,11 +11,12 @@ use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
     DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
-    event_millis, pending_records, start_drainer_with,
+    pending::{event_millis, pending_records},
+    start_drainer_with,
 };
 
 /// A record call that failed, as `Recorder::record` builds one.
-fn failed(cause: &str) -> Failure {
+pub(super) fn failed(cause: &str) -> Failure {
     Failure {
         notice: DRAIN_FAILED_NOTICE,
         error: anyhow::anyhow!(cause.to_string()),
@@ -44,7 +45,7 @@ fn queue_at(dir: &Path, ts: &str) -> PathBuf {
 
 /// Write one queued record with `ts` and its own request id, so two records with the same time
 /// stay two jobs.
-fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBuf {
+pub(super) fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBuf {
     let payload = json!({
         "session_id": "session-1",
         "event": event(ts),
@@ -247,8 +248,7 @@ fn a_running_drainer_keeps_a_second_one_out() {
 #[test]
 fn a_free_lock_starts_one_drainer() {
     let dir = tempfile::tempdir().unwrap();
-    let started = start_drainer_with(dir.path(), || Ok(()));
-    assert!(started);
+    assert!(start_drainer_with(dir.path(), || Ok(())));
 }
 
 #[test]
@@ -332,41 +332,6 @@ proptest::proptest! {
         prop_assert_eq!(recorded, count);
         prop_assert_eq!(times.len(), count);
     }
-
-    /// The queue order follows the parsed event time, including timestamps whose precision
-    /// differs.
-    #[test]
-    fn pending_records_follow_the_parsed_event_time(
-        times in proptest::collection::vec((0u8..60, proptest::option::of(0u16..1000)), 0..8),
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        for (index, (second, millis)) in times.iter().enumerate() {
-            let ts = match millis {
-                Some(ms) => format!("2026-12-04T04:{second:02}:00.{ms:03}Z"),
-                None => format!("2026-12-04T04:{second:02}:00Z"),
-            };
-            queue_at_with_id(dir.path(), &ts, &format!("id-{index}"));
-        }
-        let jobs = pending_records(dir.path()).unwrap();
-        let actual: Vec<i128> = jobs
-            .iter()
-            .map(|(_, checkpoint)| event_millis(checkpoint).unwrap())
-            .collect();
-        let base = i128::from(
-            "2026-12-04T04:00:00Z"
-                .parse::<jiff::Timestamp>()
-                .unwrap()
-                .as_millisecond(),
-        );
-        let mut expected: Vec<i128> = times
-            .iter()
-            .map(|(second, millis)| {
-                base + i128::from(*second) * 60_000 + i128::from(millis.unwrap_or(0))
-            })
-            .collect();
-        expected.sort_unstable();
-        prop_assert_eq!(actual, expected);
-    }
 }
 
 /// #4231: a record child holds the lock of its checkpoint, so the drain leaves that job to it
@@ -447,7 +412,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
     std::fs::create_dir_all(&folder).unwrap();
     for n in 0..3 {
         std::fs::write(
-            folder.join(format!("corrupt-4226-{n}.json")),
+            folder.join(format!("session-log-record-corrupt4226n{n}.json")),
             "{ not json cause-4226",
         )
         .unwrap();
@@ -456,7 +421,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
     let notices = crate::agent_notice::current().unwrap_or_default();
     let ours: Vec<&str> = notices
         .lines()
-        .filter(|line| line.contains("corrupt-4226-"))
+        .filter(|line| line.contains("corrupt4226n"))
         .collect();
     assert_eq!(ours.len(), 1, "{notices}");
     assert!(
@@ -493,4 +458,5 @@ fn a_drain_that_does_not_start_gives_a_notice_with_no_error_text() {
 }
 
 mod drops;
+mod ordering;
 mod settle;
