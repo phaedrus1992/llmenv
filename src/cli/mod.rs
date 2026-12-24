@@ -32,6 +32,7 @@ use shell_names::{completion_filename, detect_shell};
 use sync_cmd::run_sync;
 mod plugin_check;
 mod plugin_payloads;
+mod plugin_versions;
 mod post_materialize;
 use plugin_check::check_selected_plugins;
 use plugin_payloads::sync_plugin_payloads;
@@ -3435,7 +3436,9 @@ fn run_plugin_sync() -> anyhow::Result<()> {
     }
 
     let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
-    check_selected_plugins(&cache_root, &sync, &resolved.plugins)
+    check_selected_plugins(&cache_root, &sync, &resolved.plugins)?;
+    plugin_versions::report_versions(&cache_root, &sync, &resolved.plugins);
+    Ok(())
 }
 
 /// Select the plugins with the same host tags and resolver as the render path, and sync their

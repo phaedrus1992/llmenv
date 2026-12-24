@@ -67,11 +67,24 @@ pub(super) fn session_start_notices(
     if config.cache.tmp_gc_hours().is_some() {
         phases.stale_hint = Some(t_stale.elapsed());
     }
-    let result = match (base, hint) {
-        (Some(b), Some(h)) => Some(format!("{b}\n{h}")),
-        (b, h) => b.or(h),
-    };
+    let notices: Vec<String> = [base, hint, major_version_notice()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let result = (!notices.is_empty()).then(|| notices.join("\n"));
     (result, phases)
+}
+
+/// The warning of the last `plugin-sync` about a new major version, one time (#4483).
+fn major_version_notice() -> Option<String> {
+    crate::adapter::temp_dir::state_root()
+        .and_then(|dir| crate::plugins::versions::take_notice(&dir))
+        .unwrap_or_else(|e| {
+            Some(problem_notice(
+                &format!("the plugin version record is not usable: {e:#}"),
+                "run `llmenv plugin-sync`",
+            ))
+        })
 }
 
 /// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or

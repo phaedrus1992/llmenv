@@ -38,7 +38,7 @@ pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
 ///
 /// # Errors
 /// The state folder cannot be found.
-fn state_root() -> anyhow::Result<PathBuf> {
+pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
     Ok(resolve_root()?.0)
 }
 

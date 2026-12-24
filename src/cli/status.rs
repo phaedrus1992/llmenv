@@ -387,13 +387,20 @@ fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
     let mut emitted = super::all_emitted_tags(&config);
     emitted.extend(active.tags.iter().cloned());
 
+    let cache_root = std::path::PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
     let mut rows: Vec<(String, bool, bool, String)> = Vec::new();
     for collection in &config.plugin_collection {
         let is_active = collection.when.iter().any(|t| active.tags.contains(t));
         let is_orphan = !collection.when.iter().any(|t| emitted.contains(t));
         for plugin in &collection.plugins {
-            let display = split_plugin_ref(plugin)
-                .map_or_else(|| plugin.clone(), |(m, p)| format!("{p}@{m}"));
+            let display = split_plugin_ref(plugin).map_or_else(
+                || plugin.clone(),
+                |(m, p)| match super::plugin_versions::installed_version(&config, &cache_root, m, p)
+                {
+                    Some(version) => format!("{p}@{m} {version}"),
+                    None => format!("{p}@{m}"),
+                },
+            );
             rows.push((display, is_active, is_orphan, collection.name.clone()));
         }
     }
