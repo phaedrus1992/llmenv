@@ -173,6 +173,24 @@ mod tests {
     use crate::plugins::resolve::ResolvedPlugin;
 
     #[test]
+    fn a_pinned_plugin_with_no_record_leaves_the_manifest() {
+        #![expect(clippy::unwrap_used, reason = "test code")]
+        let cache = tempfile::tempdir().unwrap();
+        let plugin = crate::plugins::resolve::ResolvedPlugin {
+            marketplace: "m".to_owned(),
+            plugin: "tool".to_owned(),
+            pin: Some(crate::config::Pin::Major(5)),
+            ..Default::default()
+        };
+        let mut manifest = crate::merge::MergedManifest {
+            plugins: vec![plugin],
+            ..Default::default()
+        };
+        super::put_pins_in_place(cache.path(), &mut manifest);
+        assert!(manifest.plugins.is_empty(), "{:?}", manifest.plugins);
+    }
+
+    #[test]
     fn a_plugin_whose_marketplace_name_differs_from_its_manifest_is_dropped() {
         // Claude Code registers the marketplace under the manifest name, so the config name
         // loads nothing. The plugin is dropped, with the fix in the log (#3048).

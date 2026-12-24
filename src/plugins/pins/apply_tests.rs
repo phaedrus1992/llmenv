@@ -140,3 +140,38 @@ fn a_plugin_root_in_the_live_manifest_drops_the_pinned_plugin() {
     assert!(dropped[0].2.contains("see the log"), "{}", dropped[0].2);
     assert_eq!(plugins.len(), 1);
 }
+
+#[test]
+fn a_pinned_plugin_of_a_marketplace_that_did_not_sync_is_dropped() {
+    let cache = tempfile::tempdir().unwrap();
+    let live = fixture(cache.path(), C1);
+    let (_, mut plugins) = inputs(&live);
+
+    let dropped = apply_pins(cache.path(), &mut [], &mut plugins);
+
+    assert_eq!(dropped.len(), 1);
+    assert!(
+        dropped[0].2.contains("marketplace is not synced"),
+        "{}",
+        dropped[0].2
+    );
+    assert_eq!(plugins.len(), 1);
+}
+
+#[test]
+fn the_pinned_copy_stays_when_the_live_marketplace_moves_the_plugin() {
+    let cache = tempfile::tempdir().unwrap();
+    let live = fixture(cache.path(), C1);
+    manifest(&live, json!([{"name": "tool", "source": "./moved"}]));
+    write(&live.join("moved/plugin.json"), r#"{"version":"9.0.0"}"#);
+    let (mut marketplaces, mut plugins) = inputs(&live);
+
+    assert_eq!(
+        apply_pins(cache.path(), &mut marketplaces, &mut plugins),
+        []
+    );
+
+    let folder = PathBuf::from(marketplaces[0].install_location.clone().unwrap());
+    let text = std::fs::read_to_string(folder.join(".llmenv-pins/tool/plugin.json")).unwrap();
+    assert!(text.contains("5.0.0"), "{text}");
+}

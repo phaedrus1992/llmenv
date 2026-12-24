@@ -90,3 +90,12 @@ fn a_clone_that_a_kept_folder_links_to_stays() {
         "an assembled folder still links into the clone"
     );
 }
+
+#[test]
+fn a_stamped_folder_survives() {
+    let cache = tempfile::tempdir().unwrap();
+    let [_, _, folder] = pin(cache.path(), "a", USED, 40);
+    stamp(&folder);
+    sweep_pins(cache.path(), WEEK, false);
+    assert!(folder.is_dir());
+}

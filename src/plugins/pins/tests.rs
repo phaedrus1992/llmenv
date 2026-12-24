@@ -141,7 +141,11 @@ fn a_pin_that_no_tag_matches_names_the_versions_that_exist() {
     let err = PinSync::with_git(cache.path(), &git)
         .sync("m", URL, "tool", &Pin::Major(7))
         .unwrap_err();
-    assert!(err.to_string().contains("5.9.2"), "{err}");
+    let text = err.to_string();
+    assert!(
+        text.contains("The newest versions are: 5.9.2. Fix:"),
+        "{text}"
+    );
 }
 
 #[test]

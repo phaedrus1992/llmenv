@@ -125,3 +125,21 @@ proptest! {
         prop_assert_eq!(crosses_major(&new, &old), expected);
     }
 }
+
+#[test]
+fn each_case_of_the_design_crosses_or_not() {
+    for (old, new, crosses) in [
+        ("1.2.0", "2.0.0", true),
+        ("2.0.0", "1.9.9", true),
+        ("0.1.0", "0.2.0", true),
+        ("0.1.0", "0.1.5", false),
+        ("1.0.0", "1.1.0", false),
+    ] {
+        let version = |v| Version::parse(v).unwrap();
+        assert_eq!(
+            crosses_major(&version(old), &version(new)),
+            crosses,
+            "{old} {new}"
+        );
+    }
+}

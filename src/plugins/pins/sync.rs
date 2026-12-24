@@ -133,10 +133,13 @@ impl<'a> PinSync<'a> {
         let releases = tags::releases(listed, plugin);
         let version = match pin {
             Pin::Major(major) => tags::newest_of_major(&releases, *major),
-            Pin::Exact(version) => releases.contains_key(version).then_some(version),
+            Pin::Exact(version) => Some(version),
+            // A commit pin returned above.
             Pin::Commit(_) => None,
         };
-        let found = version.and_then(|v| Some((v.clone(), releases.get(v)?.clone())));
+        let found = version
+            .and_then(|v| releases.get_key_value(v))
+            .map(|(v, commit)| (v.clone(), commit.clone()));
         let Some((version, commit)) = found else {
             anyhow::bail!(
                 "no tag {plugin}--v<version> matches '{pin}'. The newest versions are: {}. Fix: \
