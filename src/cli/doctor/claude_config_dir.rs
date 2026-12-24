@@ -81,10 +81,12 @@ pub(super) fn home_instructions_check(
         return None;
     }
     let claude = home.join(".claude");
+    // A shell that names ~/.claude itself says nothing about the folder of a llmenv session.
+    let config_dir = config_dir.filter(|dir| !same_path(dir, &claude));
     let (file, rules) = (claude.join("CLAUDE.md"), claude.join("rules"));
-    let file_lost = holds_text(&file) && !config_dir.is_some_and(imports_home_file);
-    let rules_lost = holds_rules(&rules)
-        && !config_dir.is_some_and(|dir| same_folder(&dir.join("rules"), &rules));
+    let file_lost = holds_text(&file) && !config_dir.is_some_and(|dir| reads_file(dir, &file));
+    let rules_lost = holds_rules(&rules, MAX_RULES_DEPTH)
+        && !config_dir.is_some_and(|dir| same_path(&dir.join("rules"), &rules));
     let found: Vec<String> = [(file_lost, file), (rules_lost, rules)]
         .into_iter()
         .filter_map(|(holds, path)| holds.then(|| path.display().to_string()))
@@ -105,27 +107,37 @@ pub(super) fn home_instructions_check(
     ))
 }
 
-fn imports_home_file(config_dir: &Path) -> bool {
-    std::fs::read_to_string(config_dir.join("CLAUDE.md")).is_ok_and(|text| {
-        text.lines()
-            .any(|line| line.trim() == "@~/.claude/CLAUDE.md")
-    })
+/// True when the CLAUDE.md of `config_dir` is the home file, or imports it.
+fn reads_file(config_dir: &Path, home_file: &Path) -> bool {
+    let own = config_dir.join("CLAUDE.md");
+    same_path(&own, home_file)
+        || std::fs::read_to_string(own).is_ok_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == "@~/.claude/CLAUDE.md")
+        })
 }
 
-fn same_folder(one: &Path, other: &Path) -> bool {
+fn same_path(one: &Path, other: &Path) -> bool {
     matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn holds_text(file: &Path) -> bool {
-    std::fs::metadata(file).is_ok_and(|meta| meta.len() > 0)
+    std::fs::metadata(file).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
-/// A rule is a `.md` file, and it can be in a subfolder.
-fn holds_rules(folder: &Path) -> bool {
+/// The depth limit ends the walk of a folder that links back to itself.
+const MAX_RULES_DEPTH: u8 = 8;
+
+/// A rule is a `.md` file with text, and it can be in a subfolder.
+fn holds_rules(folder: &Path, depth: u8) -> bool {
     std::fs::read_dir(folder).is_ok_and(|entries| {
         entries.flatten().any(|entry| {
             let path = entry.path();
-            path.is_dir() || path.extension().is_some_and(|ext| ext == "md")
+            if path.is_dir() {
+                depth > 0 && holds_rules(&path, depth - 1)
+            } else {
+                path.extension().is_some_and(|ext| ext == "md") && holds_text(&path)
+            }
         })
     })
 }
@@ -143,6 +155,8 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".claude/rules")).unwrap();
         std::fs::write(home.path().join(".claude/CLAUDE.md"), "").unwrap();
         std::fs::write(home.path().join(".claude/rules/.DS_Store"), "x").unwrap();
+        std::fs::create_dir_all(home.path().join(".claude/rules/sub")).unwrap();
+        std::fs::write(home.path().join(".claude/rules/sub/empty.md"), "").unwrap();
         assert_eq!(check(Some("2.1.358")), None);
         std::fs::write(home.path().join(".claude/rules/a.md"), "x").unwrap();
         std::fs::write(home.path().join(".claude/CLAUDE.md"), "x").unwrap();
@@ -158,6 +172,15 @@ mod tests {
         let imported = home_instructions_check(home.path(), Some(config.path()), Some("2.1.358"));
         let (_, text) = imported.unwrap();
         assert!(!text.contains("CLAUDE.md and "), "{text}");
+        let claude = home.path().join(".claude");
+        let own = home_instructions_check(home.path(), Some(&claude), Some("2.1.358"));
+        assert!(own.unwrap().1.contains("CLAUDE.md and "));
+        std::fs::remove_file(config.path().join("CLAUDE.md")).unwrap();
+        std::os::unix::fs::symlink(claude.join("CLAUDE.md"), config.path().join("CLAUDE.md"))
+            .unwrap();
+        std::os::unix::fs::symlink(claude.join("rules"), config.path().join("rules")).unwrap();
+        let linked = home_instructions_check(home.path(), Some(config.path()), Some("2.1.358"));
+        assert_eq!(linked, None);
     }
 
     #[test]
