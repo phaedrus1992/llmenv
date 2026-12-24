@@ -23,7 +23,8 @@ const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The notices for a `SessionStart` event: the MCP health line, the cache roots line, and the
-/// stale `state/tmp` hint. Each part is joined in the order above.
+/// stale `state/tmp` hint, then the warning of the last `plugin-sync` about a new major version.
+/// Each part is joined in that order.
 ///
 /// Returns a tuple of the notice string (if any) and the sub-phase timing data
 /// for this session start (#3011).
@@ -82,7 +83,7 @@ fn major_version_notice() -> Option<String> {
         .unwrap_or_else(|e| {
             Some(problem_notice(
                 &format!("the plugin version record is not usable: {e:#}"),
-                "run `llmenv plugin-sync`",
+                "run `llmenv plugin-sync`, which starts a bad record again",
             ))
         })
 }

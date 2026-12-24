@@ -55,9 +55,7 @@ impl PinRecord {
 
 /// The clone of `marketplace` at `commit`. `None` when either text is unsafe as a folder name.
 fn clone_path(cache_root: &Path, marketplace: &str, commit: &str) -> Option<PathBuf> {
-    let is_commit =
-        matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit());
-    (is_commit && crate::paths::is_valid_short_name(marketplace))
+    (crate::plugins::cache::is_commit_sha(commit) && crate::paths::is_valid_short_name(marketplace))
         .then(|| cache_root.join(PINS_DIR).join(marketplace).join(commit))
 }
 
@@ -87,10 +85,21 @@ pub(crate) fn read_record(
     };
     let text = llmenv_paths::read_text_bounded(&path, MAX_BYTES)
         .with_context(|| format!("cannot read {}", path.display()))?;
-    text.map(|text| {
-        serde_json::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))
-    })
-    .transpose()
+    let record: Option<PinRecord> = text
+        .map(|text| {
+            serde_json::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))
+        })
+        .transpose()?;
+    if let Some(record) = &record
+        && record.format != RECORD_FORMAT
+    {
+        anyhow::bail!(
+            "{} has the layout {}, and this llmenv reads layout {RECORD_FORMAT}",
+            path.display(),
+            record.format
+        );
+    }
+    Ok(record)
 }
 
 #[cfg(test)]

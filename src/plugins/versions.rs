@@ -22,6 +22,8 @@ const MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) struct Seen {
     /// The text of the config entry, which keys the record.
     pub(crate) key: String,
+    /// The commit of the copy that this sync uses.
+    pub(crate) commit: Option<String>,
     /// `plugin@marketplace`.
     pub(crate) label: String,
     pub(crate) version: Option<Version>,
@@ -32,8 +34,22 @@ struct Record {
     format: u32,
     /// Text, because `semver` is built without serde.
     versions: BTreeMap<String, Option<String>>,
-    /// The warning that the next agent session has not had yet.
+    /// The commit of each entry at its last sync.
+    #[serde(default)]
+    commits: BTreeMap<String, String>,
+    /// The warnings that the next agent session has not had yet.
     notice: Option<String>,
+}
+
+/// A plugin that crossed a major version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Crossed {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) old: Version,
+    pub(crate) new: Version,
+    /// The commit of the last sync.
+    pub(crate) old_commit: Option<String>,
 }
 
 /// The folder of the plugin that `entry` names, or `None` when llmenv has no copy of it.
@@ -58,10 +74,7 @@ pub(crate) fn plugin_root(
 /// The `version` of the plugin manifest under `root`. `None` when there is none, or when it is
 /// not a full semver version.
 pub(crate) fn plugin_version(root: &Path) -> Option<Version> {
-    let path = [".claude-plugin/plugin.json", "plugin.json"]
-        .into_iter()
-        .map(|name| root.join(name))
-        .find(|path| path.is_file())?;
+    let path = crate::plugins::cache::plugin_manifest(root)?;
     let text = match llmenv_paths::read_text_bounded(&path, MAX_BYTES) {
         Ok(text) => text?,
         Err(e) => {
@@ -79,48 +92,82 @@ fn crosses_major(old: &Version, new: &Version) -> bool {
     old.major != new.major || (old.major == 0 && old.minor != new.minor)
 }
 
-/// Stores the versions of `seen`, and returns the warning for the plugins that crossed a major
-/// version since the last sync.
+/// Stores the versions of `seen`, and returns the plugins that crossed a major version since
+/// the last sync. A record that cannot be parsed starts again, with a warning on stderr.
 ///
 /// # Errors
 /// The record cannot be read or written.
-pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Option<String>> {
-    let mut record = load(state_dir)?;
-    let mut lines = Vec::new();
+pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec<Crossed>> {
+    let mut record = load(state_dir).unwrap_or_else(|e| {
+        eprintln!("warning: the plugin version record starts again: {e:#}");
+        Record::default()
+    });
+    let mut crossed = Vec::new();
     for plugin in seen {
         let old = record.versions.get(&plugin.key).and_then(Option::as_deref);
         if let (Some(old), Some(new)) = (old.and_then(|v| Version::parse(v).ok()), &plugin.version)
             && crosses_major(&old, new)
         {
-            lines.push(format!("  {}  {old} -> {new}", plugin.label));
+            crossed.push(Crossed {
+                key: plugin.key.clone(),
+                label: plugin.label.clone(),
+                old,
+                new: new.clone(),
+                old_commit: record.commits.get(&plugin.key).cloned(),
+            });
         }
         record.versions.insert(
             plugin.key.clone(),
             plugin.version.as_ref().map(ToString::to_string),
         );
+        if let Some(commit) = &plugin.commit {
+            record.commits.insert(plugin.key.clone(), commit.clone());
+        }
     }
-    let warning = (!lines.is_empty()).then(|| warning_text(&lines));
-    if let Some(text) = &warning {
-        record.notice = Some(text.clone());
-    }
-    save(state_dir, &record)?;
-    Ok(warning)
+    save(state_dir, &mut record)?;
+    Ok(crossed)
 }
 
-fn warning_text(lines: &[String]) -> String {
-    let (count, noun) = (
-        lines.len(),
-        if lines.len() == 1 {
-            "plugin"
-        } else {
-            "plugins"
-        },
+/// The warning for the plugins that crossed. `pins` gives, for each, the pin that holds the old
+/// version.
+pub(crate) fn warning_text(crossed: &[Crossed], pins: &[Option<String>]) -> String {
+    let noun = if crossed.len() == 1 {
+        "plugin"
+    } else {
+        "plugins"
+    };
+    let mut text = format!(
+        "WARNING: {} {noun} crossed a major version in this sync.",
+        crossed.len()
     );
-    format!(
-        "WARNING: {count} {noun} crossed a major version in this sync.\n{}\n  Skills or commands \
-         can be gone or renamed.",
-        lines.join("\n")
-    )
+    for (plugin, pin) in crossed.iter().zip(pins) {
+        text.push_str(&format!(
+            "\n  {}  {} -> {}",
+            plugin.label, plugin.old, plugin.new
+        ));
+        if let Some(pin) = pin {
+            let entry = plugin.key.split('@').next().unwrap_or(&plugin.key);
+            text.push_str(&format!(
+                "\n  To stay on the old version, set \"{entry}@{pin}\" and run `llmenv \
+                 plugin-sync`."
+            ));
+        }
+    }
+    text.push_str("\n  Skills or commands can be gone or renamed.");
+    text
+}
+
+/// Keeps `warning` for the next agent session, after any warning that no session has had.
+///
+/// # Errors
+/// The record cannot be read or written.
+pub(crate) fn keep_notice(state_dir: &Path, warning: &str) -> anyhow::Result<()> {
+    let mut record = load(state_dir)?;
+    record.notice = Some(match record.notice.take() {
+        Some(earlier) => format!("{earlier}\n{warning}"),
+        None => warning.to_owned(),
+    });
+    save(state_dir, &mut record)
 }
 
 /// The warning that no agent session has had yet. The record drops it, so it shows one time.
@@ -131,7 +178,7 @@ pub(crate) fn take_notice(state_dir: &Path) -> anyhow::Result<Option<String>> {
     let mut record = load(state_dir)?;
     let notice = record.notice.take();
     if notice.is_some() {
-        save(state_dir, &record)?;
+        save(state_dir, &mut record)?;
     }
     Ok(notice)
 }
@@ -147,15 +194,12 @@ fn load(state_dir: &Path) -> anyhow::Result<Record> {
         .with_context(|| format!("cannot parse {}. Fix: remove the file", path.display()))
 }
 
-fn save(state_dir: &Path, record: &Record) -> anyhow::Result<()> {
+fn save(state_dir: &Path, record: &mut Record) -> anyhow::Result<()> {
     let path = state_dir.join(RECORD_FILE);
-    let text = serde_json::to_string_pretty(&Record {
-        format: RECORD_FORMAT,
-        versions: record.versions.clone(),
-        notice: record.notice.clone(),
-    })?;
+    record.format = RECORD_FORMAT;
+    let text = serde_json::to_string_pretty(record)?;
     crate::paths::create_dir_owner_only(state_dir)?;
-    crate::paths::write_owner_only(&path, text.as_bytes())
+    llmenv_paths::write_owner_only_atomic(&path, text.as_bytes())
         .with_context(|| format!("cannot write {}", path.display()))
 }
 

@@ -78,10 +78,12 @@ pub enum ResolveError {
         first: String,
         second: String,
     },
-    #[error(
-        "plugin-collection '{collection}': invalid plugin '{plugin}' (must be '<marketplace>:<plugin>')"
-    )]
-    InvalidPluginRef { collection: String, plugin: String },
+    #[error("plugin-collection '{collection}': invalid plugin '{plugin}': {reason}")]
+    InvalidPluginRef {
+        collection: String,
+        plugin: String,
+        reason: crate::config::PluginRefError,
+    },
     #[error(
         "plugin-collection '{collection}': plugin '{plugin}' references unknown marketplace '{marketplace}'"
     )]
@@ -93,17 +95,14 @@ pub enum ResolveError {
 }
 
 /// Joins the pin of a later collection with the plugin that an earlier one selected. A pin wins
-/// over no pin.
+/// over no pin. `collections` names the one that holds the pin, and the one that adds `pin`.
 fn merge_pin(
     plugins: &mut [ResolvedPlugin],
     marketplace: &str,
     name: &str,
-    pin: Option<Pin>,
-    collection: &str,
+    pin: Pin,
+    collections: (&str, &str),
 ) -> Result<(), ResolveError> {
-    let Some(pin) = pin else {
-        return Ok(());
-    };
     let Some(first) = plugins
         .iter_mut()
         .find(|p| p.marketplace == marketplace && p.plugin == name)
@@ -116,8 +115,8 @@ fn merge_pin(
         Some(_) => {
             return Err(ResolveError::ConflictingPins {
                 plugin: format!("{marketplace}:{name}"),
-                first: first.collection.clone(),
-                second: collection.to_owned(),
+                first: collections.0.to_owned(),
+                second: collections.1.to_owned(),
             });
         }
     }
@@ -206,16 +205,20 @@ pub(crate) fn resolve_plugins(
     let mut plugins: Vec<ResolvedPlugin> = Vec::new();
     let mut seen_plugin: HashSet<(String, String)> = HashSet::new();
     let mut referenced: HashSet<String> = HashSet::new();
+    // The collection that supplied each pin, for the conflict error.
+    let mut pinned_by: std::collections::HashMap<(String, String), String> = Default::default();
 
     for collection in &config.plugin_collection {
         if !collection.when.iter().any(|t| active_tags.contains(t)) {
             continue;
         }
         for plugin in &collection.plugins {
-            let entry = parse_plugin_ref(plugin).map_err(|_| ResolveError::InvalidPluginRef {
-                collection: collection.name.clone(),
-                plugin: plugin.clone(),
-            })?;
+            let entry =
+                parse_plugin_ref(plugin).map_err(|reason| ResolveError::InvalidPluginRef {
+                    collection: collection.name.clone(),
+                    plugin: plugin.clone(),
+                    reason,
+                })?;
             let (marketplace, name) = (entry.marketplace, entry.plugin);
             if !by_name.contains_key(marketplace) {
                 return Err(ResolveError::UnknownMarketplace {
@@ -226,10 +229,25 @@ pub(crate) fn resolve_plugins(
             }
             let key = (marketplace.to_string(), name.to_string());
             if !seen_plugin.insert(key) {
-                merge_pin(&mut plugins, marketplace, name, entry.pin, &collection.name)?;
+                if let Some(pin) = entry.pin {
+                    let held = pinned_by
+                        .entry((marketplace.to_string(), name.to_string()))
+                        .or_insert_with(|| collection.name.clone());
+                    merge_pin(
+                        &mut plugins,
+                        marketplace,
+                        name,
+                        pin,
+                        (held, &collection.name),
+                    )?;
+                }
                 continue;
             }
             referenced.insert(marketplace.to_string());
+            if entry.pin.is_some() {
+                let key = (marketplace.to_string(), name.to_string());
+                pinned_by.insert(key, collection.name.clone());
+            }
             plugins.push(ResolvedPlugin {
                 marketplace: marketplace.to_string(),
                 plugin: name.to_string(),
@@ -321,7 +339,7 @@ mod tests {
         let held = resolve_plugins(&config("m:p@5"), &tags(&["t"])).unwrap();
         assert_eq!(held.plugins[0].pin, Some(Pin::Major(5)));
         let err = resolve_plugins(&config("m:p@6"), &tags(&["t"])).unwrap_err();
-        assert!(err.to_string().contains("'one' and in 'three'"), "{err}");
+        assert!(err.to_string().contains("'two' and in 'three'"), "{err}");
     }
 
     #[test]

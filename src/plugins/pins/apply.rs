@@ -9,7 +9,7 @@ use super::{clone_path, read_record, record_path};
 use crate::plugins::resolve::{ResolvedMarketplace, ResolvedPlugin};
 
 /// The cause of a dropped plugin, with its fix.
-const NOT_SYNCED: &str = "its pinned version is not synced (run `llmenv plugin-sync`)";
+const NOT_SYNCED: &str = "its pinned version is not synced";
 
 /// Puts the pinned copy of each pinned plugin in place: the marketplace gets an assembled folder,
 /// and the plugin gets its pinned path and commit. A plugin whose copy is not usable is dropped,
@@ -45,7 +45,8 @@ pub(crate) fn apply_pins(
             continue;
         }
         if let Err(e) = put_in_place(cache_root, marketplace, plugins, &parts) {
-            let cause = format!("its pinned version cannot be put in place: {e:#}");
+            tracing::error!("cannot pin in marketplace '{}': {e:#}", marketplace.name);
+            let cause = "its pinned version cannot be put in place (see the log)".to_owned();
             plugins.retain(|p| {
                 let gone = p.pin.is_some() && p.marketplace == marketplace.name;
                 if gone {
@@ -72,7 +73,15 @@ fn part_of(cache_root: &Path, plugin: &ResolvedPlugin) -> Option<Part> {
     let record = read_record(cache_root, &plugin.marketplace, &plugin.plugin, pin)
         .map_err(|e| tracing::error!("{e:#}"))
         .ok()??;
-    let root = record.plugin_root(cache_root, &plugin.marketplace)?;
+    let Some(root) = record.plugin_root(cache_root, &plugin.marketplace) else {
+        tracing::error!(
+            "the pinned clone of {}@{} at {} is not usable",
+            plugin.plugin,
+            plugin.marketplace,
+            record.commit
+        );
+        return None;
+    };
     if let Some(path) = record_path(cache_root, &plugin.marketplace, &plugin.plugin, pin) {
         stamp(&path);
     }

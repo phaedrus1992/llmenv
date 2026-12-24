@@ -39,6 +39,42 @@ impl<'a> PinSync<'a> {
         }
     }
 
+    /// Fails when the live manifest of a marketplace takes no pin, so the sync does not report
+    /// success for a pin that every render would drop.
+    ///
+    /// # Errors
+    /// The manifest cannot be read, or it sets `metadata.pluginRoot`.
+    pub(crate) fn check_live(live: &Path) -> Result<()> {
+        if let Some((_, manifest)) = cache::read_manifest(live)?
+            && manifest.pointer("/metadata/pluginRoot").is_some()
+        {
+            anyhow::bail!(
+                "llmenv cannot pin a plugin of a marketplace that sets metadata.pluginRoot. \
+                 Fix: remove the pin"
+            );
+        }
+        Ok(())
+    }
+
+    /// The tag form of a pin that holds `old`, when the marketplace has a release for it.
+    pub(crate) fn pin_for(
+        &mut self,
+        marketplace: &str,
+        source: &str,
+        plugin: &str,
+        old: &Version,
+    ) -> Option<String> {
+        // A major of 0 puts breaking changes in the minor number, so only the full version holds.
+        let pin = match old.major {
+            0 => Pin::Exact(old.clone()),
+            major => Pin::Major(major),
+        };
+        let url = cache::split_source_ref(source).0;
+        self.target(marketplace, url, plugin, &pin)
+            .ok()
+            .map(|_| pin.to_string())
+    }
+
     /// Syncs one pin and writes its record. The record of an earlier sync stays on an error.
     ///
     /// # Errors
@@ -77,7 +113,7 @@ impl<'a> PinSync<'a> {
                 .map_or(0, |d| d.as_secs()),
         };
         let text = serde_json::to_string_pretty(&record)?;
-        crate::paths::write_owner_only(&record_file, text.as_bytes())
+        llmenv_paths::write_owner_only_atomic(&record_file, text.as_bytes())
             .with_context(|| format!("cannot write {}", record_file.display()))?;
         Ok(record)
     }

@@ -380,7 +380,7 @@ fn github_clone_url(name: &str, repo: &str) -> Result<String> {
 }
 
 /// True for a full git commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
-fn is_commit_sha(text: &str) -> bool {
+pub(super) fn is_commit_sha(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -665,7 +665,7 @@ pub(crate) fn sync_plugin_entry(
 
 /// Where Claude Code reads a plugin's manifest: `.claude-plugin/plugin.json`, or `plugin.json` at
 /// the plugin root.
-fn plugin_manifest(root: &Path) -> Option<PathBuf> {
+pub(super) fn plugin_manifest(root: &Path) -> Option<PathBuf> {
     [
         root.join(".claude-plugin/plugin.json"),
         root.join("plugin.json"),
@@ -797,9 +797,7 @@ fn run_git(args: &[&str], cwd: &Path, source: &str) -> Result<()> {
 /// # Errors
 /// git cannot run, or the remote cannot be read.
 pub(super) fn ls_remote_tags(url: &str) -> Result<String> {
-    let mut cmd = git::secure_git();
-    let output = git::apply_git_timeout(&mut cmd, git::DEFAULT_GIT_PLUGIN_TIMEOUT_SECS)
-        .args(["ls-remote", "--tags", "--", url])
+    let output = ls_remote_command(url)
         .output()
         .context("spawning git ls-remote")?;
     if !output.status.success() {
@@ -810,6 +808,18 @@ pub(super) fn ls_remote_tags(url: &str) -> Result<String> {
         );
     }
     String::from_utf8(output.stdout).context("git ls-remote printed text that is not UTF-8")
+}
+
+/// `git ls-remote` reads the config of the repository that holds its folder, and that config can
+/// name a program to run. It therefore runs in the root folder, which is in no repository.
+fn ls_remote_command(url: &str) -> std::process::Command {
+    let mut cmd = git::secure_git();
+    git::apply_git_timeout(&mut cmd, git::DEFAULT_GIT_PLUGIN_TIMEOUT_SECS)
+        .args(["ls-remote", "--tags", "--", url])
+        .current_dir(Path::new("/"))
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR");
+    cmd
 }
 
 /// Clone `url` at the exact commit `sha` into `dest` (#2441). A branch clone cannot reach an
@@ -1126,6 +1136,16 @@ mod tests {
         // leading dash could be misread as a flag, same rationale as the
         // existing whole-source leading-dash guard.
         assert!(reject_unsafe_source("https://github.com/example/repo.git#-evil").is_err());
+    }
+
+    #[test]
+    fn ls_remote_reads_no_repository_of_the_caller() {
+        let cmd = ls_remote_command("https://example.com/m.git");
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
+        assert!(
+            cmd.get_envs()
+                .any(|(key, value)| key == "GIT_DIR" && value.is_none())
+        );
     }
 
     #[test]

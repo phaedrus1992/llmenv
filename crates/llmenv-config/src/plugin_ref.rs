@@ -84,6 +84,19 @@ mod tests {
         }
 
         #[test]
+        fn the_names_and_the_pin_text_come_back_as_written(
+            marketplace in "[a-z0-9_-]{1,15}",
+            plugin in "[a-z0-9_-]{1,15}",
+            pin in "(0|[1-9][0-9]{0,4})|[1-9][0-9]?\\.[0-9]\\.[0-9](-rc\\.[1-9])?|[a-f0-9]{40}",
+        ) {
+            let text = format!("{marketplace}:{plugin}@{pin}");
+            let parsed = parse_plugin_ref(&text).unwrap();
+            prop_assert_eq!(parsed.marketplace, marketplace.as_str());
+            prop_assert_eq!(parsed.plugin, plugin.as_str());
+            prop_assert_eq!(parsed.pin.map(|p| p.to_string()), Some(pin.clone()));
+        }
+
+        #[test]
         fn any_text_is_read_or_refused(text in ".{0,80}") {
             let _ = parse_plugin_ref(&text);
         }

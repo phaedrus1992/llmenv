@@ -3438,9 +3438,9 @@ fn run_plugin_sync() -> anyhow::Result<()> {
 
     let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
     let pins = plugin_versions::sync_pins(&cache_root, &sync, &resolved);
-    check_selected_plugins(&cache_root, &sync, &resolved.plugins)?;
-    plugin_versions::report_versions(&cache_root, &sync, &resolved.plugins);
-    pins
+    let checked = check_selected_plugins(&cache_root, &sync, &resolved.plugins);
+    plugin_versions::report_versions(&cache_root, &sync, &resolved);
+    checked.and(pins)
 }
 
 /// Select the plugins with the same host tags and resolver as the render path, and sync their

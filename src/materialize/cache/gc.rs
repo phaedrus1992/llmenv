@@ -271,6 +271,25 @@ mod tests {
     use crate::materialize::expiry::AgeRule;
     use std::time::Duration;
 
+    /// #4483: the pins age by their last use, so the general cleanup leaves them alone.
+    #[test]
+    fn the_cleanup_keeps_the_pin_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [
+            crate::plugins::pins::PINS_DIR,
+            crate::plugins::pins::ASSEMBLED_DIR,
+        ];
+        for name in folders {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        let rule = AgeRule::new(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(20));
+        gc(dir.path(), rule, HashingMode::Strict, false).unwrap();
+        for name in folders {
+            assert!(dir.path().join(name).is_dir(), "{name}");
+        }
+    }
+
     /// #4238: a dry run reports an unreadable cache root and keeps its mode. A real run heals it.
     #[cfg(unix)]
     #[test]

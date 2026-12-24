@@ -166,3 +166,96 @@ fn a_missing_clone_gives_no_plugin_folder() {
     std::fs::remove_dir_all(cache.path().join("plugin-pins/m").join(C1)).unwrap();
     assert_eq!(record.plugin_root(cache.path(), "m"), None);
 }
+
+#[test]
+fn a_source_outside_the_marketplace_is_refused() {
+    let cache = tempfile::tempdir().unwrap();
+    for source in ["./../up", "./a/../../up"] {
+        let mut git = FakeGit::new(String::new());
+        git.source = source;
+        let err = PinSync::with_git(cache.path(), &git)
+            .sync("m", URL, "tool", &Pin::Commit(C1.to_owned()))
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("inside the repo"),
+            "{source}: {err:#}"
+        );
+        std::fs::remove_dir_all(cache.path().join("plugin-pins")).ok();
+    }
+}
+
+#[test]
+fn a_record_that_names_a_folder_outside_its_clone_gives_none() {
+    let cache = tempfile::tempdir().unwrap();
+    let git = FakeGit::new(String::new());
+    let mut record = PinSync::with_git(cache.path(), &git)
+        .sync("m", URL, "tool", &Pin::Commit(C1.to_owned()))
+        .unwrap();
+    record.plugin_dir = "..".to_owned();
+    assert_eq!(record.plugin_root(cache.path(), "m"), None);
+}
+
+#[test]
+fn a_live_manifest_with_a_plugin_root_takes_no_pin() {
+    let live = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(live.path().join(".claude-plugin")).unwrap();
+    let path = live.path().join(".claude-plugin/marketplace.json");
+    std::fs::write(&path, r#"{"name":"m","plugins":[]}"#).unwrap();
+    assert!(PinSync::check_live(live.path()).is_ok());
+    std::fs::write(&path, r#"{"name":"m","metadata":{"pluginRoot":"./p"}}"#).unwrap();
+    assert!(PinSync::check_live(live.path()).is_err());
+}
+
+#[test]
+fn the_suggested_pin_holds_the_old_major_when_a_tag_has_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let git = FakeGit::new(line(C1, "tool--v5.9.2") + &line(C2, "tool--v0.3.0"));
+    let mut sync = PinSync::with_git(cache.path(), &git);
+    let pin = |sync: &mut PinSync<'_>, old: &str| {
+        sync.pin_for("m", URL, "tool", &Version::parse(old).unwrap())
+    };
+    assert_eq!(pin(&mut sync, "5.1.0").as_deref(), Some("5"));
+    assert_eq!(pin(&mut sync, "0.3.0").as_deref(), Some("0.3.0"));
+    assert_eq!(pin(&mut sync, "4.0.0"), None);
+}
+
+proptest::proptest! {
+    #[test]
+    fn any_remote_output_gives_only_releases_of_the_plugin(text in "(?s).{0,200}") {
+        for (version, commit) in tags::releases(&text, "tool") {
+            proptest::prop_assert!(!commit.contains('\t'));
+            let tag = format!("refs/tags/tool--v{version}");
+            proptest::prop_assert!(text.contains(&tag), "{}", tag);
+        }
+    }
+
+    #[test]
+    fn every_listed_release_is_read(major in 0u64..50, minor in 0u64..50, patch in 0u64..50) {
+        let version = Version::new(major, minor, patch);
+        let releases = tags::releases(&line(C1, &format!("tool--v{version}")), "tool");
+        proptest::prop_assert_eq!(releases.get(&version).map(String::as_str), Some(C1));
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn the_newest_of_a_major_is_the_highest_full_release(
+        versions in proptest::collection::vec((0u64..3, 0u64..20, proptest::bool::ANY), 0..12),
+        major in 0u64..3,
+    ) {
+        let listed: String = versions
+            .iter()
+            .map(|(major, minor, pre)| {
+                let suffix = if *pre { "-rc.1" } else { "" };
+                line(C1, &format!("tool--v{major}.{minor}.0{suffix}"))
+            })
+            .collect();
+        let expected = versions
+            .iter()
+            .filter(|(m, _, pre)| *m == major && !pre)
+            .map(|(m, minor, _)| Version::new(*m, *minor, 0))
+            .max();
+        let releases = tags::releases(&listed, "tool");
+        proptest::prop_assert_eq!(tags::newest_of_major(&releases, major).cloned(), expected);
+    }
+}

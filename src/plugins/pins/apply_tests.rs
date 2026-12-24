@@ -104,11 +104,7 @@ fn a_plugin_with_no_synced_copy_is_dropped_and_the_live_copy_stays_out() {
     let dropped = apply_pins(cache.path(), &mut marketplaces, &mut plugins);
 
     assert_eq!(dropped.len(), 1);
-    assert!(
-        dropped[0].2.contains("llmenv plugin-sync"),
-        "{}",
-        dropped[0].2
-    );
+    assert!(dropped[0].2.contains("not synced"), "{}", dropped[0].2);
     assert_eq!(
         plugins
             .iter()
@@ -141,6 +137,6 @@ fn a_plugin_root_in_the_live_manifest_drops_the_pinned_plugin() {
 
     let dropped = apply_pins(cache.path(), &mut marketplaces, &mut plugins);
 
-    assert!(dropped[0].2.contains("pluginRoot"), "{}", dropped[0].2);
+    assert!(dropped[0].2.contains("see the log"), "{}", dropped[0].2);
     assert_eq!(plugins.len(), 1);
 }

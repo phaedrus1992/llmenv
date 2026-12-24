@@ -2,33 +2,55 @@ use proptest::prelude::*;
 use semver::Version;
 
 use super::{MarketplacePluginEntry, Seen, crosses_major, plugin_root, plugin_version};
-use super::{record_sync, take_notice};
+use super::{keep_notice, record_sync, take_notice, warning_text};
 
-fn seen(version: Option<&str>) -> Vec<Seen> {
+fn seen_as(key: &str, version: Option<&str>) -> Vec<Seen> {
     vec![Seen {
-        key: "m:p".to_owned(),
+        key: key.to_owned(),
         label: "p@m".to_owned(),
+        commit: Some("abc".to_owned()),
         version: version.map(|v| Version::parse(v).unwrap()),
     }]
 }
 
-#[test]
-fn a_new_major_version_warns_and_names_both_versions() {
-    let dir = tempfile::tempdir().unwrap();
-    assert_eq!(record_sync(dir.path(), &seen(Some("5.9.2"))).unwrap(), None);
-    let warning = record_sync(dir.path(), &seen(Some("6.0.0")))
-        .unwrap()
-        .unwrap();
-    assert!(warning.contains("1 plugin crossed"), "{warning}");
-    assert!(warning.contains("p@m  5.9.2 -> 6.0.0"), "{warning}");
+fn seen(version: Option<&str>) -> Vec<Seen> {
+    seen_as("m:p", version)
 }
 
 #[test]
-fn the_notice_shows_one_time() {
+fn a_new_major_version_crosses_and_names_both_versions() {
     let dir = tempfile::tempdir().unwrap();
-    record_sync(dir.path(), &seen(Some("5.0.0"))).unwrap();
-    let warning = record_sync(dir.path(), &seen(Some("4.0.0"))).unwrap();
-    assert_eq!(take_notice(dir.path()).unwrap(), warning);
+    assert_eq!(record_sync(dir.path(), &seen(Some("5.9.2"))).unwrap(), []);
+    let crossed = record_sync(dir.path(), &seen(Some("6.0.0"))).unwrap();
+    assert_eq!(crossed[0].old_commit.as_deref(), Some("abc"));
+    let text = warning_text(&crossed, &[Some("5".to_owned())]);
+    assert!(text.contains("1 plugin crossed"), "{text}");
+    assert!(text.contains("p@m  5.9.2 -> 6.0.0"), "{text}");
+    assert!(
+        text.contains(r#"set "m:p@5" and run `llmenv plugin-sync`"#),
+        "{text}"
+    );
+    assert!(!warning_text(&crossed, &[None]).contains("stay on"));
+}
+
+#[test]
+fn the_suggested_pin_replaces_the_present_pin_of_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    record_sync(dir.path(), &seen_as("m:p@6", Some("6.0.0"))).unwrap();
+    let crossed = record_sync(dir.path(), &seen_as("m:p@6", Some("7.0.0"))).unwrap();
+    let text = warning_text(&crossed, &[Some("6".to_owned())]);
+    assert!(text.contains(r#""m:p@6""#), "{text}");
+}
+
+#[test]
+fn a_notice_keeps_every_warning_and_shows_one_time() {
+    let dir = tempfile::tempdir().unwrap();
+    keep_notice(dir.path(), "first").unwrap();
+    keep_notice(dir.path(), "second").unwrap();
+    assert_eq!(
+        take_notice(dir.path()).unwrap().as_deref(),
+        Some("first\nsecond")
+    );
     assert_eq!(take_notice(dir.path()).unwrap(), None);
 }
 
@@ -36,16 +58,35 @@ fn the_notice_shows_one_time() {
 fn a_missing_version_is_stored_and_gives_no_warning() {
     let dir = tempfile::tempdir().unwrap();
     record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap();
-    assert_eq!(record_sync(dir.path(), &seen(None)).unwrap(), None);
-    assert_eq!(record_sync(dir.path(), &seen(Some("2.0.0"))).unwrap(), None);
+    assert_eq!(record_sync(dir.path(), &seen(None)).unwrap(), []);
+    assert_eq!(record_sync(dir.path(), &seen(Some("2.0.0"))).unwrap(), []);
 }
 
 #[test]
-fn a_record_that_cannot_be_parsed_is_an_error() {
+fn a_plugin_that_did_not_sync_keeps_its_version_and_two_pins_do_not_mix() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("plugin-versions.json"), "{").unwrap();
-    let err = record_sync(dir.path(), &seen(None)).unwrap_err();
-    assert!(format!("{err:#}").contains("remove the file"), "{err:#}");
+    record_sync(dir.path(), &seen_as("m:p@5", Some("5.0.0"))).unwrap();
+    assert_eq!(record_sync(dir.path(), &[]).unwrap(), []);
+    assert_eq!(
+        record_sync(dir.path(), &seen_as("m:p@6", Some("6.0.0"))).unwrap(),
+        []
+    );
+    assert_eq!(
+        record_sync(dir.path(), &seen_as("m:p@5", Some("5.1.0"))).unwrap(),
+        []
+    );
+    let crossed = record_sync(dir.path(), &seen_as("m:p@5", Some("9.0.0"))).unwrap();
+    assert_eq!(crossed.len(), 1);
+}
+
+#[test]
+fn a_record_that_cannot_be_parsed_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plugin-versions.json");
+    std::fs::write(&path, "{").unwrap();
+    assert!(take_notice(dir.path()).is_err());
+    assert_eq!(record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap(), []);
+    assert_eq!(take_notice(dir.path()).unwrap(), None);
 }
 
 #[test]

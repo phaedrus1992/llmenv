@@ -12,7 +12,7 @@ use crate::plugins::cache;
 /// The folder below the cache root that holds the assembled folders.
 pub(crate) const ASSEMBLED_DIR: &str = "marketplaces-assembled";
 /// The folder in an assembled marketplace that holds the pinned plugins.
-const PINS_LINKS: &str = ".llmenv-pins";
+pub(super) const PINS_LINKS: &str = ".llmenv-pins";
 
 /// One pinned plugin of an assembled folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,12 +52,20 @@ pub(super) fn assembled_folder(
         std::fs::remove_dir_all(&staging)
             .with_context(|| format!("removing {}", staging.display()))?;
     }
-    build(&staging, live, parts)?;
-    match std::fs::rename(&staging, &target) {
-        Ok(()) => Ok(target),
-        // Another render built the same folder.
-        Err(_) if target.is_dir() => Ok(target),
-        Err(e) => Err(e).with_context(|| format!("renaming into {}", target.display())),
+    let built = build(&staging, live, parts).and_then(|()| {
+        std::fs::rename(&staging, &target)
+            .with_context(|| format!("renaming into {}", target.display()))
+    });
+    if built.is_err()
+        && let Err(e) = std::fs::remove_dir_all(&staging)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::error!("cannot remove {}: {e}", staging.display());
+    }
+    // Another render can build the same folder first.
+    match built {
+        Err(e) if !target.is_dir() => Err(e),
+        _ => Ok(target),
     }
 }
 
@@ -73,12 +81,8 @@ fn folder_hash(token: &str, parts: &[Part]) -> String {
     for (plugin, commit) in sorted {
         hasher.update(format!("\0{plugin}\0{commit}").as_bytes());
     }
-    hasher
-        .finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let digest = hasher.finalize();
+    hex::encode(digest.iter().take(8).copied().collect::<Vec<u8>>())
 }
 
 fn build(staging: &Path, live: &Path, parts: &[Part]) -> Result<()> {
@@ -157,4 +161,39 @@ fn pinned_entry(part: &Part) -> Result<Value> {
         .and_then(|list| list.iter().find(|p| p.get("name") == Some(&name)))
         .cloned()
         .with_context(|| format!("the pinned marketplace does not list '{}'", part.plugin))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn part(plugin: &str, commit: &str) -> Part {
+        Part {
+            plugin: plugin.to_owned(),
+            commit: commit.to_owned(),
+            clone: PathBuf::new(),
+            root: PathBuf::new(),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn the_hash_ignores_the_order_and_follows_each_commit(
+            names in proptest::collection::btree_set("[a-z]{1,8}", 1..5),
+            token in "[a-f0-9]{8}",
+        ) {
+            let parts: Vec<Part> = names.iter().map(|n| part(n, "aa")).collect();
+            let mut reversed = parts.clone();
+            reversed.reverse();
+            prop_assert_eq!(folder_hash(&token, &parts), folder_hash(&token, &reversed));
+            let mut changed = parts.clone();
+            if let Some(first) = changed.first_mut() {
+                first.commit = "bb".to_owned();
+            }
+            prop_assert_ne!(folder_hash(&token, &parts), folder_hash(&token, &changed));
+            prop_assert_ne!(folder_hash(&token, &parts), folder_hash("other", &parts));
+        }
+    }
 }

@@ -71,3 +71,22 @@ fn a_render_stamps_an_old_path() {
     sweep_pins(cache.path(), WEEK, false);
     assert!(record.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_clone_that_a_kept_folder_links_to_stays() {
+    let cache = tempfile::tempdir().unwrap();
+    let [record, clone, folder] = pin(cache.path(), "a", USED, 40);
+    let links = folder.join("m/.llmenv-pins");
+    std::fs::create_dir_all(&links).unwrap();
+    std::os::unix::fs::symlink(&clone, links.join("a")).unwrap();
+    set_age(&folder, 1);
+
+    sweep_pins(cache.path(), WEEK, false);
+
+    assert!(!record.exists());
+    assert!(
+        clone.exists(),
+        "an assembled folder still links into the clone"
+    );
+}

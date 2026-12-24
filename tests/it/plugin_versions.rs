@@ -59,3 +59,27 @@ fn plugin_sync_warns_when_a_plugin_gets_a_new_major_version() {
     let second = run(tmp.path(), &["plugin-sync"]);
     assert!(second.contains("tool@local  5.9.2 -> 6.0.0"), "{second}");
 }
+
+#[test]
+fn the_warning_reaches_the_next_session_one_time() {
+    let tmp = tempfile::TempDir::new().expect("temp dir");
+    let market = setup(tmp.path());
+    write_version(&market, "1.0.0");
+    run(tmp.path(), &["plugin-sync"]);
+    write_version(&market, "2.0.0");
+    run(tmp.path(), &["plugin-sync"]);
+    let session = |dir: &Path| {
+        let out = isolated_llmenv_cmd(dir)
+            .args(["hook-run", "--engine", "claude_code", "session_start"])
+            .write_stdin(
+                r#"{"hook_event_name":"SessionStart","session_id":"s","source":"startup"}"#,
+            )
+            .output()
+            .expect("run llmenv");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let first = session(tmp.path());
+    assert!(first.contains("tool@local  1.0.0 -> 2.0.0"), "{first}");
+    let second = session(tmp.path());
+    assert!(!second.contains("crossed a major"), "{second}");
+}
