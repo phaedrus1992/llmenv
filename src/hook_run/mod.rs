@@ -109,6 +109,9 @@ mod agent_state_tests;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod cbm_trigger_tests;
 #[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod state_folder_tests;
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod stop_reminder_tests;
 
@@ -482,6 +485,7 @@ async fn run_event_memory(call: MemoryCall<'_>) -> anyhow::Result<HookText> {
         global_topics: call.settings.map_or(&[], |s| &s.global_topics),
         failure_recall: call.settings.is_none_or(|s| s.failure_recall),
         state_dir,
+        wave2_cutoff: adaptive::WAVE2_CUTOFF,
     };
     match call.event {
         HookEvent::SessionStart => {

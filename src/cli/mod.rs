@@ -1,7 +1,6 @@
 use crate::adapter::AgentAdapter;
 use crate::adapter::claude_code::ClaudeCodeAdapter;
 use crate::config::{Bundle, Config};
-use crate::git;
 use crate::merge::{BundleRef, MergedManifest};
 use crate::paths;
 use crate::scope::ActiveScopes;
@@ -416,6 +415,14 @@ enum Command {
     /// Remove stale cache folders, old state/tmp entries, old session-log rotations, and old
     /// codebase-memory indexes
     Clean(clean::CleanArgs),
+    /// Record the queued session-log events into ICM now, and report progress
+    ///
+    /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
+    /// a record fails, and exits with an error. A record on its third failure is removed with a
+    /// notice, and the drain goes on. Exits with an error when records stay queued,
+    /// records are lost or removed with no write, job files cannot be read or removed, or the
+    /// queue cannot be counted. Exits at once, with 0, when another drain holds the lock.
+    Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
     /// List the calls that prompted or were refused, with a proposed rule for each
@@ -890,29 +897,6 @@ pub fn run() -> anyhow::Result<()> {
     let use_color = should_use_color(Some(cli.color.to_mode()), std::io::stdout().is_terminal());
 
     dispatch::dispatch(cli.command, use_color, cli.color.to_mode())
-}
-
-fn check_git_remote(dir: &Path) -> anyhow::Result<String> {
-    let output = git::secure_git()
-        .args(["config", "--get", "remote.origin.url"])
-        .current_dir(dir)
-        .output()
-        .context("failed to get git remote")?;
-
-    if !output.status.success() {
-        // `git config --get` exits 1 when the key is unset. Any other exit is a git failure, and
-        // it must not read as "no remote" (#2710).
-        if output.status.code() == Some(1) {
-            anyhow::bail!("no remote configured");
-        }
-        anyhow::bail!(
-            "git could not read the remote: {}",
-            git::git_failure_detail(&output.stderr, &output.stdout, output.status)
-        );
-    }
-
-    let remote = String::from_utf8(output.stdout)?.trim().to_string();
-    Ok(remote)
 }
 
 /// Case-insensitive check: true if any item in `list` matches `target` ignoring case.

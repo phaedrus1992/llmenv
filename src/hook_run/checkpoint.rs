@@ -212,16 +212,23 @@ pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyho
     save(path, &checkpoint)
 }
 
-/// Delete a checkpoint. A missing file is not an error: the job may have finished twice.
+/// Delete a checkpoint, and the lock file beside it. A missing file is not an error: the job may
+/// have finished twice. The lock of a consolidation job is a shared project file, so it stays. A
+/// job that finds its checkpoint gone removes the lock file that its own `take` made again, with
+/// `job_lock::remove_if_finished`. The caller may still hold the lock. That is safe, because a
+/// later `take` checks the inode of the lock file, and `take_unfinished` and `run_locked` check
+/// that the checkpoint still exists once they hold the lock.
 ///
 /// # Errors
 /// The file exists and cannot be removed.
 pub(crate) fn complete(path: &Path) -> anyhow::Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).with_context(|| format!("removing checkpoint {}", path.display())),
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e).with_context(|| format!("removing checkpoint {}", path.display()));
     }
+    super::job_lock::remove_if_finished(path);
+    Ok(())
 }
 
 /// Every checkpoint under `state_dir`, oldest name first. A missing directory is empty.
@@ -301,7 +308,8 @@ pub(crate) fn resume_pending(
             continue;
         }
         if let Some(reason) = unrunnable_reason(&checkpoint) {
-            dropped.drop_job(&path, &checkpoint, &reason);
+            // The notice of the pass reports the removal, so this caller keeps no count.
+            let _removed = dropped.drop_job(&path, &checkpoint, &reason);
             continue;
         }
         if checkpoint.kind == JobKind::SessionLogRecord {
@@ -380,11 +388,10 @@ pub(crate) fn spawner_state_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    crate::paths::state_dir()
-        .inspect_err(|e| {
-            crate::agent_notice::no_state_folder("a detached job runs with no checkpoint", e);
-        })
-        .ok()
+    state_folder::spawner_dir(
+        crate::paths::state_dir(),
+        "a detached job runs with no checkpoint",
+    )
 }
 
 /// Write the checkpoint of a job that is about to spawn, and return its path. `None` when there
@@ -415,7 +422,8 @@ pub(crate) fn begin(
             Ok(earlier) => {
                 checkpoint.attempts = earlier.attempts.saturating_add(1).min(MAX_ATTEMPTS);
             }
-            Err(_) if !earlier_path.exists() => {}
+            // `finished` is true only for a confirmed absence, not for a stat error.
+            Err(_) if super::job_lock::finished(&earlier_path) => {}
             // A count that restarts at 1 hides an indexer that always fails.
             Err(e) => {
                 tracing::error!(file = %earlier_path.display(), "the earlier checkpoint is unreadable");
@@ -446,6 +454,7 @@ mod inputs;
 mod notices;
 pub(crate) mod replay;
 mod restart;
+pub(crate) mod state_folder;
 mod unrunnable;
 pub(crate) use failure::note_failure;
 pub(crate) use inputs::{InputsError, inputs_or_checkpoint};

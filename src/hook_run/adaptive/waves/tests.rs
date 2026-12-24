@@ -31,6 +31,8 @@ async fn run_with_keywords(
         global_topics: topics,
         failure_recall: true,
         state_dir: dir.path(),
+        // No reply of a test is slow, so a large cutoff means the second wave always runs.
+        wave2_cutoff: Duration::from_secs(3_600),
     };
     let mut budget = RecallBudget::default();
     let (outcome, ok) = waves(&ctx, "q", keywords, project, &mut budget).await;
@@ -283,6 +285,7 @@ async fn a_budget_full_before_the_waves_runs_no_recall() {
         global_topics: &global,
         failure_recall: true,
         state_dir: dir.path(),
+        wave2_cutoff: super::super::WAVE2_CUTOFF,
     };
     let mut budget = RecallBudget::default();
     budget.add_text(&format!("[scope] {}", "z".repeat(RECALL_BUDGET_BYTES - 50)));

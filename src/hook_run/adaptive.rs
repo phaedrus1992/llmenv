@@ -53,7 +53,7 @@ const FANOUT_LIMIT: u8 = 3;
 const FAILURE_LIMIT: u8 = 5;
 const TAIL_CHARS: usize = 300;
 /// Wave 2 would push a slow backend past the latency that a prompt tolerates.
-const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
+pub(super) const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
 /// The mark icm puts at the end of a record it cut short.
 const CUT_MARKER: &str = "[…]";
 /// The topic of the fixes that work in every project.
@@ -74,6 +74,8 @@ pub(super) struct AdaptiveCtx<'a> {
     pub(super) failure_recall: bool,
     /// Where the recall health ring lives (#2919).
     pub(super) state_dir: &'a Path,
+    /// How long the main recalls may take before the second wave of recalls is skipped.
+    pub(super) wave2_cutoff: Duration,
 }
 
 /// A recall across all projects. ICM's default project filter is the ICM

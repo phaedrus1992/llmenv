@@ -111,20 +111,11 @@ fn run_cbm_index_with(
     // The lock comes first, so a job never starts from the checkpoint of a job that ended while
     // it waited. A second job of the same project stops here, and the first job settles the
     // checkpoint.
-    let lock = job_lock::beside(checkpoint_path);
-    let Some(_lock) =
-        job_lock::take(&lock, checkpoint::JobKind::CbmIndex).map_err(|e| e.context(StateFault))?
+    let Some(_lock) = job_lock::take_unfinished(checkpoint_path, checkpoint::JobKind::CbmIndex)
+        .map_err(|e| e.context(StateFault))?
     else {
-        job_lock::note_busy(&lock, checkpoint::JobKind::CbmIndex);
         return Ok(());
     };
-    if !checkpoint_path.exists() {
-        tracing::info!(
-            checkpoint = %checkpoint_path.display(),
-            "the index job of this project already finished, so this job stops"
-        );
-        return Ok(());
-    }
     let loaded = checkpoint::load(checkpoint_path).map_err(|e| e.context(StateFault))?;
     let inputs: IndexInputs = serde_json::from_value(loaded.inputs)
         .context("the checkpoint holds no project root for the indexer")
@@ -231,6 +222,10 @@ mod tests {
         let script = format!("touch {}", ran.display());
         run_cbm_index_with(&path, |_, _, _| shell(&script)).unwrap();
         assert!(!ran.exists(), "the indexer must not start");
+        assert!(
+            !job_lock::beside(&path).exists(),
+            "a job that stops on a gone checkpoint leaves no lock file"
+        );
     }
 
     // #3914: a job that finds the lock of its project taken does not start the indexer, and it

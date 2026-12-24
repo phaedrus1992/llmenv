@@ -29,3 +29,29 @@ pub(super) fn is_git_repo(dir: &Path) -> anyhow::Result<bool> {
         git::git_failure_detail(&output.stderr, &output.stdout, output.status)
     )
 }
+
+/// The URL of `remote.origin` in the repository at `dir`.
+///
+/// # Errors
+/// git cannot start, no remote is set, or git fails for another reason.
+pub(super) fn check_git_remote(dir: &Path) -> anyhow::Result<String> {
+    let output = git::secure_git()
+        .args(["config", "--get", "remote.origin.url"])
+        .current_dir(dir)
+        .output()
+        .context("failed to get git remote")?;
+
+    if !output.status.success() {
+        // `git config --get` exits 1 when the key is unset. Any other exit is a git failure, and
+        // it must not read as "no remote" (#2710).
+        if output.status.code() == Some(1) {
+            anyhow::bail!("no remote configured");
+        }
+        anyhow::bail!(
+            "git could not read the remote: {}",
+            git::git_failure_detail(&output.stderr, &output.stdout, output.status)
+        );
+    }
+
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}

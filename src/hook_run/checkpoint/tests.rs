@@ -361,6 +361,7 @@ proptest! {
 }
 
 #[expect(clippy::unwrap_used, reason = "test code")]
+mod persistence;
 mod truncation;
 
 // #4446: the grace period is over only when the job is more than one day old.
