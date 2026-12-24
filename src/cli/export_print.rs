@@ -113,6 +113,7 @@ pub(super) fn select_firing<'a>(
 /// The state folder cannot be found.
 pub(super) fn add_shared_tmp(vars: &mut BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
     let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
+    crate::adapter::temp_dir::record_root(vars);
     // A folder problem must not cost the shell every other variable.
     let value = match crate::adapter::temp_dir::create(&shared_tmp) {
         Ok(dir) => dir,
