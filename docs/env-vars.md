@@ -12,6 +12,7 @@ Variables used for llmenv-internal communication, state management, or integrati
 | Variable | Purpose | Set By | Scope |
 | ---------- | --------- | -------- | ------- |
 | `LLMENV_STATE_DIR` | llmenv state directory. Only the Claude Code adapter exports it | llmenv adapter | Session/process |
+| `LLMENV_STATE_ROOT` | your llmenv state directory, recorded because `LLMENV_STATE_DIR` holds the folder of one engine (added in v3.16.0) | `llmenv export` and the rendered engine config | Session/process |
 | `LLMENV_PROJECT_ROOT` | Active project root directory | llmenv scope matcher | Session/process |
 | `LLMENV_ACTIVE_PROJECT` | Active project name | llmenv scope matcher | Session/process |
 | `LLMENV_ACTIVE_TAGS` | Comma-separated active tags | llmenv scope matcher | Session/process |
@@ -96,7 +97,7 @@ env:
 
 **At bundle load time:**
 
-- Any key in `capabilities.env` (config or bundle) or in an MCP server's `env` that starts with `LLMENV_` is rejected. Validation also rejects the keys llmenv sets itself (`LLMENV_STATE_DIR`, `CLAUDE_CONFIG_DIR`) and any key that is not a valid shell identifier. The error names the key and the fix.
+- Any key in `capabilities.env` (config or bundle) or in an MCP server's `env` that starts with `LLMENV_` is rejected. Validation also rejects the keys llmenv sets itself (`LLMENV_STATE_DIR`, `LLMENV_STATE_ROOT`, `CLAUDE_CONFIG_DIR`) and any key that is not a valid shell identifier. The error names the key and the fix.
 - `LLMENV_OWNED_SETTINGS_KEYS` (`src/adapter/claude_code/mod.rs`) is a different list: the `settings.json` keys that llmenv renders and replaces on every re-render. It does not allow env vars.
 
 **At test time:**

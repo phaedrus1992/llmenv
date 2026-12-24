@@ -208,6 +208,7 @@ pub(crate) fn run_export_core(
 
     // #4260: one folder for every engine. It does not depend on an installed engine.
     let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
+    crate::adapter::temp_dir::record_root(&mut vars);
     // A folder problem must not cost the shell every other variable.
     match crate::adapter::temp_dir::create(&shared_tmp) {
         Ok(dir) => {

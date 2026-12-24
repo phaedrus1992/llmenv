@@ -22,6 +22,7 @@ fn llmenv(dir: &Path, args: &[&str], temp_vars: &[(&str, &str)]) -> String {
         .env_remove("OPENCODE_TERMINAL")
         .env_remove("LLMENV_ENGINE_TMP")
         .env_remove("LLMENV_TMPDIR")
+        .env_remove("LLMENV_STATE_ROOT")
         .env("LLMENV_STATE_DIR", dir)
         .envs(temp_vars.iter().copied())
         .current_dir(dir)
@@ -170,6 +171,71 @@ fn clean_does_not_sweep_the_folder_that_the_shell_names() {
         &[
             ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
             ("LLMENV_TMPDIR", mine.to_str().unwrap()),
+        ],
+    );
+    assert!(
+        entry.exists(),
+        "clean deleted a file that llmenv does not own"
+    );
+}
+
+/// #4667: `export` sets `LLMENV_STATE_DIR` to the folder of an engine, so it records the state
+/// folder of the user. A later run in that shell keeps the temp folder there.
+#[test]
+fn a_custom_state_folder_stays_after_an_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let custom = dir.path().join("custom");
+    let custom_var = [("LLMENV_STATE_DIR", custom.to_str().unwrap())];
+    let first = llmenv(dir.path(), &["export"], &custom_var);
+    let root = format!("export LLMENV_STATE_ROOT='{}'", custom.display());
+    assert!(first.lines().any(|l| l == root), "{first}");
+
+    let engine = dir.path().join(".cache/llmenv/claude-code/state");
+    let later = llmenv(
+        dir.path(),
+        &["export"],
+        &[
+            ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
+            ("LLMENV_STATE_ROOT", custom.to_str().unwrap()),
+        ],
+    );
+    let tmp = format!("export LLMENV_TMPDIR='{}'", custom.join("tmp").display());
+    assert!(later.lines().any(|l| l == tmp), "{later}");
+    assert!(later.lines().any(|l| l == root), "{later}");
+}
+
+/// #4667: a temp folder that cannot be made does not move the state folder of the user.
+#[test]
+fn a_custom_state_folder_stays_when_its_temp_folder_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("tmp"), "a file where the folder goes").unwrap();
+    let out = llmenv(
+        dir.path(),
+        &["export"],
+        &[("LLMENV_STATE_DIR", custom.to_str().unwrap())],
+    );
+    assert!(out.contains("export LLMENV_TMPDIR=''"), "{out}");
+    let root = format!("export LLMENV_STATE_ROOT='{}'", custom.display());
+    assert!(out.lines().any(|l| l == root), "{out}");
+}
+
+/// `clean` deletes old files, so a recorded state folder counts only when llmenv marked it (#4667).
+#[test]
+fn clean_does_not_sweep_a_recorded_folder_that_llmenv_did_not_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join(".cache/llmenv/claude-code/state");
+    std::fs::create_dir_all(&engine).unwrap();
+    let mine = dir.path().join("mine");
+    std::fs::create_dir_all(mine.join("tmp")).unwrap();
+    let entry = mine.join("tmp/keep");
+    std::fs::write(&entry, "x").unwrap();
+    clean_old_entries(
+        dir.path(),
+        &[
+            ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
+            ("LLMENV_STATE_ROOT", mine.to_str().unwrap()),
         ],
     );
     assert!(

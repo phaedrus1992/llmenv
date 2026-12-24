@@ -18,23 +18,56 @@ use anyhow::Context as _;
 pub(crate) const SHARED_VAR: &str = "LLMENV_TMPDIR";
 /// llmenv puts this into the temp variables of each engine, so `export` knows an engine shell.
 pub(crate) const ENGINE_MARKER: &str = "LLMENV_ENGINE_TMP";
+/// The state folder of the user. `LLMENV_STATE_DIR` in a shell holds the folder of an engine.
+pub(crate) const ROOT_VAR: &str = "LLMENV_STATE_ROOT";
+/// llmenv writes this file into a state folder whose temp folder it uses.
+const ROOT_MARKER: &str = ".llmenv-state";
 /// The variables that programs read to find their temp folder.
 const TEMP_VARS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 
 /// The shared temp folder, `<llmenv state>/tmp`. `llmenv clean` sweeps it.
 ///
-/// `export` sets `LLMENV_STATE_DIR` to the state folder of one engine. A later llmenv run in that
-/// shell must still name a shared folder, so such a value does not count here. It names the
-/// folder under the default state folder, also when the user set a custom one (#4667).
-///
 /// # Errors
 /// The state folder cannot be found.
 pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
+    Ok(state_root()?.join("tmp"))
+}
+
+/// The state folder of the user. `export` sets `LLMENV_STATE_DIR` to the folder of one engine, so
+/// a later run in that shell reads [`ROOT_VAR`]. `clean` deletes files under the result, so a
+/// folder from [`ROOT_VAR`] counts only with [`ROOT_MARKER`] in it (#4667).
+///
+/// # Errors
+/// The state folder cannot be found.
+pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
     let state = crate::paths::state_dir()?;
     if !is_engine_state(&state) {
-        return Ok(state.join("tmp"));
+        return Ok(state);
     }
-    Ok(crate::paths::default_state_dir()?.join("tmp"))
+    let recorded = std::env::var_os(ROOT_VAR)
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute() && !is_engine_state(dir));
+    match recorded {
+        Some(dir) if dir.join(ROOT_MARKER).is_file() => Ok(dir),
+        _ => crate::paths::default_state_dir(),
+    }
+}
+
+/// Puts [`ROOT_MARKER`] into the state folder of the user, so a later run accepts it.
+pub(crate) fn mark_root(root: &Path) {
+    let marker = root.join(ROOT_MARKER);
+    if marker.is_file() {
+        return;
+    }
+    let written = crate::paths::create_dir_owner_only(root)
+        .and_then(|()| crate::paths::write_owner_only(&marker, b""));
+    if let Err(e) = written {
+        crate::agent_notice::record_logged(format!(
+            "llmenv: cannot write {} ({e:#}), so a later run in this shell uses the default state \
+             folder. Fix: check the owner and the mode of the state folder.",
+            marker.display()
+        ));
+    }
 }
 
 /// The temp folders that a sweep of `state_dir` covers: its own `tmp`, and the shared folder when
@@ -84,9 +117,22 @@ pub(crate) fn engine_env(bundle_env: &BTreeMap<String, String>) -> BTreeMap<Stri
         .collect();
     if let Some(dir) = dir {
         env.insert(SHARED_VAR.to_owned(), dir);
+        record_root(&mut env);
         env.insert(ENGINE_MARKER.to_owned(), "1".to_owned());
     }
     env
+}
+
+/// Adds [`ROOT_VAR`] to `vars` and marks that folder.
+pub(crate) fn record_root(vars: &mut BTreeMap<String, String>) {
+    // A state folder that cannot be found has no temp folder either, which is reported there.
+    let Ok(root) = state_root() else {
+        return;
+    };
+    mark_root(&root);
+    if let Some(text) = root.to_str() {
+        vars.insert(ROOT_VAR.to_owned(), text.to_owned());
+    }
 }
 
 /// The temp variables that a bundle sets itself.

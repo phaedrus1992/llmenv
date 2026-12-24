@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A custom `LLMENV_STATE_DIR` stays in use after `llmenv export`. The shell kept only the state folder of one engine, so later runs moved the temp folder to the default place. [fix:export] [#4667]
 - Skip the per-prompt memory recall for messages that the engine sends itself, such as a finished background task or a subagent reply. The recall searched for task ids and file paths, so it added noise and load on the memory server. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:hooks] [#4647]
 - Read the memories again in `llmenv memory list`, `diff`, and `prune`. ICM 0.11 answers the blank query that they sent with nothing, so all three saw an empty store. They now read one topic at a time and say which memories ICM did not return. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [fix:memory] [#4621]
 - Read the memories again in the consolidation at session end, which sent the same blank query and so never ran with ICM 0.11. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#post-session-consolidation). [fix:memory] [#4621]

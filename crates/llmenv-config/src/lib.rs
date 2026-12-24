@@ -7,7 +7,8 @@ mod unknown_keys;
 mod validate;
 
 pub const STATE_DIR_ENV: &str = "LLMENV_STATE_DIR";
-pub const RESERVED_STATE_ENV_VARS: &[&str] = &[STATE_DIR_ENV, "CLAUDE_CONFIG_DIR"];
+pub const RESERVED_STATE_ENV_VARS: &[&str] =
+    &[STATE_DIR_ENV, "LLMENV_STATE_ROOT", "CLAUDE_CONFIG_DIR"];
 pub const MEMORY_MCP_NAME: &str = "icm";
 /// Marketplace registration name for the built-in context-mode plugin.
 pub const CONTEXT_MODE_MARKETPLACE: &str = "context-mode";
