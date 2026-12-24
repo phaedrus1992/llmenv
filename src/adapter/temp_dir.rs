@@ -19,7 +19,7 @@ pub(crate) const SHARED_VAR: &str = "LLMENV_TMPDIR";
 /// llmenv puts this into the temp variables of each engine, so `export` knows an engine shell.
 pub(crate) const ENGINE_MARKER: &str = "LLMENV_ENGINE_TMP";
 /// The state folder of the user. `LLMENV_STATE_DIR` in a shell holds the folder of an engine.
-pub(crate) const ROOT_VAR: &str = llmenv_config::STATE_ROOT_ENV;
+const ROOT_VAR: &str = llmenv_config::STATE_ROOT_ENV;
 /// llmenv writes this file into a state folder whose temp folder it uses.
 const ROOT_MARKER: &str = ".llmenv-state";
 /// The variables that programs read to find their temp folder.
@@ -38,7 +38,7 @@ pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
 ///
 /// # Errors
 /// The state folder cannot be found.
-pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
+fn state_root() -> anyhow::Result<PathBuf> {
     Ok(resolve_root()?.0)
 }
 
@@ -344,6 +344,13 @@ mod tests {
         std::fs::write(&root, "x").unwrap();
         mark_root(&root);
         assert!(check_root(&root).is_err());
+    }
+
+    #[test]
+    fn a_marker_that_is_not_a_file_is_not_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(super::ROOT_MARKER)).unwrap();
+        assert!(check_root(dir.path()).is_err());
     }
 
     #[test]
