@@ -366,7 +366,8 @@ mod tests {
         let raw = std::fs::read_to_string(tmp.path().join(CRUSH_JSON_FILE)).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         let tmp_dir = doc["env"]["LLMENV_TMPDIR"].clone();
-        let root = doc["env"]["LLMENV_STATE_ROOT"].clone();
+        // The temp folder is `<state folder>/tmp`.
+        let root = tmp_dir.as_str().and_then(|dir| dir.strip_suffix("/tmp"));
         assert!(
             tmp_dir.as_str().is_some_and(|d| d.ends_with("/tmp")),
             "{doc}"

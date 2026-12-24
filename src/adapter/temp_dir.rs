@@ -19,7 +19,7 @@ pub(crate) const SHARED_VAR: &str = "LLMENV_TMPDIR";
 /// llmenv puts this into the temp variables of each engine, so `export` knows an engine shell.
 pub(crate) const ENGINE_MARKER: &str = "LLMENV_ENGINE_TMP";
 /// The state folder of the user. `LLMENV_STATE_DIR` in a shell holds the folder of an engine.
-pub(crate) const ROOT_VAR: &str = "LLMENV_STATE_ROOT";
+pub(crate) const ROOT_VAR: &str = llmenv_config::STATE_ROOT_ENV;
 /// llmenv writes this file into a state folder whose temp folder it uses.
 const ROOT_MARKER: &str = ".llmenv-state";
 /// The variables that programs read to find their temp folder.
@@ -34,34 +34,70 @@ pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
 }
 
 /// The state folder of the user. `export` sets `LLMENV_STATE_DIR` to the folder of one engine, so
-/// a later run in that shell reads [`ROOT_VAR`]. `clean` deletes files under the result, so a
-/// folder from [`ROOT_VAR`] counts only with [`ROOT_MARKER`] in it (#4667).
+/// a later run in that shell reads [`ROOT_VAR`].
 ///
 /// # Errors
 /// The state folder cannot be found.
 pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
+    Ok(resolve_root()?.0)
+}
+
+/// [`state_root`], and whether to record the result in [`ROOT_VAR`]. A recorded value that is not
+/// accepted now stays in the shell, because its folder can come back, such as with a volume.
+fn resolve_root() -> anyhow::Result<(PathBuf, bool)> {
     let state = crate::paths::state_dir()?;
     if !is_engine_state(&state) {
-        return Ok(state);
+        let full = std::path::absolute(&state)
+            .with_context(|| format!("cannot make {} absolute", state.display()))?;
+        return Ok((full, true));
     }
-    let recorded = std::env::var_os(ROOT_VAR)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute() && !is_engine_state(dir));
-    match recorded {
-        Some(dir) if dir.join(ROOT_MARKER).is_file() => Ok(dir),
-        _ => crate::paths::default_state_dir(),
+    let Some(value) = std::env::var_os(ROOT_VAR).filter(|value| !value.is_empty()) else {
+        return Ok((crate::paths::default_state_dir()?, true));
+    };
+    let recorded = PathBuf::from(value);
+    match check_root(&recorded) {
+        Ok(()) => Ok((recorded, true)),
+        Err(reason) => {
+            crate::agent_notice::record_logged(format!(
+                "llmenv: {ROOT_VAR} is {}, which {reason}, so the temp folder is under the \
+                 default state folder. Fix: run `llmenv export` with LLMENV_STATE_DIR set to your \
+                 state folder.",
+                recorded.display()
+            ));
+            Ok((crate::paths::default_state_dir()?, false))
+        }
     }
 }
 
-/// Puts [`ROOT_MARKER`] into the state folder of the user, so a later run accepts it.
-pub(crate) fn mark_root(root: &Path) {
+/// Whether a recorded folder is one of llmenv. `clean` deletes files under it, so it must hold
+/// [`ROOT_MARKER`] (#4667).
+fn check_root(dir: &Path) -> Result<(), String> {
+    if !dir.is_absolute() {
+        return Err("is not an absolute path".to_owned());
+    }
+    if is_engine_state(dir) {
+        return Err("is the state folder of an engine".to_owned());
+    }
+    match std::fs::metadata(dir.join(ROOT_MARKER)) {
+        Ok(marker) if marker.is_file() => Ok(()),
+        Ok(_) => Err(format!("has a {ROOT_MARKER} entry that is not a file")),
+        Err(e) => Err(format!("has no readable {ROOT_MARKER} file ({e})")),
+    }
+}
+
+/// Puts [`ROOT_MARKER`] into the state folder of the user, so a later run accepts it. A folder that
+/// exists keeps its mode, and can be a link.
+fn mark_root(root: &Path) {
     let marker = root.join(ROOT_MARKER);
     if marker.is_file() {
         return;
     }
-    let written = crate::paths::create_dir_owner_only(root)
-        .and_then(|()| crate::paths::write_owner_only(&marker, b""));
-    if let Err(e) = written {
+    let folder = if root.is_dir() {
+        Ok(())
+    } else {
+        crate::paths::create_dir_owner_only(root)
+    };
+    if let Err(e) = folder.and_then(|()| crate::paths::write_owner_only(&marker, b"")) {
         crate::agent_notice::record_logged(format!(
             "llmenv: cannot write {} ({e:#}), so a later run in this shell uses the default state \
              folder. Fix: check the owner and the mode of the state folder.",
@@ -126,12 +162,19 @@ pub(crate) fn engine_env(bundle_env: &BTreeMap<String, String>) -> BTreeMap<Stri
 /// Adds [`ROOT_VAR`] to `vars` and marks that folder.
 pub(crate) fn record_root(vars: &mut BTreeMap<String, String>) {
     // A state folder that cannot be found has no temp folder either, which is reported there.
-    let Ok(root) = state_root() else {
+    let Ok((root, true)) = resolve_root() else {
         return;
     };
     mark_root(&root);
-    if let Some(text) = root.to_str() {
-        vars.insert(ROOT_VAR.to_owned(), text.to_owned());
+    match root.to_str() {
+        Some(text) => {
+            vars.insert(ROOT_VAR.to_owned(), text.to_owned());
+        }
+        None => crate::agent_notice::record_logged(format!(
+            "llmenv: the state folder {} is not valid UTF-8, so {ROOT_VAR} is not set and a later \
+             run in this shell uses the default state folder. Fix: use a UTF-8 folder name.",
+            root.display()
+        )),
     }
 }
 
@@ -186,7 +229,7 @@ fn is_llmenv_temp(value: &Path, shared: &Path, cache_root: &Path) -> bool {
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
-    use super::{create, engine_env, is_engine_state, stale_shell_vars};
+    use super::{check_root, create, engine_env, is_engine_state, mark_root, stale_shell_vars};
     use proptest::prelude::*;
     use std::ffi::OsString;
     use std::path::Path;
@@ -274,6 +317,15 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_that_cannot_be_written_leaves_the_folder_unaccepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("file");
+        std::fs::write(&root, "x").unwrap();
+        mark_root(&root);
+        assert!(check_root(&root).is_err());
+    }
+
+    #[test]
     fn an_engine_state_folder_is_told_apart() {
         assert!(is_engine_state(Path::new("/c/claude-code/state")));
         for dir in ["/s", "/c/claude-code", "/c/other/state", "/c/state"] {
@@ -282,6 +334,21 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn a_relative_folder_is_never_accepted(path in "[a-z]{1,6}(/[a-z]{1,6}){0,4}") {
+            prop_assert!(check_root(Path::new(&path)).is_err());
+        }
+
+        #[test]
+        fn a_marked_folder_is_accepted(name in "[a-zA-Z0-9 _.-]{1,20}") {
+            prop_assume!(name != "." && name != "..");
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join(&name);
+            prop_assert!(check_root(&root).is_err());
+            mark_root(&root);
+            prop_assert_eq!(check_root(&root), Ok(()));
+        }
+
         #[test]
         fn a_value_outside_the_cache_is_never_stale(path in "(/[a-z]{1,6}){1,5}") {
             prop_assume!(!path.starts_with("/c/") && path != "/s/tmp");
