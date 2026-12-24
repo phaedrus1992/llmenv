@@ -58,7 +58,8 @@ impl<'a> PinSync<'a> {
 
     /// The pin that holds the old version of a plugin: its tag form when the marketplace has a
     /// release for it, and else the old commit. `None` when the plugin takes no pin, so the
-    /// warning never names one that llmenv refuses. `live` is the synced marketplace folder.
+    /// warning never names one that llmenv refuses, or when no tag holds the version and no old
+    /// commit is known. `live` is the synced marketplace folder.
     pub(crate) fn pin_for(
         &mut self,
         (marketplace, source, live): (&str, &str, &Path),

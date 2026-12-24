@@ -275,3 +275,21 @@ proptest::proptest! {
         proptest::prop_assert_eq!(tags::newest_of_major(&releases, major).cloned(), expected);
     }
 }
+
+#[test]
+fn a_name_that_is_not_safe_as_a_folder_has_no_record() {
+    let cache = tempfile::tempdir().unwrap();
+    let pin = Pin::Major(5);
+    for (marketplace, plugin) in [("..", "tool"), ("m", "../tool")] {
+        let git = FakeGit::new(line(C1, "tool--v5.0.0"));
+        let mut sync = PinSync::with_git(cache.path(), &git);
+        let commit = Pin::Commit(C1.to_owned());
+        assert!(sync.sync(marketplace, URL, plugin, &commit).is_err());
+        assert_eq!(
+            read_record(cache.path(), marketplace, plugin, &pin).unwrap(),
+            None
+        );
+    }
+    assert!(super::clone_path(cache.path(), "..", C1).is_none());
+    assert!(super::clone_path(cache.path(), "m", "main").is_none());
+}

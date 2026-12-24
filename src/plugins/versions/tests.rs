@@ -152,3 +152,11 @@ fn each_case_of_the_design_crosses_or_not() {
         );
     }
 }
+
+#[test]
+fn a_record_that_is_not_text_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("plugin-versions.json"), [0xff, 0xfe]).unwrap();
+    assert_eq!(record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap(), []);
+    assert_eq!(take_notice(dir.path()).unwrap(), None);
+}

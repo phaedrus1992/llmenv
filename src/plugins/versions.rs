@@ -94,17 +94,19 @@ fn crosses_major(old: &Version, new: &Version) -> bool {
 
 /// Stores the versions of `seen`, and returns the plugins that crossed a major version since
 /// the last sync. The same write keeps their warning for the next agent session, so an
-/// interrupted sync does not lose it. A record that cannot be parsed starts again.
+/// interrupted sync does not lose it. A record with content that cannot be used starts again.
 ///
 /// # Errors
 /// The record cannot be read or written.
 pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec<Crossed>> {
-    let mut record = match read(state_dir)? {
-        Some(text) => parse(state_dir, &text).unwrap_or_else(|e| {
+    let mut record = match load(state_dir) {
+        Ok(record) => record,
+        // Bad content never gets better, so it starts again. Another read error can pass.
+        Err(e) if is_bad_content(&e) => {
             eprintln!("warning: the plugin version record starts again: {e:#}");
             Record::default()
-        }),
-        None => Record::default(),
+        }
+        Err(e) => return Err(e.context("Fix: check the owner and the mode of the file")),
     };
     let mut crossed = Vec::new();
     for plugin in seen {
@@ -133,6 +135,14 @@ pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec
     }
     save(state_dir, &mut record)?;
     Ok(crossed)
+}
+
+/// Whether the record was read and cannot be used: it does not parse, is not UTF-8, or is too
+/// large.
+fn is_bad_content(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_none_or(|io| io.kind() == std::io::ErrorKind::InvalidData)
 }
 
 fn add_notice(record: &mut Record, warning: &str) {

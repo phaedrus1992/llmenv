@@ -78,14 +78,9 @@ fn warn_crossed(
             let market = (
                 p.marketplace.as_str(),
                 resolved.source_of(&p.marketplace),
-                live,
+                live.as_path(),
             );
-            pins.pin_for(
-                (market.0, market.1, market.2),
-                &p.plugin,
-                &c.old,
-                c.old_commit.as_deref(),
-            )
+            pins.pin_for(market, &p.plugin, &c.old, c.old_commit.as_deref())
         })
         .collect();
     let warning = versions::warning_text(&crossed, &holds);
