@@ -763,11 +763,11 @@ Three kinds of data grow, and each one has its own cleanup:
 - **Memories.** Use [`llmenv memory prune`](commands.md#memory) for old memories of low importance, and `llmenv memory consolidate` for a large topic.
 - **ICM transcripts.** ICM has no call that deletes them over MCP, so llmenv cannot do it.
   On the server host, `icm transcript forget <session>` deletes one session.
+  Make a backup of the database before you delete.
   With icm 0.11.12 or later, `icm transcript prune --older-than <DAYS>` deletes old messages and empty sessions there, and `--dry-run` only counts them.
-  It also rebuilds the search index and runs `VACUUM`, which needs free disk space about the size of the database.
+  It also rebuilds the search index and runs `VACUUM`, which needs free disk space of up to two times the size of the database.
   For a daily cleanup, run a job on that host that deletes old rows of the `messages` table in small transactions.
   Tool messages are about 90% of the rows, so a shorter age for them saves the most.
-  Make a backup of the database first.
 - **Session files of Claude Code.** Claude Code deletes them itself, after the number of days in its `cleanupPeriodDays` setting.
   The default is 30. A lower number saves disk space, and a higher number keeps old sessions available for `claude --resume`.
   Set it in the native Claude Code settings:

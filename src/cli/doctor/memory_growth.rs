@@ -21,8 +21,9 @@ const NAMED_TOPICS: usize = 3;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// `icm transcript prune` is a command of the server host, with no MCP tool (rtk-ai/icm#604).
-const PRUNE: &str = "On the server host, run `icm transcript prune --older-than <DAYS>` with icm \
-                     0.11.12 or later";
+const PRUNE: &str = "On the server host, back up the database. Then run \
+                     `icm transcript prune --older-than <DAYS> --dry-run` with icm 0.11.12 or later, \
+                     and remove `--dry-run` to delete";
 
 const DOCS: &str = "https://phaedrus1992.github.io/llmenv/docs/mcp#icm-growth";
 
@@ -201,7 +202,7 @@ mod tests {
         let checks = transcript_checks(reply, false, jiff::Timestamp::UNIX_EPOCH);
         let text = &checks[0].1;
         assert!(
-            text.contains("icm transcript prune --older-than <DAYS>"),
+            text.contains("icm transcript prune --older-than <DAYS> --dry-run"),
             "{text}"
         );
     }

@@ -95,12 +95,12 @@ A variable marked "changelog only" has no row of its own on the env-vars page.
 | --- | --- | --- |
 | `CLAUDE_CODE_RETRY_WATCHDOG_MAX_SUBAGENT_MODEL_LIMIT_WAIT_MS` | 2.1.336 | Ends the wait of a subagent at some usage limits in unattended retry mode (changelog only). |
 | `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS` | 2.1.336 | Lengthens the default time limit of background shell commands in Agent SDK and cloud sessions (changelog only). |
-| `CLAUDE_CODE_WEBFETCH_SILENCE_MS` | 2.1.336 | Time limit for a WebFetch with no data. The default is `30000` from 2.1.336. `0` turns the limit off. |
+| `CLAUDE_CODE_WEBFETCH_SILENCE_MS` | 2.1.336 | Time limit for a WebFetch with no data. The default is `30000` from 2.1.336. `0` turns the limit off. With `0` or a value above `60000`, a fetch can still time out after 60 seconds with no data. |
 | `CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR` | 2.1.337 | `1` keeps `is_error` false when auto mode could not check an action. Read from the launch environment only. |
-| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | 2.1.337 | `1` turns off terminal title updates and the model request that makes a session title. |
+| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | 2.1.337 (in a fix) | `1` turns off terminal title updates and the model request that makes a session title. |
 | `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` | 2.1.339 | `1` turns off the "This session belongs to another account" dialog. From 2.1.341 it also lets `claude -p` continue (changelog only). |
 | `CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS` | 2.1.341 | Hosts besides Google that a Google Cloud credential file can name, as `host` or `host:port`. |
-| `CLAUDE_CODE_DISABLE_SHELL_HEAD_START` | 2.1.327, 2.1.346 | `1` stops the early run of shell startup files. From 2.1.346 it also covers the early PowerShell start. |
+| `CLAUDE_CODE_DISABLE_SHELL_HEAD_START` | 2.1.327, 2.1.346 | `1` stops the early run of shell startup files and, on Windows, the early PowerShell start. 2.1.346 extends that early start to Bedrock, Vertex, Foundry and sessions with telemetry off. |
 | `CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING` | 2.1.346 | `0` turns off the stream of tool inputs, which 2.1.346 also turned on for Bedrock on AWS GovCloud. |
 | `CLAUDE_CODE_ATTRIBUTION_HEADER` | 2.1.346 | `0` omits the attribution block and, from 2.1.346, `cc_entrypoint` in gateway requests. |
 | `OTEL_LOG_SYSTEM_PROMPTS` | 2.1.346 | Puts custom and appended system prompts on OpenTelemetry trace spans. Off by default (changelog only). |

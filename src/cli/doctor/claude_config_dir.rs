@@ -3,7 +3,7 @@
 //! Before 2.1.334, `/memory` and `/statusline` ignore `CLAUDE_CONFIG_DIR`. A user edit then lands
 //! in `~/.claude`, which llmenv does not own, and the managed settings ignore it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::CheckLevel;
 
@@ -51,11 +51,12 @@ pub(super) fn config_dir_version_check(
 /// Prints each Claude Code check that is not silent.
 pub(super) fn print_checks(pass: &str, warn: &str, info: &str) {
     let version = crate::adapter::claude_code::version::detected();
-    let config_dir_set = std::env::var_os("CLAUDE_CONFIG_DIR").is_some();
+    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     let checks = [
-        config_dir_version_check(config_dir_set, version.as_deref()),
-        std::env::var_os("HOME")
-            .and_then(|home| home_instructions_check(Path::new(&home), version.as_deref())),
+        config_dir_version_check(config_dir.is_some(), version.as_deref()),
+        std::env::var_os("HOME").and_then(|home| {
+            home_instructions_check(Path::new(&home), config_dir.as_deref(), version.as_deref())
+        }),
     ];
     for check in checks.into_iter().flatten() {
         super::print_check(check, pass, warn, info);
@@ -70,6 +71,7 @@ const HOME_INSTRUCTIONS_DROPPED_SINCE: (u64, u64, u64) = (2, 1, 347);
 /// llmenv sets `CLAUDE_CONFIG_DIR` for each launch, so the shell of doctor need not have it.
 pub(super) fn home_instructions_check(
     home: &Path,
+    config_dir: Option<&Path>,
     version: Option<&str>,
 ) -> Option<(CheckLevel, String)> {
     let version = version?;
@@ -79,10 +81,13 @@ pub(super) fn home_instructions_check(
         return None;
     }
     let claude = home.join(".claude");
-    let found: Vec<String> = [claude.join("CLAUDE.md"), claude.join("rules")]
-        .iter()
-        .filter(|path| path.exists())
-        .map(|path| path.display().to_string())
+    let (file, rules) = (claude.join("CLAUDE.md"), claude.join("rules"));
+    let file_lost = holds_text(&file) && !config_dir.is_some_and(imports_home_file);
+    let rules_lost = holds_rules(&rules)
+        && !config_dir.is_some_and(|dir| same_folder(&dir.join("rules"), &rules));
+    let found: Vec<String> = [(file_lost, file), (rules_lost, rules)]
+        .into_iter()
+        .filter_map(|(holds, path)| holds.then(|| path.display().to_string()))
         .collect();
     if found.is_empty() {
         return None;
@@ -90,14 +95,39 @@ pub(super) fn home_instructions_check(
     Some((
         CheckLevel::Warn,
         format!(
-            "Claude Code {version} does not read {} in a llmenv session, because llmenv sets \
-             CLAUDE_CONFIG_DIR. Claude Code keeps them when the CLAUDE.md of that folder has the \
-             line `@~/.claude/CLAUDE.md`, and its `rules` folder is a link to ~/.claude/rules. \
+            "Claude Code {version} does not load {} by itself in a llmenv session, because llmenv \
+             sets CLAUDE_CONFIG_DIR. Claude Code keeps them when the CLAUDE.md of that folder has \
+             the line `@~/.claude/CLAUDE.md`, and its `rules` folder is a link to ~/.claude/rules. \
              llmenv renders that folder again, so the fix that lasts is to move the text into a \
              llmenv bundle",
             found.join(" and ")
         ),
     ))
+}
+
+fn imports_home_file(config_dir: &Path) -> bool {
+    std::fs::read_to_string(config_dir.join("CLAUDE.md")).is_ok_and(|text| {
+        text.lines()
+            .any(|line| line.trim() == "@~/.claude/CLAUDE.md")
+    })
+}
+
+fn same_folder(one: &Path, other: &Path) -> bool {
+    matches!((one.canonicalize(), other.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+fn holds_text(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|meta| meta.len() > 0)
+}
+
+/// A rule is a `.md` file, and it can be in a subfolder.
+fn holds_rules(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.is_dir() || path.extension().is_some_and(|ext| ext == "md")
+        })
+    })
 }
 
 #[cfg(test)]
@@ -108,16 +138,26 @@ mod tests {
     fn warns_once_for_instructions_in_the_home_folder_from_2_1_347() {
         #![expect(clippy::unwrap_used, reason = "test code")]
         let home = tempfile::tempdir().unwrap();
-        assert_eq!(home_instructions_check(home.path(), Some("2.1.347")), None);
+        let check = |version| home_instructions_check(home.path(), None, version);
+        assert_eq!(check(Some("2.1.347")), None);
         std::fs::create_dir_all(home.path().join(".claude/rules")).unwrap();
+        std::fs::write(home.path().join(".claude/CLAUDE.md"), "").unwrap();
+        std::fs::write(home.path().join(".claude/rules/.DS_Store"), "x").unwrap();
+        assert_eq!(check(Some("2.1.358")), None);
+        std::fs::write(home.path().join(".claude/rules/a.md"), "x").unwrap();
         std::fs::write(home.path().join(".claude/CLAUDE.md"), "x").unwrap();
-        let (level, text) = home_instructions_check(home.path(), Some("2.1.358")).unwrap();
+        let (level, text) = check(Some("2.1.358")).unwrap();
         assert_eq!(level, CheckLevel::Warn);
         assert!(text.contains("CLAUDE.md and "), "{text}");
         assert!(text.contains("@~/.claude/CLAUDE.md"), "{text}");
-        assert_eq!(home_instructions_check(home.path(), Some("2.1.346")), None);
-        assert_eq!(home_instructions_check(home.path(), Some("abc")), None);
-        assert_eq!(home_instructions_check(home.path(), None), None);
+        assert_eq!(check(Some("2.1.346")), None);
+        assert_eq!(check(Some("abc")), None);
+        assert_eq!(check(None), None);
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(config.path().join("CLAUDE.md"), "a\n@~/.claude/CLAUDE.md\n").unwrap();
+        let imported = home_instructions_check(home.path(), Some(config.path()), Some("2.1.358"));
+        let (_, text) = imported.unwrap();
+        assert!(!text.contains("CLAUDE.md and "), "{text}");
     }
 
     #[test]

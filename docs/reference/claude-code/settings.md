@@ -244,8 +244,10 @@ The sandbox network keys of this range are not in this table.
 | Key | Release | Scope | Effect |
 | --- | --- | --- | --- |
 | `allowedAdminConsoleOrgUUIDs` | 2.1.336 | Managed | Enterprise Admin Console organizations whose settings a machine accepts. |
+| `disableRemoteControl` | 2.1.339 | Any file | Turns Remote Control off. 2.1.339 changed how the key is read: remove `disableRemoteControl: true` to get Remote Control back. |
 | `remoteControlAtStartup` | 2.1.339 | Any file | Connects Remote Control at session start. From 2.1.339 the terminal asks before Remote Control turns on by default. |
 | `lockedEffortLevel` | 2.1.340 | Managed | Locks the effort level for an organization. |
+| `sandbox.credentials.preset` | 2.1.341 | User or managed | `standard` (default) hides common credential locations from sandboxed commands. `none` leaves them readable. |
 | `customHeadersHelper` | 2.1.341 | User or managed | Command that prints a JSON object of HTTP headers for a gateway. |
 | `permissions.webFetchAllowRulesSkipAsk` | 2.1.345 | Managed | An allowed WebFetch site is fetched with no prompt, also when a rule asks for all other sites. |
 | `sandbox.allowManagedExcludedCommandsOnly` | 2.1.345 | Managed | Only an administrator can exclude commands from the sandbox. |

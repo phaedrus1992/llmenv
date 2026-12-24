@@ -240,7 +240,8 @@ See [Which hooks each engine supports](#which-hooks-each-engine-supports) for th
 
 llmenv sets `CLAUDE_CONFIG_DIR` for each Claude Code session.
 From version 2.1.347, Claude Code then reads no instructions from `~/.claude`, so a `~/.claude/CLAUDE.md` or `~/.claude/rules/` that you wrote yourself has no effect in a llmenv session.
-`llmenv doctor` warns when Claude Code is that new and one of them exists.
+`llmenv doctor` warns when Claude Code is that new and one of them holds text.
+It does not warn about a file or folder that the config folder of the current shell already imports or links.
 
 Claude Code documents two manual steps: add the line `@~/.claude/CLAUDE.md` to the `CLAUDE.md` in the config folder, and make its `rules` folder a link to `~/.claude/rules`.
 llmenv renders that folder again, so a hand edit there does not last.
