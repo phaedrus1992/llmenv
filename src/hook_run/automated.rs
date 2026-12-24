@@ -16,10 +16,7 @@ pub(super) fn person_text(prompt: &str) -> Option<String> {
     let own = prompt.trim_start().strip_prefix(PEER_LEAD);
     let mut rest = own.unwrap_or(prompt).to_owned();
     for tag in TAGS {
-        // Each step must shorten the text, so the loop always ends.
-        while let Some(shorter) = without_block(&rest, tag).filter(|s| s.len() < rest.len()) {
-            rest = shorter;
-        }
+        rest = without_blocks(&rest, tag);
     }
     if rest == prompt {
         return Some(rest);
@@ -34,24 +31,36 @@ pub(super) fn person_text(prompt: &str) -> Option<String> {
     (!text.is_empty() && !text.starts_with(PEER_NOTE)).then(|| text.to_owned())
 }
 
-/// `text` without one complete `<tag …>…</tag>` block, or `None` when it has none. A closing tag
-/// pairs with the nearest opening tag before it, so a tag name that a person mentions stays.
-fn without_block(text: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    text.match_indices(&close).find_map(|(end, _)| {
-        let head = text.get(..end)?;
-        let (start, _) = head.rmatch_indices(&open).find(|(at, _)| {
-            // A longer tag name, such as `<agent-messages>`, is not this tag.
-            head.get(at + open.len()..)
-                .is_some_and(|after| after.starts_with(|c: char| c == '>' || c.is_whitespace()))
-        })?;
-        Some(format!(
-            "{}{}",
-            text.get(..start)?,
-            text.get(end + close.len()..)?
-        ))
-    })
+/// `text` without each complete `<tag …>…</tag>` block. A closing tag pairs with the nearest
+/// opening tag before it, so a tag name that a person mentions stays. One pass, because the sender
+/// of a message controls this text.
+fn without_blocks(text: &str, tag: &str) -> String {
+    let close = format!("/{tag}>");
+    let mut out = String::with_capacity(text.len());
+    // The length of `out` at each opening tag that has no closing tag yet.
+    let mut starts = Vec::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('<') {
+        out.push_str(before);
+        rest = after;
+        // A longer tag name, such as `<agent-messages>`, is not this tag.
+        let opens = after
+            .strip_prefix(tag)
+            .is_some_and(|name_end| name_end.starts_with(|c: char| c == '>' || c.is_whitespace()));
+        if let Some(tail) = after.strip_prefix(&close)
+            && let Some(start) = starts.pop()
+        {
+            out.truncate(start);
+            rest = tail;
+            continue;
+        }
+        if opens {
+            starts.push(out.len());
+        }
+        out.push('<');
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -65,6 +74,15 @@ mod tests {
     #[test]
     fn a_person_message_is_unchanged() {
         assert_eq!(person_text("fix the bug").as_deref(), Some("fix the bug"));
+    }
+
+    // A sender of a message controls this text, so the parse time must stay linear.
+    #[test]
+    fn stray_closing_tags_do_not_slow_the_block_removal() {
+        let stray = "</agent-message>".repeat(2000);
+        let blocks = "<agent-message>x</agent-message>".repeat(2000);
+        let prompt = format!("{stray}{blocks}");
+        assert_eq!(person_text(&prompt).as_deref(), Some(stray.as_str()));
     }
 
     #[test]

@@ -31,8 +31,6 @@ minimum_test_timeout = 120
 exclude_re = [
   "replace < with <= in waves",
   "replace > with >= in prune_orphan_locks",
-  # A removed block is never empty, so the new text is always shorter than the old text.
-  "replace < with <= in person_text",
   # With no failure and budget left, the loop ends only when the actions run out, so the unrun count
   # is zero and the failure flag does not change the notice.
   "replace > with >= in run_scope",
