@@ -1407,12 +1407,7 @@ pub(super) fn run_doctor(
         }
     }
 
-    if let Some(check) = claude_config_dir::config_dir_version_check(
-        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
-        crate::adapter::claude_code::version::detected().as_deref(),
-    ) {
-        print_check(check, &pass, &warn, &super::doctor_info(use_color));
-    }
+    claude_config_dir::print_checks(&pass, &warn, &super::doctor_info(use_color));
 
     run_doctor_token_efficiency(
         use_color,

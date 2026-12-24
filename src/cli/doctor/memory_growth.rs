@@ -20,6 +20,10 @@ const NAMED_TOPICS: usize = 3;
 /// The statistics read every transcript row, which can take seconds on a large store.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `icm transcript prune` is a command of the server host, with no MCP tool (rtk-ai/icm#604).
+const PRUNE: &str = "On the server host, run `icm transcript prune --older-than <DAYS>` with icm \
+                     0.11.12 or later";
+
 const DOCS: &str = "https://phaedrus1992.github.io/llmenv/docs/mcp#icm-growth";
 
 /// The verdict on an `icm_transcript_stats` reply. `cleaned` is true when a cleanup job is
@@ -35,7 +39,7 @@ fn transcript_checks(
         Err(e) => {
             return warn(format!(
                 "cannot read the transcript statistics: {}. The transcript store is possibly too \
-                 large. Fix: check the memory server, then delete old transcripts ({DOCS}).",
+                 large. Fix: check the memory server, then delete old transcripts. {PRUNE} ({DOCS}).",
                 safe_error(&e)
             ));
         }
@@ -53,7 +57,7 @@ fn transcript_checks(
             CheckLevel::Warn,
             format!(
                 "ICM holds {messages} transcript messages, more than {MAX_TRANSCRIPT_MESSAGES}. \
-                 Its writes time out near 500000. Fix: delete old transcripts ({DOCS})."
+                 Its writes time out near 500000. Fix: delete old transcripts. {PRUNE} ({DOCS})."
             ),
         )
     } else {
@@ -189,6 +193,17 @@ mod tests {
             name: name.into(),
             count,
         }
+    }
+
+    #[test]
+    fn too_many_messages_names_the_prune_command() {
+        let reply = Ok(r#"{"total_messages":400001}"#.to_owned());
+        let checks = transcript_checks(reply, false, jiff::Timestamp::UNIX_EPOCH);
+        let text = &checks[0].1;
+        assert!(
+            text.contains("icm transcript prune --older-than <DAYS>"),
+            "{text}"
+        );
     }
 
     #[test]

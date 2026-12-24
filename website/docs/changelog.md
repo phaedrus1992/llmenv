@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - A `plugin-collection` entry can pin one plugin to a major version, an exact version, or a commit, such as `applied-ai:nbl-dev@5`. See [Pin a plugin version](https://phaedrus1992.github.io/llmenv/docs/plugins#pin-a-plugin-version). [#4483]
+- `llmenv doctor` warns when Claude Code 2.1.347 or later does not read `~/.claude/CLAUDE.md` or `~/.claude/rules` in a llmenv session. See [Claude Code instructions in your home folder](https://phaedrus1992.github.io/llmenv/docs/engines#claude-code-home-instructions). [#4437]
+- The `doctor` transcript warnings name `icm transcript prune`, which icm 0.11.12 adds. [#4671]
 - `llmenv plugin-sync` warns when a plugin crosses a major version, the next agent session gets the same warning, and `llmenv status plugins` shows the version of each plugin. [#4483]
 - `llmenv memory consolidate <topic>` merges the old memories of a large topic into a few summaries. It shows the summaries first, writes a backup file before `--apply` changes anything, and `--restore` brings the memories back. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [feat:memory] [#4410]
 - `features.memory[].prune_after` sets how old a memory must be before `llmenv memory prune` deletes it, and `--all-projects` prunes every project. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
