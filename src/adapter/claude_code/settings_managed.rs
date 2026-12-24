@@ -100,7 +100,9 @@ fn managed_trees(manifest: &MergedManifest, out: &Path) -> Vec<std::path::PathBu
     let marketplaces = manifest
         .marketplaces
         .iter()
-        .filter_map(|m| m.install_location.as_deref());
+        .flat_map(|m| [m.install_location.as_deref(), m.live_location.as_deref()])
+        // An assembled folder holds links into the live clone, so both need the rule.
+        .flatten();
     let payloads = manifest
         .plugins
         .iter()
@@ -248,6 +250,7 @@ mod tests {
                 source: "s".into(),
                 install_location: Some("/cache/marketplaces/m".into()),
                 head: None,
+                live_location: None,
             });
         manifest
             .plugins

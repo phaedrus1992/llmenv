@@ -96,6 +96,10 @@ pub(super) fn sync_plugin_payloads(
                 );
                 return None;
             }
+            // A pinned plugin comes from its pin record, so the live manifest need not list it.
+            if p.pin.is_some() {
+                return Some(p);
+            }
             let Some(entry) = entries.iter().find(|e| e.name == p.plugin) else {
                 // Kind is unknown without the entry. An external plugin served from the clone
                 // would load the wrong payload, so every plugin in this arm is dropped, first-party
@@ -147,6 +151,19 @@ pub(super) fn sync_plugin_payloads(
             Some(p)
         })
         .collect()
+}
+
+/// Replaces each pinned plugin and its marketplace with the pinned copy, and notes each plugin
+/// that has none.
+pub(super) fn put_pins_in_place(cache_root: &Path, manifest: &mut crate::merge::MergedManifest) {
+    let dropped = crate::plugins::pins::apply_pins(
+        cache_root,
+        &mut manifest.marketplaces,
+        &mut manifest.plugins,
+    );
+    for (plugin, marketplace, cause) in dropped {
+        note_unloaded_plugin(&plugin, &marketplace, &cause);
+    }
 }
 
 #[cfg(test)]

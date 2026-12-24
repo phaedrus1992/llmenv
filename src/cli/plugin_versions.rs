@@ -3,9 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use super::MarketplaceSync;
-use crate::config::{Config, PluginRef};
+use crate::config::{Config, Pin, PluginRef};
 use crate::plugins::cache::{MarketplaceState, read_marketplace_plugins};
-use crate::plugins::resolve::ResolvedPlugin;
+use crate::plugins::pins::{self, PinSync};
+use crate::plugins::resolve::{ResolvedPlugin, ResolvedPlugins};
 use crate::plugins::versions::{self, Seen};
 
 /// Records the version of each synced plugin, and prints the warning for a new major version.
@@ -19,7 +20,10 @@ pub(super) fn report_versions(
         .iter()
         .filter_map(|p| {
             let dir = sync.locations.get(&p.marketplace)?;
-            let root = root_of(cache_root, &p.marketplace, dir, &p.plugin)?;
+            let root = match &p.pin {
+                Some(pin) => pinned_root(cache_root, &p.marketplace, &p.plugin, pin)?,
+                None => root_of(cache_root, &p.marketplace, dir, &p.plugin)?,
+            };
             Some(Seen {
                 key: entry_text(p),
                 label: format!("{}@{}", p.plugin, p.marketplace),
@@ -34,6 +38,51 @@ pub(super) fn report_versions(
         Ok(None) => {}
         Err(e) => eprintln!("warning: the plugin versions are not recorded: {e:#}"),
     }
+}
+
+/// Syncs each pinned plugin, and prints one line for each. A pin that fails keeps its old record
+/// and does not stop the others.
+///
+/// # Errors
+/// At least one pin did not sync.
+pub(super) fn sync_pins(
+    cache_root: &Path,
+    sync: &MarketplaceSync,
+    resolved: &ResolvedPlugins,
+) -> anyhow::Result<()> {
+    let mut pins = PinSync::new(cache_root);
+    let mut failed = Vec::new();
+    for p in &resolved.plugins {
+        let Some(pin) = &p.pin else { continue };
+        if sync.skipped.contains(&p.marketplace) {
+            continue;
+        }
+        let name = format!("{}@{}", p.plugin, p.marketplace);
+        let source = resolved
+            .marketplaces
+            .iter()
+            .find(|m| m.name == p.marketplace)
+            .map(|m| m.source.as_str())
+            .unwrap_or_default();
+        match pins.sync(&p.marketplace, source, &p.plugin, pin) {
+            Ok(record) => println!("✓ {name} pinned at {pin} [{}]", record.commit),
+            Err(e) => {
+                eprintln!("✗ {name} (pinned: {pin}): {e:#}");
+                failed.push(name);
+            }
+        }
+    }
+    if !failed.is_empty() {
+        anyhow::bail!("cannot sync the pin of: {}", failed.join(", "));
+    }
+    Ok(())
+}
+
+fn pinned_root(cache_root: &Path, marketplace: &str, plugin: &str, pin: &Pin) -> Option<PathBuf> {
+    pins::read_record(cache_root, marketplace, plugin, pin)
+        .map_err(|e| tracing::error!("{e:#}"))
+        .ok()??
+        .plugin_root(cache_root, marketplace)
 }
 
 /// The config entry of a plugin, which keys its record.
@@ -56,7 +105,13 @@ fn root_of(cache_root: &Path, marketplace: &str, dir: &Path, plugin: &str) -> Op
 /// `plugin@marketplace`, with the installed version and the pin.
 pub(super) fn row_name(config: &Config, cache_root: &Path, entry: &PluginRef<'_>) -> String {
     let mut row = format!("{}@{}", entry.plugin, entry.marketplace);
-    if let Some(version) = installed_version(config, cache_root, entry.marketplace, entry.plugin) {
+    let version = match &entry.pin {
+        Some(pin) => pinned_root(cache_root, entry.marketplace, entry.plugin, pin)
+            .and_then(|root| versions::plugin_version(&root))
+            .map(|version| version.to_string()),
+        None => installed_version(config, cache_root, entry.marketplace, entry.plugin),
+    };
+    if let Some(version) = version {
         row = format!("{row} {version}");
     }
     if let Some(pin) = &entry.pin {

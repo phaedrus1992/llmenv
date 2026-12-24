@@ -51,6 +51,8 @@ pub struct ResolvedMarketplace {
     /// Content token (git HEAD sha) of the synced marketplace. `None` for local
     /// path sources or before syncing.
     pub head: Option<String>,
+    /// The live clone, when `install_location` is an assembled folder that links into it.
+    pub live_location: Option<String>,
 }
 
 /// The render-ready result of resolving plugins for the active host: the
@@ -252,6 +254,7 @@ pub(crate) fn resolve_plugins(
             source: m.source.clone(),
             install_location: None,
             head: None,
+            live_location: None,
         })
         .collect();
     if inject_builtin_marketplace {
@@ -260,6 +263,7 @@ pub(crate) fn resolve_plugins(
             source: crate::config::CONTEXT_MODE_SOURCE.to_string(),
             install_location: None,
             head: None,
+            live_location: None,
         });
     }
 

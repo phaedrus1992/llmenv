@@ -6,5 +6,6 @@
 //! content hash so a marketplace update invalidates the materialized scope.
 
 pub mod cache;
+pub(crate) mod pins;
 pub mod resolve;
 pub(crate) mod versions;

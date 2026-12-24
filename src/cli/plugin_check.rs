@@ -34,6 +34,10 @@ pub(super) fn check_selected_plugins(
                 p.marketplace
             );
         };
+        // `sync_pins` handles a pinned plugin, which the live manifest need not list.
+        if p.pin.is_some() {
+            continue;
+        }
         // One read for each marketplace, however many of its plugins are selected (#3447).
         let plugins = match manifests.entry(p.marketplace.as_str()) {
             Entry::Occupied(known) => known.into_mut(),

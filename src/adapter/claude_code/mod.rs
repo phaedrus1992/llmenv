@@ -1850,6 +1850,7 @@ mod tests {
             source: source.into(),
             install_location: install.map(Into::into),
             head: None,
+            live_location: None,
         }
     }
 

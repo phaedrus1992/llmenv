@@ -1066,6 +1066,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -1107,6 +1108,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -2679,6 +2681,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
         )
     }
@@ -2841,6 +2844,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -3012,6 +3016,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
