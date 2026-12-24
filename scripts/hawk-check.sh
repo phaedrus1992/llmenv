@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run `cargo hawk check` with this workspace's external-boundary crates excluded.
 #
-# Shared by the CI `hawk` job and the `cargo-hawk` pre-push hook so the two can't
+# Shared by the CI `hawk` job and a person who runs it by hand, so the two can't
 # drift — the exclusion list is the whole point and is easy to forget in one of
 # the two call sites.
 #

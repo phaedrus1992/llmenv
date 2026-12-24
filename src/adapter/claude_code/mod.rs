@@ -31,6 +31,7 @@ pub(crate) mod version;
 #[cfg(test)]
 use seed::classify_claude_path;
 mod commands;
+mod env_settings;
 mod guard_hooks;
 mod hook_events;
 mod hook_json;
@@ -210,9 +211,8 @@ impl AgentAdapter for ClaudeCodeAdapter {
         let mut vars = vec![("CLAUDE_CONFIG_DIR".into(), dir.to_owned())];
 
         // Claude Code appends /claude-{uid}/ to CLAUDE_CODE_TMPDIR on Unix.
-        let (tmp, temp_vars) = crate::adapter::temp_dir::temp_dir_vars(state_dir)?;
+        let tmp = crate::adapter::temp_dir::create(&state_dir.join("tmp"))?;
         vars.push(("CLAUDE_CODE_TMPDIR".into(), tmp));
-        vars.extend(temp_vars);
 
         // Durable plugin root in the state dir (#632): despite the misleading
         // "CACHE" in its name, CLAUDE_CODE_PLUGIN_CACHE_DIR controls the ENTIRE
@@ -1047,6 +1047,9 @@ fn generate_settings_json(out: &Path, manifest: &MergedManifest) -> anyhow::Resu
     settings.insert("hooks".into(), settings_hooks::render_hooks(out, manifest)?);
     settings_permissions::insert_permission_settings(&mut settings, out, manifest);
     insert_scalar_settings(&mut settings, manifest);
+    // #4260: Claude Code and what it starts use the llmenv temp folder.
+    let temp_env = crate::adapter::temp_dir::engine_env(&manifest.capabilities.env);
+    settings.insert("env".into(), json!(temp_env));
     // Plugins (#59): the marketplaces and the enabled plugins. llmenv owns the clone of each
     // marketplace in its cache, so Claude Code reads that checkout through a `directory` source.
     render_plugins(&mut settings, manifest);
@@ -1132,6 +1135,7 @@ fn persist_settings(
     mut settings_value: serde_json::Value,
 ) -> anyhow::Result<()> {
     let settings_path = out.join("settings.json");
+    let env = env_settings::EnvMerge::prepare(out, &mut settings_value);
 
     // #2144: `modelSettings` is shared with Claude Code's `/effort`, so it must
     // not pass through reconcile as a wholesale replace. It merges after reconcile.
@@ -1171,6 +1175,7 @@ fn persist_settings(
         prev_owned_hooks.as_ref(),
         prev_plugin_paths.as_ref(),
     )?;
+    env.apply(&mut reconciled);
     model_effort.apply(&mut reconciled)?;
     let json_str = serde_json::to_string_pretty(&reconciled)?;
 
@@ -1184,6 +1189,7 @@ fn persist_settings(
     )?;
 
     model_effort.persist(out)?;
+    env.persist(out);
 
     write_hooks_sidecar(&hooks_sidecar, rendered_hooks);
     write_plugin_paths_sidecar(&plugin_paths_sidecar, &rendered_plugin_paths);

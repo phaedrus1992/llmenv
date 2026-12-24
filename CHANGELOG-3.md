@@ -20,11 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP` now, so your shell keeps its own temp folder. It sets `LLMENV_TMPDIR`, Claude Code, Crush, and the shells of opencode use that folder. It also unsets a value that an earlier llmenv left in your shell. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:export] [#4260]
 - `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 - `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 
 ### Fixed
 
+- Skip the per-prompt memory recall for messages that the engine sends itself, such as a finished background task or a subagent reply. The recall searched for task ids and file paths, so it added noise and load on the memory server. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:hooks] [#4647]
 - Read the memories again in `llmenv memory list`, `diff`, and `prune`. ICM 0.11 answers the blank query that they sent with nothing, so all three saw an empty store. They now read one topic at a time and say which memories ICM did not return. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [fix:memory] [#4621]
 - Read the memories again in the consolidation at session end, which sent the same blank query and so never ran with ICM 0.11. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#post-session-consolidation). [fix:memory] [#4621]
 - Say that a folder listing at or below the top folder stopped, when a content scope walk gets an error that does not name the folder. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#scope). [fix:scope] [#4594]

@@ -2,6 +2,7 @@
 source: tests/it/claude_code_adapter.rs
 expression: files
 ---
+- ".llmenv-env.json"
 - ".llmenv-hooks.json"
 - ".llmenv-plugin-paths.json"
 - CLAUDE.md

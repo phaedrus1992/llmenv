@@ -206,12 +206,53 @@ pub(crate) fn run_export_core(
     // Auto-prune: TTL-based memory retention pass after materialization (#270)
     crate::memory::auto_prune::auto_prune_if_enabled(&config, &config_dir, &use_active);
 
+    // #4260: one folder for every engine. It does not depend on an installed engine.
+    let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
+    // A folder problem must not cost the shell every other variable.
+    match crate::adapter::temp_dir::create(&shared_tmp) {
+        Ok(dir) => {
+            vars.insert(crate::adapter::temp_dir::SHARED_VAR.to_owned(), dir);
+        }
+        Err(e) => {
+            // Empty, not absent: the shell hook would else export again on every prompt.
+            vars.insert(
+                crate::adapter::temp_dir::SHARED_VAR.to_owned(),
+                String::new(),
+            );
+            crate::agent_notice::record_logged(format!(
+                "llmenv: LLMENV_TMPDIR is empty, because its folder is not usable ({e:#}). \
+                 Fix: check the owner and the mode of the state folder."
+            ));
+        }
+    }
+
     let bundle_list = firing
         .iter()
         .map(|b| b.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     print_exports(&vars, explain.then_some(bundle_list.as_str()))?;
+    // #4260: unset the values that an earlier llmenv exported. A shell of an engine has them on
+    // purpose, so it keeps them.
+    let in_engine = [
+        crate::adapter::temp_dir::ENGINE_MARKER,
+        "CLAUDECODE",
+        "OPENCODE_TERMINAL",
+    ]
+    .iter()
+    .any(|marker| std::env::var_os(marker).is_some());
+    let stale = if in_engine {
+        Vec::new()
+    } else {
+        crate::adapter::temp_dir::stale_shell_vars(
+            |name| std::env::var_os(name),
+            &shared_tmp,
+            &cache_dir_root,
+        )
+    };
+    for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
+        println!("unset {name}");
+    }
 
     crate::export_trace::emit_phase_trace(
         "export",

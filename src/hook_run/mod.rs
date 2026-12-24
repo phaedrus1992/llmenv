@@ -11,6 +11,7 @@ use name_check::{validate_bundle, validate_tag};
 pub(crate) mod action;
 mod adaptive;
 pub(crate) mod agent_config;
+mod automated;
 mod bundle_names;
 mod bundle_notice;
 mod child_stderr;
@@ -458,7 +459,18 @@ struct MemoryCall<'a> {
 
 /// Run the event's memory work: the adaptive flow when it applies, else the
 /// stateless actions. A missing state dir degrades to the stateless actions.
-async fn run_event_memory(call: MemoryCall<'_>) -> anyhow::Result<HookText> {
+async fn run_event_memory(mut call: MemoryCall<'_>) -> anyhow::Result<HookText> {
+    // The stateless turn actions are all recalls, and an automated message needs none (#4647).
+    let prompt = call.payload["prompt"].as_str().unwrap_or_default();
+    if call.event == HookEvent::TurnStart && automated::person_text(prompt).is_none() {
+        tracing::debug!("turn_start: the prompt is an automated message, so it gets no recall");
+        // The adaptive flow needs the state folder. Without it the stateless actions run.
+        let adaptive =
+            uses_adaptive(call.event, call.settings, call.session_id) && call.state_dir.is_some();
+        if !adaptive {
+            call.actions.clear();
+        }
+    }
     let Some(session_id) = call.session_id else {
         return Ok(
             run_memory_actions(call.client, call.actions, call.query, call.store_content).await,

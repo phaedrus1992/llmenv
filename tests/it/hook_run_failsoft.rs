@@ -148,6 +148,10 @@ adapter:
     )
 }
 
+/// The folders of the system tools, such as `git`. No llmenv companion program is in them.
+#[cfg(unix)]
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
 /// Build a `Command` for `llmenv hook-run <event>` pointed at the temp config
 /// dir, with HOME-derived state redirected so the test never touches real config.
 fn hook_cmd(config_dir: &std::path::Path, config_path: &std::path::Path, event: &str) -> Command {
@@ -155,6 +159,10 @@ fn hook_cmd(config_dir: &std::path::Path, config_path: &std::path::Path, event: 
     cmd.env("LLMENV_CONFIG", config_path)
         .arg("hook-run")
         .arg(event);
+    // A real `codebase-memory-mcp` on PATH starts a detached indexer that outlives the test and
+    // can hold the output pipe of another test (#4019).
+    #[cfg(unix)]
+    cmd.env("PATH", SYSTEM_PATH);
     cmd
 }
 
@@ -864,8 +872,7 @@ fn with_fake_cbm(cmd: &mut Command, bin_dir: &std::path::Path, body: &str) {
     let script = bin_dir.join("codebase-memory-mcp");
     fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    let old_path = std::env::var("PATH").unwrap_or_default();
-    cmd.env("PATH", format!("{}:{old_path}", bin_dir.display()));
+    cmd.env("PATH", format!("{}:{SYSTEM_PATH}", bin_dir.display()));
 }
 
 // #2358: a codebase-memory server that exits at once is named on stdout, with its fix.

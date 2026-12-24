@@ -19,7 +19,12 @@ pub(super) fn state_may_have_stale_entries(
     cbm: Option<super::Cutoff>,
     cbm_live: bool,
 ) -> bool {
-    let tmp_stale = tmp.is_some_and(|cutoff| tmp_has_stale_entries(state_dir, cutoff));
+    let tmp_stale = tmp.is_some_and(|cutoff| {
+        // A folder that cannot be named counts as possibly stale, so the sweep reports it.
+        crate::adapter::temp_dir::sweep_dirs(state_dir).map_or(true, |dirs| {
+            dirs.iter().any(|dir| tmp_has_stale_entries(dir, cutoff))
+        })
+    });
     // A codebase-memory folder that a features.codebase_memory index_path uses is live, and the
     // sweep never removes it, so it needs no in-use list (#3075).
     tmp_stale
@@ -36,9 +41,8 @@ pub(super) fn state_may_have_stale_entries(
 
 /// Whether the `state/tmp` sweep could remove an entry older than the cutoff. An entry that cannot
 /// be read counts as possibly stale.
-fn tmp_has_stale_entries(state_dir: &Path, cutoff: super::Cutoff) -> bool {
-    let tmp = state_dir.join("tmp");
-    match tmp_sweep::stale_summary_in(&tmp, cutoff.rule(), &[], cutoff.now) {
+fn tmp_has_stale_entries(tmp: &Path, cutoff: super::Cutoff) -> bool {
+    match tmp_sweep::stale_summary_in(tmp, cutoff.rule(), &[], cutoff.now) {
         Ok(summary) => summary.count > 0 || summary.unreadable > 0,
         Err(e) => {
             tracing::error!(
