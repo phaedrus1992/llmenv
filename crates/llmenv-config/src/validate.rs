@@ -151,7 +151,7 @@ pub enum ValidateError {
     StateInvalidSubdir(String),
     #[error(
         "state tool env '{0}' is declared more than once \
-         (or collides with an llmenv-emitted var: LLMENV_STATE_DIR, CLAUDE_CONFIG_DIR)"
+         (or collides with an llmenv-emitted var: LLMENV_STATE_DIR, LLMENV_STATE_ROOT, CLAUDE_CONFIG_DIR)"
     )]
     StateDuplicateEnv(String),
     #[error("duplicate plugin-collection name: {0}")]
@@ -660,7 +660,7 @@ impl Config {
     /// Validate the durable-state block (#175): each tool's env var must be a
     /// valid shell variable name, its subdir a single safe path component, and
     /// no env var may repeat or collide with a var llmenv itself emits into the
-    /// same set (`LLMENV_STATE_DIR`, `CLAUDE_CONFIG_DIR`).
+    /// same set (`LLMENV_STATE_DIR`, `LLMENV_STATE_ROOT`, `CLAUDE_CONFIG_DIR`).
     fn validate_state(&self) -> Result<(), ValidateError> {
         let mut seen_env = std::collections::HashSet::new();
         // Reserve llmenv/adapter-emitted vars so a tool can't shadow them and

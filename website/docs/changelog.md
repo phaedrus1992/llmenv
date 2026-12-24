@@ -165,6 +165,7 @@ Everything shipping on the 3.x line is inherited; those entries live in `CHANGEL
 
 ### Fixed
 
+- The temp folder stays under a custom `LLMENV_STATE_DIR` after `llmenv export`. A later run in that shell moved it to the default state folder. `llmenv clean` also no longer follows a `tmp` folder that is a link. [fix:export] [#4667]
 - Skip the per-prompt memory recall for messages that the engine sends itself, such as a finished background task or a subagent reply. The recall searched for task ids and file paths, so it added noise and load on the memory server. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:hooks] [#4647]
 - Read the memories again in `llmenv memory list`, `diff`, and `prune`. ICM 0.11 answers the blank query that they sent with nothing, so all three saw an empty store. They now read one topic at a time and say which memories ICM did not return. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [fix:memory] [#4621]
 - Read the memories again in the consolidation at session end, which sent the same blank query and so never ran with ICM 0.11. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#post-session-consolidation). [fix:memory] [#4621]

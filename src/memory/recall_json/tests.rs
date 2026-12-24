@@ -251,3 +251,13 @@ fn a_weight_change_is_not_a_content_change_and_a_write_is() {
     now.updated_at = Some("2026-10-02T00:00:00Z".into());
     assert!(!now.same_content(&old));
 }
+
+/// icm 0.11.11 adds this block when the token budget leaves matches out. `read_topics` finds such a
+/// cut from the topic count (#3633), so the line must only not break the parse.
+#[test]
+fn parse_reads_a_reply_that_the_token_budget_cut() {
+    let reply = "[{\"id\":\"a\",\"topic\":\"t\",\"summary\":\"s\",\"importance\":\"low\"}]\n\
+                 Matching memories left out by max_tokens: 3.";
+    let ids: Vec<String> = parse(reply).unwrap().into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, ["a"]);
+}

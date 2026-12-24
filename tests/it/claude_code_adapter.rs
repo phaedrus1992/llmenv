@@ -1340,11 +1340,13 @@ fn two_bundles_merge_into_deterministic_settings_json() {
         .as_str()
         .expect("LLMENV_TMPDIR")
         .to_owned();
+    let state_root = shared_tmp.strip_suffix("/tmp").expect("a tmp folder");
     let stable = claude_hooks::redact_llmenv_program(
         &parsed_str
             .replace(&tmp_dir, "<CACHE_DIR>")
             // The quotes keep a program path under this folder unchanged.
-            .replace(&format!("\"{shared_tmp}\""), "\"<LLMENV_TMP>\""),
+            .replace(&format!("\"{shared_tmp}\""), "\"<LLMENV_TMP>\"")
+            .replace(&format!("\"{state_root}\""), "\"<LLMENV_STATE>\""),
     );
     let stable_parsed: serde_json::Value = serde_json::from_str(&stable).expect("re-parse");
     insta::assert_yaml_snapshot!(stable_parsed);
