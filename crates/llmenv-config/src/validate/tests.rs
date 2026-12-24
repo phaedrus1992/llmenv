@@ -3923,3 +3923,35 @@ proptest! {
         }
     }
 }
+
+fn validate_with_entry(marketplace: &str, source: &str, entry: &str) -> Result<(), ValidateError> {
+    let yaml = format!(
+        "marketplace:\n  - name: {marketplace}\n    source: {source}\nplugin-collection:\n  - name: \
+         c\n    when: [t]\n    plugins: [\"{entry}\"]\n"
+    );
+    let config: crate::Config = serde_yaml::from_str(&yaml).unwrap();
+    config.validate()
+}
+
+#[test]
+fn a_pin_is_refused_on_a_reserved_marketplace_and_on_a_local_folder() {
+    let git = "https://example.com/m.git";
+    assert!(validate_with_entry("m", git, "m:p@5").is_ok());
+    assert!(validate_with_entry("m", "/srv/m", "m:p").is_ok());
+    let official = "https://github.com/anthropics/claude-plugins-official";
+    for (name, source) in [("claude-plugins-official", official), ("m", "/srv/m")] {
+        let err = validate_with_entry(name, source, &format!("{name}:p@5")).unwrap_err();
+        assert!(
+            matches!(err, ValidateError::UnpinnablePlugin { .. }),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_pin_with_no_known_form_names_the_three_forms() {
+    let err = validate_with_entry("m", "https://example.com/m.git", "m:p@6.1").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("m:p@6.1"), "{text}");
+    assert!(text.contains("40 or 64"), "{text}");
+}

@@ -110,6 +110,56 @@ wired up for the active environment.
 You can also list plugins directly under `capabilities.plugins` (global) or in a
 bundle's `bundle.yaml` — they merge with collection-selected plugins.
 
+## Pin a plugin version
+
+(added in v3.16.0)
+
+A marketplace follows its default branch. To hold one plugin at a version while the rest of its
+marketplace moves, add a pin to its entry:
+
+```yaml
+plugin-collection:
+  - name: netbox
+    when: [me]
+    plugins:
+      - "applied-ai:nbl-dev@5"      # the newest 5.x.y release
+      - "applied-ai:nbl-qa@1.4.0"   # exactly 1.4.0
+      - "dev-commons:nbl-diag@0123456789abcdef0123456789abcdef01234567"  # one commit
+      - "applied-ai:ai-native-repo" # no pin
+```
+
+A version pin needs release tags of the form `<plugin>--v<version>` in the marketplace repository.
+A major pin takes the newest release with that major version, and never a pre-release.
+A commit pin takes the full commit id, and works without tags.
+
+Run `llmenv plugin-sync` after you add or change a pin.
+It fetches the pinned copy. Until then, llmenv does not load the plugin, and says why.
+It never loads the unpinned copy in place of a pinned one.
+
+`llmenv clean` removes a pinned copy that no session used for 30 days, or for
+`cache_retention_hours` when that is longer. One `plugin-sync` brings it back.
+
+Limits:
+
+- A marketplace of Anthropic, such as `claude-plugins-official`, takes no pin.
+- A local path marketplace takes no pin. Check out the version there.
+- A plugin that its marketplace takes from another repository takes no pin, because that
+  marketplace entry has its own `ref` and `sha`.
+- A marketplace that sets `metadata.pluginRoot` takes no pin.
+- Two collections that pin one plugin must use the same pin.
+
+## Version warnings
+
+(added in v3.16.0)
+
+`llmenv plugin-sync` records the `version` of each plugin's `plugin.json`.
+When a sync changes the major version of a plugin, it prints a warning after all other lines, and
+the next agent session gets the same warning one time. For a `0.x` version, a change of the minor
+number counts too. The warning does not change the exit code.
+
+For a plugin that takes a pin, the warning also gives the pin that holds the old version: the old
+major when a release tag for it exists (the exact version for `0.x`), and else the old commit.
+
 ## Where plugins materialize
 
 The Claude Code adapter renders selected plugins into `settings.json`:
@@ -132,6 +182,7 @@ marketplaces are skipped (they're read in place).
 ## Inspecting
 
 ```bash
+llmenv status plugins         # plugins with their version and pin (added in v3.16.0)
 llmenv status marketplaces    # marketplaces, marking those referenced by selected plugins
 llmenv status plugins         # plugins, marking those the active scope selects
 ```

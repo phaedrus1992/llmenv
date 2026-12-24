@@ -100,7 +100,9 @@ fn managed_trees(manifest: &MergedManifest, out: &Path) -> Vec<std::path::PathBu
     let marketplaces = manifest
         .marketplaces
         .iter()
-        .filter_map(|m| m.install_location.as_deref());
+        .flat_map(|m| [m.install_location.as_deref(), m.live_location.as_deref()])
+        // An assembled folder holds links into the live clone, so both need the rule.
+        .flatten();
     let payloads = manifest
         .plugins
         .iter()
@@ -180,6 +182,27 @@ mod tests {
     }
 
     #[test]
+    fn an_assembled_marketplace_gives_read_rules_for_both_folders() {
+        let mut manifest = MergedManifest::default();
+        manifest
+            .marketplaces
+            .push(crate::plugins::resolve::ResolvedMarketplace {
+                name: "m".to_owned(),
+                source: "https://example.com/m.git".to_owned(),
+                install_location: Some("/c/assembled/m".to_owned()),
+                head: None,
+                live_location: Some("/c/live/m".to_owned()),
+            });
+        let trees = managed_trees(&manifest, Path::new("/out"));
+        for tree in ["/c/assembled/m", "/c/live/m"] {
+            assert!(
+                trees.iter().any(|t| t == Path::new(tree)),
+                "{tree}: {trees:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_shell_script_gets_one_rule_by_absolute_path() {
         let out = Path::new("/cfg");
         let rules = script_rules(
@@ -248,6 +271,7 @@ mod tests {
                 source: "s".into(),
                 install_location: Some("/cache/marketplaces/m".into()),
                 head: None,
+                live_location: None,
             });
         manifest
             .plugins
@@ -257,6 +281,7 @@ mod tests {
                 collection: "c".into(),
                 install_path: Some("/cache/plugin-payloads/m/p".into()),
                 git_commit_sha: None,
+                pin: None,
             });
         let rules = allow_rules(&manifest, Path::new("/cfg"));
         assert_eq!(

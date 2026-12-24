@@ -1642,6 +1642,7 @@ fn materialize_writes_installed_plugins_json_for_external_plugins() {
             collection: "col".into(),
             install_path: Some(payload_dir.to_string_lossy().into_owned()),
             git_commit_sha: Some("deadbeef1234567890abcdef".into()),
+            pin: None,
         },
         ResolvedPlugin {
             marketplace: "my-market".into(),
@@ -1649,6 +1650,7 @@ fn materialize_writes_installed_plugins_json_for_external_plugins() {
             collection: "col".into(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         },
     ];
 

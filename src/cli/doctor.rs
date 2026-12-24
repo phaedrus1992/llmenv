@@ -1296,7 +1296,7 @@ pub(super) fn run_doctor(
 
         // Plugin orphans
         {
-            use crate::config::split_plugin_ref;
+            use crate::config::parse_plugin_ref;
 
             let mut referenceable: HashSet<&str> = HashSet::new();
             for c in &config.plugin_collection {
@@ -1312,7 +1312,7 @@ pub(super) fn run_doctor(
                     referenceable.extend(
                         c.plugins
                             .iter()
-                            .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m)),
+                            .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace)),
                     );
                 }
             }

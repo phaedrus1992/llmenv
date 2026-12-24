@@ -32,6 +32,7 @@ use shell_names::{completion_filename, detect_shell};
 use sync_cmd::run_sync;
 mod plugin_check;
 mod plugin_payloads;
+mod plugin_versions;
 mod post_materialize;
 use plugin_check::check_selected_plugins;
 use plugin_payloads::sync_plugin_payloads;
@@ -2067,6 +2068,7 @@ fn resolve_manifest_plugins(
     manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
     let refresh = refresh_marketplaces && config.cache.remote_sync;
     manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
+    plugin_payloads::put_pins_in_place(cache_root, manifest);
     Ok(())
 }
 
@@ -3435,7 +3437,10 @@ fn run_plugin_sync() -> anyhow::Result<()> {
     }
 
     let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
-    check_selected_plugins(&cache_root, &sync, &resolved.plugins)
+    let pins = plugin_versions::sync_pins(&cache_root, &sync, &resolved);
+    let checked = check_selected_plugins(&cache_root, &sync, &resolved.plugins);
+    plugin_versions::report_versions(&cache_root, &sync, &resolved);
+    checked.and(pins)
 }
 
 /// Select the plugins with the same host tags and resolver as the render path, and sync their
@@ -3834,6 +3839,7 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }];
         let kept = super::sync_plugin_payloads(cache.path(), plugins);
         assert!(
@@ -5027,6 +5033,7 @@ mod tests {
             source: String::new(),
             install_location: None,
             head: None,
+            live_location: None,
         }
     }
 
@@ -5365,6 +5372,7 @@ mod tests {
             source: src.to_string_lossy().into_owned(),
             install_location: None,
             head: None,
+            live_location: None,
         };
 
         let result = sync_marketplaces(&config, cache.path(), vec![rm], false);

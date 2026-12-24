@@ -37,7 +37,9 @@ pub(super) fn sweep_cache(
             };
             let orphans = prune_orphan_marketplaces(cache_dir, config, out.dry_run);
             out.report(" (marketplace clones)", &orphans);
-            report.failed.len() + credential_failures + orphans.failed.len()
+            let pins = crate::plugins::pins::sweep_pins(cache_dir, retention, out.dry_run);
+            out.report(" (plugin pins)", &pins);
+            report.failed.len() + credential_failures + orphans.failed.len() + pins.failed.len()
         }
         Err(e) => {
             eprintln!("{} GC failed: {e:#}", out.warn);

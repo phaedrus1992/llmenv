@@ -335,7 +335,7 @@ fn print_detail_rows(rows: &[(String, bool, bool, String)], use_color: bool) {
 }
 
 fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -349,14 +349,14 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
         .iter()
         .filter(|c| c.when.iter().any(|t| active.tags.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
     let referenceable: std::collections::HashSet<&str> = config
         .plugin_collection
         .iter()
         .filter(|c| c.when.iter().any(|t| emitted.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
 
     let mut rows: Vec<(String, bool, bool, String)> = config
@@ -378,7 +378,7 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
 }
 
 fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -387,13 +387,16 @@ fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
     let mut emitted = super::all_emitted_tags(&config);
     emitted.extend(active.tags.iter().cloned());
 
+    let cache_root = std::path::PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
     let mut rows: Vec<(String, bool, bool, String)> = Vec::new();
     for collection in &config.plugin_collection {
         let is_active = collection.when.iter().any(|t| active.tags.contains(t));
         let is_orphan = !collection.when.iter().any(|t| emitted.contains(t));
         for plugin in &collection.plugins {
-            let display = split_plugin_ref(plugin)
-                .map_or_else(|| plugin.clone(), |(m, p)| format!("{p}@{m}"));
+            let display = parse_plugin_ref(plugin).map_or_else(
+                |_| plugin.clone(),
+                |entry| super::plugin_versions::row_name(&config, &cache_root, &entry),
+            );
             rows.push((display, is_active, is_orphan, collection.name.clone()));
         }
     }

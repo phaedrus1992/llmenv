@@ -23,7 +23,8 @@ const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The notices for a `SessionStart` event: the MCP health line, the cache roots line, and the
-/// stale `state/tmp` hint. Each part is joined in the order above.
+/// stale `state/tmp` hint, then the `plugin-sync` warnings about a new major version.
+/// Each part is joined in that order.
 ///
 /// Returns a tuple of the notice string (if any) and the sub-phase timing data
 /// for this session start (#3011).
@@ -67,11 +68,24 @@ pub(super) fn session_start_notices(
     if config.cache.tmp_gc_hours().is_some() {
         phases.stale_hint = Some(t_stale.elapsed());
     }
-    let result = match (base, hint) {
-        (Some(b), Some(h)) => Some(format!("{b}\n{h}")),
-        (b, h) => b.or(h),
-    };
+    let notices: Vec<String> = [base, hint, major_version_notice()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let result = (!notices.is_empty()).then(|| notices.join("\n"));
     (result, phases)
+}
+
+/// Each warning of `plugin-sync` about a new major version that no session has had (#4483).
+fn major_version_notice() -> Option<String> {
+    crate::adapter::temp_dir::state_root()
+        .and_then(|dir| crate::plugins::versions::take_notice(&dir))
+        .unwrap_or_else(|e| {
+            Some(problem_notice(
+                &format!("the plugin version record is not usable: {e:#}"),
+                "run `llmenv plugin-sync`, which starts a bad record again",
+            ))
+        })
 }
 
 /// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or

@@ -1425,6 +1425,7 @@ mod tests {
                         collection: "c".into(),
                         install_path: None,
                         git_commit_sha: None,
+                        pin: None,
                     }],
                     vec![],
                 );
@@ -1443,6 +1444,7 @@ mod tests {
                     source: "https://example.com/x.git".into(),
                     install_location: None,
                     head: Some(head.into()),
+                    live_location: None,
                 };
                 let ha = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h1)])).unwrap();
                 let hb = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h2)])).unwrap();
