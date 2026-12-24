@@ -1,6 +1,6 @@
 //! Deny a tool call that writes under `/tmp` (#4045).
 //!
-//! `TMPDIR` points at `state/tmp`, and `llmenv clean` removes old entries there. Nothing cleans
+//! In an engine session `TMPDIR` points at `state/tmp`, and `llmenv clean` removes old entries there. Nothing cleans
 //! `/tmp`, so a scratch file written there stays for good. The guard reads only the call, so it
 //! needs no state.
 //!
@@ -116,7 +116,7 @@ fn shell_reason(input: Option<&serde_json::Value>) -> Option<String> {
 fn reason_for(found: &str) -> String {
     format!(
         "llmenv blocked this call, because it writes to {found}. \
-         Use \"$TMPDIR\" for scratch files. /tmp is not cleaned up."
+         Use \"$LLMENV_TMPDIR\" for scratch files. /tmp is not cleaned up."
     )
 }
 

@@ -668,15 +668,17 @@ jobs:
             if [[ "$1" -ne 1 ]]; then
               return 0
             fi
+            # During a merge HEAD is the target. After a merge the caller names the target ref.
+            local trusted="${2:-HEAD}"
             echo "  THIRD-PARTY-LICENSES.md, website/docs/third-party-licenses.md: regenerating"
             # The job holds the App token, so it runs only the target's copy of the generator,
-            # never one the source changed (#1532, #2171, #2177). HEAD is the target during a merge.
+            # never one the source changed (#1532, #2171, #2177).
             local target_gen
             target_gen=$(mktemp) || {
               echo "::error::attribution files: cannot create a temp file for the generator check" >&2
               return 1
             }
-            if ! git show HEAD:scripts/gen-attribution.sh > "$target_gen"; then
+            if ! git show "$trusted:scripts/gen-attribution.sh" > "$target_gen"; then
               rm -f "$target_gen"
               echo "::error::scripts/gen-attribution.sh: cannot read the target's copy" >&2
               return 1
@@ -697,6 +699,86 @@ jobs:
             fi
             git add -- THIRD-PARTY-LICENSES.md website/docs/third-party-licenses.md || {
               echo "::error::attribution files: git add failed" >&2
+              return 1
+            }
+          }
+
+          # cargo and npm read config from the tree, and that config can name a program to run.
+          # True when each such file in HEAD equals the copy of $1, the target ref.
+          tool_config_matches() {
+            local changed
+            changed="$(git diff --name-only "$1" HEAD -- .cargo rust-toolchain rust-toolchain.toml \
+              .npmrc website/.npmrc)" || {
+              echo "::error::cannot compare the tool config with the target" >&2
+              return 2
+            }
+            [[ -z "$changed" ]]
+          }
+
+          # A lockfile that merges with no conflict can still be stale (#4602).
+          # $1 is HEAD before the merge, $2 is the target ref that holds the trusted scripts.
+          # The fix is a new commit, because a fast-forward leaves no local commit to amend.
+          refresh_stale_lockfiles() {
+            local before="$1" trusted="$2" changed file cargo_touched=0 npm_touched=0 rc=0 why
+            changed="$(git diff --name-only "$before" HEAD)" || {
+              echo "::error::cannot list the files that the merge changed" >&2
+              return 1
+            }
+            while IFS= read -r file; do
+              case "$file" in
+                Cargo.lock | Cargo.toml | */Cargo.toml)
+                  cargo_touched=1
+                  ;;
+                website/package.json | website/package-lock.json)
+                  npm_touched=1
+                  ;;
+              esac
+            done <<< "$changed"
+            if [[ "$cargo_touched$npm_touched" == 00 ]]; then
+              return 0
+            fi
+            tool_config_matches "$trusted" || rc=$?
+            if [[ "$rc" -eq 1 ]]; then
+              # The checks on the pull request still find a stale lockfile.
+              echo "::warning::the cargo or npm config differs from the target, so no lockfile is refreshed here"
+              return 0
+            elif [[ "$rc" -ne 0 ]]; then
+              return 1
+            fi
+            if [[ "$cargo_touched" -eq 1 ]] \
+                && ! why="$(cargo metadata --locked --format-version 1 2>&1 >/dev/null)"; then
+              why="${why//$'\n'/ }"
+              echo "  Cargo.lock: the locked check failed, regenerating: ${why//::/  }"
+              if ! cargo update --workspace 2>&1 | sed -e 's/::/  /g'; then
+                echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
+                return 1
+              fi
+              if ! cargo metadata --locked --format-version 1 2>&1 >/dev/null | sed -e 's/::/  /g'; then
+                echo "::error::Cargo.lock: the locked check still fails after the update" >&2
+                return 1
+              fi
+              git add -- Cargo.lock || {
+                echo "::error::Cargo.lock: git add failed" >&2
+                return 1
+              }
+              regenerate_attribution 1 "$trusted" || return 1
+            fi
+            if [[ "$npm_touched" -eq 1 ]]; then
+              if ! (cd website && npm install --package-lock-only --ignore-scripts) 2>&1 \
+                  | sed -e 's/::/  /g'; then
+                echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
+                return 1
+              fi
+              git add -- website/package-lock.json || {
+                echo "::error::website/package-lock.json: git add failed" >&2
+                return 1
+              }
+            fi
+            if git diff --cached --quiet; then
+              return 0
+            fi
+            git commit -q -m "chore(merge): refresh lockfiles after the merge" || {
+              echo "::error::cannot commit the regenerated lockfiles" >&2
               return 1
             }
           }
@@ -1037,6 +1119,7 @@ jobs:
             # kept only to name the cause when git refuses the merge before it
             # starts one (no MERGE_HEAD, e.g. unrelated histories), and it is
             # sanitized before it is printed (#2271).
+            PRE_MERGE=$(git rev-parse HEAD)
             if ! MERGE_ERR=$(git merge --no-commit --no-ff "$SOURCE_REF" 2>&1 >/dev/null); then
               if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
                 MERGE_ERR_SAFE="${MERGE_ERR//$'\n'/ }"
@@ -1078,6 +1161,12 @@ jobs:
                 HALTED="merge failed at $TARGET"
                 break
               fi
+            fi
+
+            if ! refresh_stale_lockfiles "$PRE_MERGE" "origin/$TARGET"; then
+              echo "::endgroup::"
+              HALTED="stale lockfile at $TARGET"
+              break
             fi
 
             # Same set -e hazard as FETCH_RC above — a bare command's exit
@@ -1200,6 +1289,7 @@ jobs:
                 fi
               fi
               if [[ "$BRANCH_CURRENT" -eq 0 ]]; then
+                PRE_MERGE=$(git rev-parse HEAD)
                 if ! MERGE_ERR=$(git merge --no-edit "$SOURCE_REF" 2>&1 >/dev/null); then
                   if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
                     MERGE_ERR_SAFE="${MERGE_ERR//$'\n'/ }"
@@ -1223,6 +1313,11 @@ jobs:
                     HALTED="conflict updating existing $MERGE_BRANCH"
                     break
                   fi
+                fi
+                if ! refresh_stale_lockfiles "$PRE_MERGE" "origin/$TARGET"; then
+                  echo "::endgroup::"
+                  HALTED="stale lockfile updating $MERGE_BRANCH"
+                  break
                 fi
                 MERGE_SHA=$(git rev-parse HEAD)
                 if ! push_with_app_token origin "$MERGE_BRANCH" ${RESET_LEASE:+"$RESET_LEASE"}; then

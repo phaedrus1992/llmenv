@@ -2,6 +2,7 @@
 
 use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::env_vars::{validate_var_name, validate_var_value};
 use super::{firing_bundles, marker_disabled_bundle_names};
@@ -104,6 +105,55 @@ pub(super) fn select_firing<'a>(
     };
     let firing = firing_bundles(&config.bundle, &filtered, tag);
     (firing, filtered)
+}
+
+/// Adds `LLMENV_TMPDIR`, one temp folder for every engine (#4260), and returns that folder.
+///
+/// # Errors
+/// The state folder cannot be found.
+pub(super) fn add_shared_tmp(vars: &mut BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
+    let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
+    // A folder problem must not cost the shell every other variable.
+    let value = match crate::adapter::temp_dir::create(&shared_tmp) {
+        Ok(dir) => dir,
+        Err(e) => {
+            crate::agent_notice::record_logged(format!(
+                "llmenv: LLMENV_TMPDIR is empty, because its folder is not usable ({e:#}). \
+                 Fix: check the owner and the mode of the state folder."
+            ));
+            // Empty, not absent: the shell hook would else export again on every prompt.
+            String::new()
+        }
+    };
+    vars.insert(crate::adapter::temp_dir::SHARED_VAR.to_owned(), value);
+    Ok(shared_tmp)
+}
+
+/// Prints `unset` for the temp values that an earlier llmenv exported (#4260). A shell of an engine
+/// has them on purpose, so it keeps them.
+pub(super) fn print_stale_unsets(
+    vars: &BTreeMap<String, String>,
+    shared_tmp: &Path,
+    cache_dir_root: &Path,
+) {
+    let in_engine = [
+        crate::adapter::temp_dir::ENGINE_MARKER,
+        "CLAUDECODE",
+        "OPENCODE_TERMINAL",
+    ]
+    .iter()
+    .any(|marker| std::env::var_os(marker).is_some());
+    if in_engine {
+        return;
+    }
+    let stale = crate::adapter::temp_dir::stale_shell_vars(
+        |name| std::env::var_os(name),
+        shared_tmp,
+        cache_dir_root,
+    );
+    for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
+        println!("unset {name}");
+    }
 }
 
 #[cfg(test)]

@@ -13,15 +13,21 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
-use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
-use crate::hook_run::job_lock;
+use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
 use crate::session_log::event::SessionLogEvent;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
+mod corrupt;
+mod manual;
+mod pending;
+mod run;
 mod settle;
+pub(crate) use manual::run_on_demand;
+use pending::pending_counted;
+use run::{Drained, drain_reporting};
 use settle::{Settled, settle_failure};
 
 /// The lock file name that gives one drainer at a time, under the state folder.
@@ -161,72 +167,16 @@ fn drain_with(
     record: &mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
     pause: &mut dyn FnMut(),
 ) -> Result<usize, Failure> {
-    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-    // The jobs that this run removes give one notice when it ends, not one for each job (#4197).
-    let mut dropped = checkpoint::DroppedJobs::new();
-    let mut recorded = 0;
-    while recorded < max {
-        // List again on each turn: an event that arrives while the drain runs is sent out by
-        // this run, not left for the next one.
-        let Some((path, checkpoint)) = pending_records(state_dir)
-            .map_err(state_failure)?
-            .into_iter()
-            .find(|(path, _)| !seen.contains(path))
-        else {
-            break;
-        };
-        seen.insert(path.clone());
-        if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
-            dropped.drop_job(&path, &checkpoint, &reason);
-            continue;
-        }
-        // A record child of this checkpoint can run now. It holds the same lock, so this drain
-        // leaves the job to it (#4231).
-        let Some(held) =
-            job_lock::take_unfinished(&path, JobKind::SessionLogRecord).map_err(state_failure)?
-        else {
-            continue;
-        };
-        let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
-            Ok(payload) => payload,
-            Err(e) => {
-                // A payload that does not parse cannot succeed on a retry. It is named and
-                // removed, so it does not block the queue behind it.
-                // The parse error can quote the queued text, so the reason is fixed and the error
-                // goes to the log (#3507).
-                tracing::error!(error = %e, "a queued record has a payload that cannot be read");
-                dropped.drop_failed_job(&path, &checkpoint, "its payload cannot be read");
-                drop(held);
-                job_lock::remove_if_finished(&path);
-                continue;
-            }
-        };
-        if let Err(failure) = record(&checkpoint, payload) {
-            match settle_failure(&path, &checkpoint, failure, &mut dropped)? {
-                Settled::Dropped => {
-                    drop(held);
-                    job_lock::remove_if_finished(&path);
-                    continue;
-                }
-                Settled::Quiet => break,
-            }
-        }
-        if let Err(e) = checkpoint::complete(&path) {
-            // The record is safe. The job file stays, and the request id stops a second record.
-            crate::agent_notice::record_fixed_with_cause(
-                &format!("{JOB_FILE_STUCK_NOTICE} The file is {}.", path.display()),
-                &e,
-            );
-            continue;
-        }
-        drop(held);
-        job_lock::remove_if_finished(&path);
-        recorded += 1;
-        if recorded < max {
-            pause();
-        }
-    }
-    Ok(recorded)
+    drain_reporting(state_dir, max, record, pause, &mut |_recorded| {})
+        .map(|drained| drained.recorded)
+        .map_err(|stopped| stopped.failure)
+}
+
+/// A drain that ended on a failure, with what it did before the failure. The counts sit in a box,
+/// so the `Err` of a drain result stays small.
+struct Stopped {
+    done: Box<Drained>,
+    failure: Failure,
 }
 
 /// The notice for a drain lock that cannot be checked (#4233). The cause is in the log only.
@@ -244,111 +194,6 @@ const DRAIN_SPAWN_NOTICE: &str = "llmenv: the transcript queue drain did not sta
 const JOB_FILE_STUCK_NOTICE: &str = "llmenv: a queued session log record was written, but its job \
      file cannot be removed. The duplicate check stops a second record. Fix: run `llmenv doctor` \
      to check the state folder. The cause is in the llmenv log.";
-
-/// The pending transcript records, in the order they happened. A corrupt job file is removed with
-/// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.
-/// A queue folder that cannot be read is an error, because "no jobs" there would read as success.
-fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
-    let dir = checkpoint::dir_path(state_dir);
-    let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();
-    // One notice for each outcome of the pass, not one for each corrupt file (#4226).
-    let mut corrupt = CorruptJobs::new();
-    for entry in checkpoint::list(state_dir) {
-        match entry {
-            Entry::Ready(path, checkpoint) => {
-                if checkpoint.kind == JobKind::SessionLogRecord {
-                    jobs.push((event_millis(&checkpoint), path, checkpoint));
-                }
-            }
-            Entry::Unreadable(path, reason) if path == dir => {
-                return Err(anyhow::anyhow!(
-                    "cannot read the transcript queue {}: {reason}",
-                    dir.display()
-                ));
-            }
-            Entry::Unreadable(path, reason) => corrupt.drop_file(&path, &reason),
-        }
-    }
-    // A record whose time cannot be read sorts last. It is still recorded, and the file order
-    // keeps it stable between two runs.
-    jobs.sort_by(|a, b| {
-        a.0.unwrap_or(i128::MAX)
-            .cmp(&b.0.unwrap_or(i128::MAX))
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    Ok(jobs
-        .into_iter()
-        .map(|(_, path, checkpoint)| (path, checkpoint))
-        .collect())
-}
-
-/// The one notice for the queued job files that were removed because they cannot be read (#4226).
-/// The example is a path, because the notice spools to another project (#3507).
-fn corrupt_removed_notice(count: usize, example: &str) -> String {
-    let (records, are) = if count == 1 {
-        ("record", "is")
-    } else {
-        ("records", "are")
-    };
-    format!(
-        "llmenv: removed {count} queued session log {records} that cannot be read, so the \
-         {records} {are} lost. The first is {example}, and the llmenv log lists each one. Fix: run \
-         `llmenv doctor` to check the state folder."
-    )
-}
-
-/// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
-fn corrupt_stuck_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
-    format!(
-        "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
-         The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
-         check the state folder."
-    )
-}
-
-/// The job files of one pass that cannot be read. Each outcome gives one notice when the value is
-/// dropped, with the count and the first path. The log keeps each file with its cause.
-struct CorruptJobs {
-    removed: crate::agent_notice::Batch,
-    stuck: crate::agent_notice::Batch,
-}
-
-impl CorruptJobs {
-    fn new() -> Self {
-        Self {
-            removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
-            stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
-        }
-    }
-
-    /// Remove a job file that cannot be read, and count it. Its record is lost.
-    fn drop_file(&mut self, path: &Path, reason: &str) {
-        let example = path.display().to_string();
-        match checkpoint::complete(path) {
-            Ok(()) => self.removed.add(
-                format!("removed the queued session log record {example}: {reason}"),
-                example,
-            ),
-            Err(e) => self.stuck.add(
-                format!("the queued session log record {example} cannot be read ({reason}) and its job file cannot be removed: {e:#}"),
-                example,
-            ),
-        }
-    }
-}
-
-/// The event time in the checkpoint, in milliseconds, or `None` when it cannot be read.
-fn event_millis(checkpoint: &Checkpoint) -> Option<i128> {
-    checkpoint
-        .inputs
-        .get("event")?
-        .get("ts")?
-        .as_str()?
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(|ts| i128::from(ts.as_millisecond()))
-}
 
 /// Records one queued job with the memory backend of the job's own project.
 struct Recorder {
@@ -422,6 +267,9 @@ fn enter(checkpoint: &Checkpoint) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(cwd))
 }
 
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod test_support;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;
