@@ -155,6 +155,10 @@ adapter:
     )
 }
 
+/// The folders of the system tools, such as `git`. No llmenv companion program is in them.
+#[cfg(unix)]
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
 /// Build a `Command` for `llmenv hook-run <event>` pointed at the temp config
 /// dir, with HOME-derived state redirected so the test never touches real config.
 fn hook_cmd(config_dir: &std::path::Path, config_path: &std::path::Path, event: &str) -> Command {
@@ -162,6 +166,10 @@ fn hook_cmd(config_dir: &std::path::Path, config_path: &std::path::Path, event: 
     cmd.env("LLMENV_CONFIG", config_path)
         .arg("hook-run")
         .arg(event);
+    // A real `codebase-memory-mcp` on PATH starts a detached indexer that outlives the test and
+    // can hold the output pipe of another test (#4019).
+    #[cfg(unix)]
+    cmd.env("PATH", SYSTEM_PATH);
     cmd
 }
 

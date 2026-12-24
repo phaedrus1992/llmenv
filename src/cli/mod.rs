@@ -5,7 +5,6 @@ pub(crate) use crate::bundle_select::{
     build_bundle_refs, firing_bundles, marker_disabled_bundle_names, marker_enabled_bundle_names,
 };
 use crate::config::{Bundle, Config};
-use crate::git;
 pub(crate) use crate::materialize::build_manifest;
 use crate::merge::MergedManifest;
 use crate::paths;
@@ -326,7 +325,7 @@ enum Command {
         #[arg(long, default_value = "claude_code")]
         engine: String,
     },
-    /// Deny a tool call that writes under /tmp, and name `$TMPDIR` as the fix (#4045).
+    /// Deny a tool call that writes under /tmp, and name `$LLMENV_TMPDIR` as the fix (#4045).
     ///
     /// Invoked by the auto-registered PreToolUse hook. Reads the tool call from stdin and
     /// prints a deny envelope, or nothing to let the call run. Exits 0 in every case.
@@ -453,6 +452,14 @@ enum Command {
     /// Remove stale cache folders, old state/tmp entries, old session-log rotations, and old
     /// codebase-memory indexes
     Clean(clean::CleanArgs),
+    /// Record the queued session-log events into ICM now, and report progress
+    ///
+    /// Works through the whole queue in event order, and waits 200 ms after each record. Stops when
+    /// a record fails, and exits with an error. A record on its third failure is removed with a
+    /// notice, and the drain goes on. Exits with an error when records stay queued,
+    /// records are lost or removed with no write, job files cannot be read or removed, or the
+    /// queue cannot be counted. Exits at once, with 0, when another drain holds the lock.
+    Drain,
     /// Show the real prompt prefill of a Claude Code session from its transcript
     Prefill(prefill::PrefillArgs),
     /// List the calls that prompted or were refused, with a proposed rule for each
@@ -929,29 +936,6 @@ pub fn run() -> anyhow::Result<()> {
     dispatch::dispatch(cli.command, use_color, cli.color.to_mode())
 }
 
-fn check_git_remote(dir: &Path) -> anyhow::Result<String> {
-    let output = git::secure_git()
-        .args(["config", "--get", "remote.origin.url"])
-        .current_dir(dir)
-        .output()
-        .context("failed to get git remote")?;
-
-    if !output.status.success() {
-        // `git config --get` exits 1 when the key is unset. Any other exit is a git failure, and
-        // it must not read as "no remote" (#2710).
-        if output.status.code() == Some(1) {
-            anyhow::bail!("no remote configured");
-        }
-        anyhow::bail!(
-            "git could not read the remote: {}",
-            git::git_failure_detail(&output.stderr, &output.stdout, output.status)
-        );
-    }
-
-    let remote = String::from_utf8(output.stdout)?.trim().to_string();
-    Ok(remote)
-}
-
 /// Case-insensitive check: true if any item in `list` matches `target` ignoring case.
 ///
 /// # Note
@@ -1178,6 +1162,8 @@ pub(crate) struct ResolvedEnv {
     /// Names of the bundles that fired, for `export --explain`'s
     /// `# source: adapter (bundles: ...)` annotation.
     firing_bundle_names: Vec<String>,
+    /// The shared temp folder and the cache root, for the `unset` lines of `export`.
+    temp_dirs: (PathBuf, PathBuf),
     /// Phase boundaries for the `export` trace marker (#3009).
     marks: ExportMarks,
 }
@@ -1455,6 +1441,8 @@ pub(crate) fn resolve_env(
     // Auto-prune: TTL-based memory retention pass after materialization (#270)
     crate::memory::auto_prune::auto_prune_if_enabled(&config, &config_dir, &use_active);
 
+    let shared_tmp = export_print::add_shared_tmp(&mut vars)?;
+
     // Validate every variable before returning any of them — a failure here
     // must produce zero output, not the partial output the old inline
     // per-print validation could leave behind.
@@ -1466,6 +1454,7 @@ pub(crate) fn resolve_env(
     Ok(ResolvedEnv {
         vars,
         firing_bundle_names: bundles_for_icm,
+        temp_dirs: (shared_tmp, cache_dir_root),
         marks: ExportMarks {
             t0,
             config: t_config,
@@ -1488,6 +1477,8 @@ fn run_export(
     let bundle_list = resolved.firing_bundle_names.join(", ");
     let marks = resolved.marks;
     export_print::print_exports(&resolved.vars, explain.then_some(bundle_list.as_str()))?;
+    let (shared_tmp, cache_dir_root) = &resolved.temp_dirs;
+    export_print::print_stale_unsets(&resolved.vars, shared_tmp, cache_dir_root);
     crate::export_trace::emit_phase_trace(
         "export",
         marks.t0,
@@ -2710,9 +2701,10 @@ fn emit_hook_guards() {
     // parent's config/tags/cache path and never re-exported. A recorded
     // project root that no longer contains `$PWD` means the environment is
     // stale; no recorded root at all (no project scope was active) has
-    // nothing to compare, so it stays on the fast path.
+    // nothing to compare, so it stays on the fast path. A shell with no `$LLMENV_TMPDIR` comes
+    // from an earlier llmenv, so it exports one time and gets its temp variables unset (#4260).
     println!(
-        "  [[ -n \"$LLMENV_STATE_DIR\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
+        "  [[ -n \"$LLMENV_STATE_DIR\" && -n \"${{LLMENV_TMPDIR+x}}\" && ( -z \"$LLMENV_PROJECT_ROOT\" || \"$PWD\"/ == \"$LLMENV_PROJECT_ROOT\"/* ) ]] && return"
     );
 }
 

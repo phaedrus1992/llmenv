@@ -202,6 +202,7 @@ fn record_command(exe: std::path::PathBuf, checkpoint: Option<&std::path::Path>)
     if let Some(path) = checkpoint {
         cmd.arg("--checkpoint").arg(path);
     }
+    crate::hook_run::checkpoint::state_folder::pin(&mut cmd);
     cmd
 }
 
@@ -216,6 +217,16 @@ pub(crate) fn dispatch(session_id: &str, ev: &SessionLogEvent, queue: bool) {
     let _detached_child = spawn_record(session_id, ev);
 }
 
+/// The `llmenv session-log-drain` child, before its stderr log and process group are set.
+fn drain_command(exe: std::path::PathBuf) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.arg("session-log-drain")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    crate::hook_run::checkpoint::state_folder::pin(&mut cmd);
+    cmd
+}
+
 /// Start the detached drainer of the transcript queue. It records every pending job, paced, and
 /// exits when the queue is empty. The drainer keeps the queue's lock, so a second drainer exits at
 /// once.
@@ -226,10 +237,7 @@ pub(crate) fn spawn_drainer() -> anyhow::Result<Child> {
     // Spawns this same binary as a detached child. The path is this process's own image, not input.
     // nosemgrep: rust.lang.security.current-exe.current-exe
     let exe = std::env::current_exe().context("llmenv cannot find its own program")?;
-    let mut cmd = Command::new(exe);
-    cmd.arg("session-log-drain")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
+    let mut cmd = drain_command(exe);
     crate::session_log::detached_log::redirect_stderr_to_detached_log(
         &mut cmd,
         crate::session_log::detached_log::detached_child_log_path,
@@ -498,3 +506,6 @@ mod tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod outage_tests;
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "test code")]
+mod state_folder_tests;

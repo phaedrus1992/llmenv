@@ -100,10 +100,13 @@ pub(super) fn write(
     pre_tools: &[&str],
     mcp_servers: &[&str],
     lifecycle: &[LifecycleHook],
+    bundle_env: &std::collections::BTreeMap<String, String>,
 ) -> anyhow::Result<Vec<PathBuf>> {
     use anyhow::Context as _;
 
-    let table = hook_table(hooks, pre_tools, mcp_servers, lifecycle)?;
+    let mut table = hook_table(hooks, pre_tools, mcp_servers, lifecycle)?;
+    // The plugin sets the temp variables, so a value of a bundle must reach it (#4260).
+    table["env"] = serde_json::json!(crate::adapter::temp_dir::bundle_temp_vars(bundle_env));
     let plugin_dir = out.join("plugin");
     std::fs::create_dir_all(&plugin_dir)
         .with_context(|| format!("creating {}", plugin_dir.display()))?;

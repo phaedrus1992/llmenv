@@ -3,7 +3,7 @@
 
 use crate::support::isolated_llmenv_cmd;
 
-const RULE: &str = "Use \\\"$TMPDIR\\\" for scratch files. /tmp is not cleaned up.";
+const RULE: &str = "Use \\\"$LLMENV_TMPDIR\\\" for scratch files. /tmp is not cleaned up.";
 
 fn run(payload: &str) -> (bool, String, String) {
     run_for("claude_code", payload)

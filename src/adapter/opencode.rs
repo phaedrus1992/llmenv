@@ -276,21 +276,17 @@ impl AgentAdapter for OpencodeAdapter {
     fn env_vars(
         &self,
         cache_dir: &Path,
-        state_dir: &Path,
+        _state_dir: &Path,
     ) -> anyhow::Result<Vec<(String, String)>> {
         let dir = cache_dir.to_str().ok_or_else(|| {
             anyhow::anyhow!("cache_dir is not valid UTF-8: {}", cache_dir.display())
         })?;
-        let (_, temp_vars) = crate::adapter::temp_dir::temp_dir_vars(state_dir)?;
         // opencode 2.x also loads the skills in `~/.claude` and a project `.claude` folder on
         // every session, outside llmenv's scope rules. This variable turns those roots off (#2843).
         Ok(vec![
             ("OPENCODE_CONFIG_DIR".into(), dir.to_owned()),
             ("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()),
-        ]
-        .into_iter()
-        .chain(temp_vars)
-        .collect())
+        ])
     }
 
     fn config_dir_mount(&self) -> Option<super::ConfigDirMount> {
@@ -782,6 +778,7 @@ impl AgentAdapter for OpencodeAdapter {
             &pre_tools,
             &mcp_servers,
             &lifecycle,
+            &manifest.capabilities.env,
         )?);
 
         // 12. Bundle-level commands/agents from manifest.files

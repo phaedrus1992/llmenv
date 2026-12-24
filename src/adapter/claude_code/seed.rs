@@ -55,7 +55,23 @@ pub(crate) fn apply_seeded_settings(
     let mut changed = false;
     for (k, v) in seeded {
         // Never add llmenv-owned keys — reconcile_settings owns those.
-        if !LLMENV_OWNED_SETTINGS_KEYS.contains(&k.as_str()) && !obj.contains_key(k) {
+        if LLMENV_OWNED_SETTINGS_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        // The render always writes `env`, so a seeded `env` merges name by name (#4260).
+        if k == "env"
+            && let (Some(on_disk), Some(seed)) = (
+                obj.get_mut(k).and_then(serde_json::Value::as_object_mut),
+                v.as_object(),
+            )
+        {
+            for (name, value) in seed {
+                if !on_disk.contains_key(name) {
+                    on_disk.insert(name.clone(), value.clone());
+                    changed = true;
+                }
+            }
+        } else if !obj.contains_key(k) {
             obj.insert(k.clone(), v.clone());
             changed = true;
         }
@@ -389,5 +405,24 @@ mod status_line_tests {
         seed_status_line(out.path()).expect("seed");
 
         assert_eq!(seeded_command(out.path()), "my-bar --wide");
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod env_seed_tests {
+    use super::apply_seeded_settings;
+    use serde_json::json;
+
+    #[test]
+    fn a_seeded_env_adds_the_names_that_the_render_did_not_write() {
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("settings.json");
+        std::fs::write(&path, r#"{"env":{"TMPDIR":"/llmenv"}}"#).unwrap();
+        let seeded = json!({"env": {"TMPDIR": "/seed", "MINE": "1"}});
+        apply_seeded_settings(out.path(), seeded.as_object().unwrap()).unwrap();
+        let got: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(got, json!({"env": {"TMPDIR": "/llmenv", "MINE": "1"}}));
     }
 }

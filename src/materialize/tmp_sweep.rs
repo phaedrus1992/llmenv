@@ -1,6 +1,6 @@
 //! Age sweep of the state temp folder, `state/tmp` (#2814).
 //!
-//! `TMPDIR` points at this folder, so every tool that honors it writes here. Nothing else
+//! `TMPDIR` of an engine session points at this folder, so each tool there writes here. Nothing else
 //! removes what those tools leave behind. An entry is removed when its newest mtime is older
 //! than the retention, and no process holds a path inside it open.
 
