@@ -42,8 +42,9 @@ pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
     Ok(resolve_root()?.0)
 }
 
-/// [`state_root`], and whether to record the result in [`ROOT_VAR`]. A recorded value that is not
-/// accepted now stays in the shell, because its folder can come back, such as with a volume.
+/// [`state_root`], and whether to record the result in [`ROOT_VAR`]. A recorded folder that is not
+/// accepted now stays in the shell, because it can come back, such as with a volume. A value that
+/// can never be accepted is replaced.
 fn resolve_root() -> anyhow::Result<(PathBuf, bool)> {
     let state = crate::paths::state_dir()?;
     if !is_engine_state(&state) {
@@ -64,7 +65,8 @@ fn resolve_root() -> anyhow::Result<(PathBuf, bool)> {
                  state folder.",
                 recorded.display()
             ));
-            Ok((crate::paths::default_state_dir()?, false))
+            let never = !recorded.is_absolute() || is_engine_state(&recorded);
+            Ok((crate::paths::default_state_dir()?, never))
         }
     }
 }
@@ -159,7 +161,8 @@ pub(crate) fn engine_env(bundle_env: &BTreeMap<String, String>) -> BTreeMap<Stri
     env
 }
 
-/// Adds [`ROOT_VAR`] to `vars` and marks that folder.
+/// Adds [`ROOT_VAR`] to `vars` and marks that folder. A recorded folder that is not accepted now
+/// stays as it is, and a folder name that is not UTF-8 is not recorded.
 pub(crate) fn record_root(vars: &mut BTreeMap<String, String>) {
     // A state folder that cannot be found has no temp folder either, which is reported there.
     let Ok((root, true)) = resolve_root() else {

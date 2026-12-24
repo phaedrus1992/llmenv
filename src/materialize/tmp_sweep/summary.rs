@@ -7,6 +7,7 @@ use crate::materialize::dir_size::{DirSize, dir_size};
 use crate::materialize::expiry::AgeRule;
 
 use super::StaleSummary;
+use super::remove::is_link;
 use super::walk::scan;
 
 /// Count and size the entries that [`sweep`](super::sweep) would remove, without removing any.
@@ -45,6 +46,15 @@ pub fn stale_summary_in(
     in_use: &[PathBuf],
     now: std::time::SystemTime,
 ) -> anyhow::Result<StaleSummary> {
+    // The sweep removes nothing behind a link, so there is nothing to count.
+    if is_link(tmp_root) {
+        return Ok(StaleSummary {
+            count: 0,
+            bytes: 0,
+            bytes_partial: false,
+            unreadable: 0,
+        });
+    }
     let scan = scan(tmp_root, rule, in_use, now, Heal::Report)?;
     // A stale entry whose size cannot be read is counted as unreadable, and the other entries
     // keep their sizes, so one bad folder does not hide the whole summary (#3277).

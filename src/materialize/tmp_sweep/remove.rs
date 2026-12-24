@@ -8,6 +8,14 @@ use crate::materialize::expiry::AgeRule;
 
 use super::walk::scan;
 
+/// Whether `tmp_root` is a link. llmenv does not make a temp folder through a link, so the
+/// files behind one belong to another folder.
+pub(super) fn is_link(tmp_root: &Path) -> bool {
+    tmp_root
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_symlink())
+}
+
 /// Remove the entries of `tmp_root` that the rule expires and that are not in use.
 ///
 /// `in_use` lists paths that a process holds open. An entry that contains one of them is kept,
@@ -28,10 +36,7 @@ pub fn sweep(
     dry_run: bool,
     now: std::time::SystemTime,
 ) -> anyhow::Result<GcReport> {
-    if tmp_root
-        .symlink_metadata()
-        .is_ok_and(|meta| meta.is_symlink())
-    {
+    if is_link(tmp_root) {
         let mut report = GcReport::new(dry_run);
         report.failed.insert(
             tmp_root.to_path_buf(),

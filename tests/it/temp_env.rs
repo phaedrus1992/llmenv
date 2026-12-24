@@ -335,6 +335,24 @@ fn clean_does_not_sweep_a_temp_folder_that_is_a_link() {
     assert!(entry.exists(), "clean deleted a file behind a link");
 }
 
+/// #4667: a relative value can never be accepted, so it does not stay in the shell.
+#[test]
+fn export_replaces_a_recorded_value_that_can_never_be_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = dir.path().join(".cache/llmenv/claude-code/state");
+    let out = llmenv(
+        dir.path(),
+        &["export"],
+        &[
+            ("LLMENV_STATE_DIR", engine.to_str().unwrap()),
+            ("LLMENV_STATE_ROOT", "rel"),
+        ],
+    );
+    let root = dir.path().join(".local/state/llmenv");
+    let line = format!("export LLMENV_STATE_ROOT='{}'", root.display());
+    assert!(out.lines().any(|l| l == line), "{out}");
+}
+
 /// A temp folder that cannot be used costs the shell only that variable.
 #[test]
 fn export_prints_the_other_variables_when_the_temp_folder_is_not_usable() {
