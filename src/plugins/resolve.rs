@@ -35,6 +35,16 @@ pub struct ResolvedPlugin {
     pub pin: Option<Pin>,
 }
 
+impl ResolvedPlugins {
+    /// The configured source of a marketplace, or an empty text when it is not selected.
+    pub(crate) fn source_of(&self, marketplace: &str) -> &str {
+        self.marketplaces
+            .iter()
+            .find(|m| m.name == marketplace)
+            .map_or("", |m| m.source.as_str())
+    }
+}
+
 /// A marketplace referenced by at least one selected plugin, ready to render
 /// into an adapter's marketplace registry.
 ///
@@ -322,6 +332,17 @@ mod tests {
             plugin_collection: collections,
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn the_source_of_a_selected_marketplace_is_its_configured_one() {
+        let config = config_with(
+            vec![mkt("a"), mkt("b")],
+            vec![collection("c", &["t"], &["a:p", "b:q"])],
+        );
+        let resolved = resolve_plugins(&config, &tags(&["t"])).unwrap();
+        assert_eq!(resolved.source_of("b"), "https://github.com/example/b");
+        assert_eq!(resolved.source_of("none"), "");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::sweep::stamp;
 use super::{clone_path, read_record, record_path};
 use crate::plugins::resolve::{ResolvedMarketplace, ResolvedPlugin};
 
-/// The cause of a dropped plugin, with its fix.
+/// The cause of a dropped plugin. The notice adds the fix.
 const NOT_SYNCED: &str = "its pinned version is not synced";
 
 /// Puts the pinned copy of each pinned plugin in place: the marketplace gets an assembled folder,

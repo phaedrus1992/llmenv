@@ -157,8 +157,8 @@ When a sync changes the major version of a plugin, it prints a warning after all
 the next agent session gets the same warning one time. For a `0.x` version, a change of the minor
 number counts too. The warning does not change the exit code.
 
-For each plugin, the warning also gives the pin that holds the old version: the old major when a
-release tag for it exists, and else the old commit.
+For a plugin that takes a pin, the warning also gives the pin that holds the old version: the old
+major when a release tag for it exists (the exact version for `0.x`), and else the old commit.
 
 ## Where plugins materialize
 

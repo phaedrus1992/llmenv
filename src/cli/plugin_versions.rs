@@ -31,8 +31,8 @@ pub(super) fn report_versions(
             seen
         })
         .collect();
-    if let Err(e) = warn_crossed(cache_root, resolved, &seen) {
-        eprintln!("warning: the plugin versions are not recorded: {e:#}");
+    if let Err(e) = warn_crossed(cache_root, sync, resolved, &seen) {
+        eprintln!("warning: cannot keep the plugin versions or their warning: {e:#}");
     }
 }
 
@@ -59,6 +59,7 @@ fn seen_of(cache_root: &Path, sync: &MarketplaceSync, p: &ResolvedPlugin) -> Opt
 
 fn warn_crossed(
     cache_root: &Path,
+    sync: &MarketplaceSync,
     resolved: &ResolvedPlugins,
     seen: &[Seen],
 ) -> anyhow::Result<()> {
@@ -67,27 +68,29 @@ fn warn_crossed(
     if crossed.is_empty() {
         return Ok(());
     }
+    let short = versions::warning_text(&crossed, &[]);
     let mut pins = PinSync::new(cache_root);
     let holds: Vec<Option<String>> = crossed
         .iter()
         .map(|c| {
             let p = resolved.plugins.iter().find(|p| entry_text(p) == c.key)?;
-            let source = source_of(resolved, &p.marketplace);
-            pins.pin_for(&p.marketplace, source, &p.plugin, &c.old)
-                .or_else(|| c.old_commit.clone())
+            let live = sync.locations.get(&p.marketplace)?;
+            let market = (
+                p.marketplace.as_str(),
+                resolved.source_of(&p.marketplace),
+                live,
+            );
+            pins.pin_for(
+                (market.0, market.1, market.2),
+                &p.plugin,
+                &c.old,
+                c.old_commit.as_deref(),
+            )
         })
         .collect();
     let warning = versions::warning_text(&crossed, &holds);
     eprintln!("{warning}");
-    versions::keep_notice(&state, &warning)
-}
-
-fn source_of<'a>(resolved: &'a ResolvedPlugins, marketplace: &str) -> &'a str {
-    resolved
-        .marketplaces
-        .iter()
-        .find(|m| m.name == marketplace)
-        .map_or("", |m| m.source.as_str())
+    versions::amend_notice(&state, &short, &warning)
 }
 
 /// Syncs each pinned plugin, and prints one line for each. A pin that fails keeps its old record
@@ -108,7 +111,7 @@ pub(super) fn sync_pins(
             continue;
         }
         let name = format!("{}@{}", p.plugin, p.marketplace);
-        let source = source_of(resolved, &p.marketplace);
+        let source = resolved.source_of(&p.marketplace);
         let live = sync.locations.get(&p.marketplace);
         let synced = live
             .map_or(Ok(()), |dir| PinSync::check_live(dir))
@@ -193,4 +196,103 @@ fn installed_version(
     versions::plugin_version(&root)
         .map(|version| version.to_string())
         .or_else(|| head.map(|sha| sha.chars().take(8).collect()))
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+    use crate::plugins::resolve::ResolvedMarketplace;
+
+    const COMMIT: &str = "1111111111111111111111111111111111111111";
+
+    fn pinned(plugin: &str) -> ResolvedPlugin {
+        ResolvedPlugin {
+            marketplace: "m".to_owned(),
+            plugin: plugin.to_owned(),
+            pin: Some(Pin::Commit(COMMIT.to_owned())),
+            ..Default::default()
+        }
+    }
+
+    /// A cache that holds the pinned clone, so a commit pin needs no network.
+    fn cache_with_clone() -> tempfile::TempDir {
+        let cache = tempfile::tempdir().unwrap();
+        let clone = cache.path().join("plugin-pins/m").join(COMMIT);
+        std::fs::create_dir_all(clone.join(".claude-plugin")).unwrap();
+        std::fs::create_dir_all(clone.join("tool")).unwrap();
+        std::fs::write(
+            clone.join(".claude-plugin/marketplace.json"),
+            r#"{"name":"m","plugins":[{"name":"tool","source":"./tool"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(clone.join("tool/plugin.json"), r#"{"version":"5.9.2"}"#).unwrap();
+        cache
+    }
+
+    fn resolved(plugins: Vec<ResolvedPlugin>) -> ResolvedPlugins {
+        ResolvedPlugins {
+            plugins,
+            marketplaces: vec![ResolvedMarketplace {
+                name: "m".to_owned(),
+                source: "https://example.com/m.git".to_owned(),
+                install_location: None,
+                head: None,
+                live_location: None,
+            }],
+        }
+    }
+
+    fn nothing_synced() -> MarketplaceSync {
+        MarketplaceSync {
+            locations: std::collections::HashMap::new(),
+            skipped: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_pin_sync_writes_the_record_that_status_reads() {
+        let cache = cache_with_clone();
+        sync_pins(
+            cache.path(),
+            &nothing_synced(),
+            &resolved(vec![pinned("tool")]),
+        )
+        .unwrap();
+
+        let entry =
+            crate::config::parse_plugin_ref("m:tool@1111111111111111111111111111111111111111")
+                .unwrap();
+        let row = row_name(&Config::default(), cache.path(), &entry);
+        assert_eq!(row, format!("tool@m 5.9.2 (pinned: {COMMIT})"));
+    }
+
+    #[test]
+    fn a_pin_that_cannot_sync_fails_the_command_and_status_says_so() {
+        let cache = cache_with_clone();
+        let plugins = vec![pinned("absent")];
+        let err = sync_pins(cache.path(), &nothing_synced(), &resolved(plugins)).unwrap_err();
+        assert!(err.to_string().contains("absent@m"), "{err}");
+
+        let entry = crate::config::parse_plugin_ref("m:absent@5").unwrap();
+        let row = row_name(&Config::default(), cache.path(), &entry);
+        assert_eq!(row, "absent@m not synced (pinned: 5)");
+    }
+
+    #[test]
+    fn a_skipped_marketplace_syncs_no_pin() {
+        let cache = tempfile::tempdir().unwrap();
+        let mut sync = nothing_synced();
+        sync.skipped.push("m".to_owned());
+        sync_pins(cache.path(), &sync, &resolved(vec![pinned("tool")])).unwrap();
+        assert!(!cache.path().join("plugin-pins").exists());
+    }
+
+    #[test]
+    fn the_entry_text_is_the_config_entry() {
+        assert_eq!(entry_text(&pinned("tool")), format!("m:tool@{COMMIT}"));
+        let mut plain = pinned("tool");
+        plain.pin = None;
+        assert_eq!(entry_text(&plain), "m:tool");
+    }
 }

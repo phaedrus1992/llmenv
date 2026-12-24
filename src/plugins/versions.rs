@@ -93,15 +93,19 @@ fn crosses_major(old: &Version, new: &Version) -> bool {
 }
 
 /// Stores the versions of `seen`, and returns the plugins that crossed a major version since
-/// the last sync. A record that cannot be parsed starts again, with a warning on stderr.
+/// the last sync. The same write keeps their warning for the next agent session, so an
+/// interrupted sync does not lose it. A record that cannot be parsed starts again.
 ///
 /// # Errors
 /// The record cannot be read or written.
 pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec<Crossed>> {
-    let mut record = load(state_dir).unwrap_or_else(|e| {
-        eprintln!("warning: the plugin version record starts again: {e:#}");
-        Record::default()
-    });
+    let mut record = match read(state_dir)? {
+        Some(text) => parse(state_dir, &text).unwrap_or_else(|e| {
+            eprintln!("warning: the plugin version record starts again: {e:#}");
+            Record::default()
+        }),
+        None => Record::default(),
+    };
     let mut crossed = Vec::new();
     for plugin in seen {
         let old = record.versions.get(&plugin.key).and_then(Option::as_deref);
@@ -124,8 +128,18 @@ pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec
             record.commits.insert(plugin.key.clone(), commit.clone());
         }
     }
+    if !crossed.is_empty() {
+        add_notice(&mut record, &warning_text(&crossed, &[]));
+    }
     save(state_dir, &mut record)?;
     Ok(crossed)
+}
+
+fn add_notice(record: &mut Record, warning: &str) {
+    record.notice = Some(match record.notice.take() {
+        Some(earlier) => format!("{earlier}\n{warning}"),
+        None => warning.to_owned(),
+    });
 }
 
 /// The warning for the plugins that crossed. `pins` gives, for each, the pin that holds the old
@@ -140,7 +154,8 @@ pub(crate) fn warning_text(crossed: &[Crossed], pins: &[Option<String>]) -> Stri
         "WARNING: {} {noun} crossed a major version in this sync.",
         crossed.len()
     );
-    for (plugin, pin) in crossed.iter().zip(pins) {
+    for (index, plugin) in crossed.iter().enumerate() {
+        let pin = pins.get(index).and_then(Option::as_ref);
         text.push_str(&format!(
             "\n  {}  {} -> {}",
             plugin.label, plugin.old, plugin.new
@@ -157,16 +172,22 @@ pub(crate) fn warning_text(crossed: &[Crossed], pins: &[Option<String>]) -> Stri
     text
 }
 
-/// Keeps `warning` for the next agent session, after any warning that no session has had.
+/// Replaces the kept warning `short` with `full`, which also names the pins. When a session
+/// has had `short` already, `full` is kept for the next one.
 ///
 /// # Errors
 /// The record cannot be read or written.
-pub(crate) fn keep_notice(state_dir: &Path, warning: &str) -> anyhow::Result<()> {
+pub(crate) fn amend_notice(state_dir: &Path, short: &str, full: &str) -> anyhow::Result<()> {
     let mut record = load(state_dir)?;
-    record.notice = Some(match record.notice.take() {
-        Some(earlier) => format!("{earlier}\n{warning}"),
-        None => warning.to_owned(),
-    });
+    match record.notice.take() {
+        Some(notice) if notice.contains(short) => {
+            record.notice = Some(notice.replacen(short, full, 1));
+        }
+        other => {
+            record.notice = other;
+            add_notice(&mut record, full);
+        }
+    }
     save(state_dir, &mut record)
 }
 
@@ -184,14 +205,22 @@ pub(crate) fn take_notice(state_dir: &Path) -> anyhow::Result<Option<String>> {
 }
 
 fn load(state_dir: &Path) -> anyhow::Result<Record> {
+    match read(state_dir)? {
+        Some(text) => parse(state_dir, &text),
+        None => Ok(Record::default()),
+    }
+}
+
+/// The text of the record, or `None` when there is no record.
+fn read(state_dir: &Path) -> anyhow::Result<Option<String>> {
     let path = state_dir.join(RECORD_FILE);
-    let text = llmenv_paths::read_text_bounded(&path, MAX_BYTES)
-        .with_context(|| format!("cannot read {}. Fix: remove the file", path.display()))?;
-    let Some(text) = text else {
-        return Ok(Record::default());
-    };
-    serde_json::from_str(&text)
-        .with_context(|| format!("cannot parse {}. Fix: remove the file", path.display()))
+    llmenv_paths::read_text_bounded(&path, MAX_BYTES)
+        .with_context(|| format!("cannot read {}", path.display()))
+}
+
+fn parse(state_dir: &Path, text: &str) -> anyhow::Result<Record> {
+    let path = state_dir.join(RECORD_FILE);
+    serde_json::from_str(text).with_context(|| format!("cannot parse {}", path.display()))
 }
 
 fn save(state_dir: &Path, record: &mut Record) -> anyhow::Result<()> {

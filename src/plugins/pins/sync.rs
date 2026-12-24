@@ -56,23 +56,32 @@ impl<'a> PinSync<'a> {
         Ok(())
     }
 
-    /// The tag form of a pin that holds `old`, when the marketplace has a release for it.
+    /// The pin that holds the old version of a plugin: its tag form when the marketplace has a
+    /// release for it, and else the old commit. `None` when the plugin takes no pin, so the
+    /// warning never names one that llmenv refuses. `live` is the synced marketplace folder.
     pub(crate) fn pin_for(
         &mut self,
-        marketplace: &str,
-        source: &str,
+        (marketplace, source, live): (&str, &str, &Path),
         plugin: &str,
         old: &Version,
+        old_commit: Option<&str>,
     ) -> Option<String> {
+        if !takes_pin(marketplace, source, live, plugin) {
+            return None;
+        }
         // A major of 0 puts breaking changes in the minor number, so only the full version holds.
         let pin = match old.major {
             0 => Pin::Exact(old.clone()),
             major => Pin::Major(major),
         };
         let url = cache::split_source_ref(source).0;
-        self.target(marketplace, url, plugin, &pin)
-            .ok()
-            .map(|_| pin.to_string())
+        match self.target(marketplace, url, plugin, &pin) {
+            Ok(_) => Some(pin.to_string()),
+            Err(e) => {
+                tracing::info!("no tag holds {plugin}@{marketplace} at {pin}: {e:#}");
+                old_commit.map(str::to_owned)
+            }
+        }
     }
 
     /// Syncs one pin and writes its record. The record of an earlier sync stays on an error.
@@ -177,6 +186,20 @@ impl<'a> PinSync<'a> {
             Err(e) => Err(e).with_context(|| format!("renaming into {}", dest.display())),
         }
     }
+}
+
+/// Whether llmenv accepts a pin for this plugin, by the rules of the config check and of a pin
+/// sync.
+fn takes_pin(marketplace: &str, source: &str, live: &Path, plugin: &str) -> bool {
+    crate::config::classify_source(source) == crate::config::MarketplaceSource::Git
+        && !crate::config::is_reserved_official_marketplace(marketplace)
+        && PinSync::check_live(live).is_ok()
+        && cache::read_marketplace_plugins(live).is_ok_and(|entries| {
+            entries
+                .iter()
+                .find(|e| e.name == plugin)
+                .is_none_or(|e| e.source == "." || e.source.starts_with("./"))
+        })
 }
 
 /// The folder of `plugin` in the marketplace clone, relative to it and in full.

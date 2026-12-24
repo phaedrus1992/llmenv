@@ -23,7 +23,7 @@ const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The notices for a `SessionStart` event: the MCP health line, the cache roots line, and the
-/// stale `state/tmp` hint, then the warning of the last `plugin-sync` about a new major version.
+/// stale `state/tmp` hint, then the `plugin-sync` warnings about a new major version.
 /// Each part is joined in that order.
 ///
 /// Returns a tuple of the notice string (if any) and the sub-phase timing data
@@ -76,7 +76,7 @@ pub(super) fn session_start_notices(
     (result, phases)
 }
 
-/// The warning of the last `plugin-sync` about a new major version, one time (#4483).
+/// Each warning of `plugin-sync` about a new major version that no session has had (#4483).
 fn major_version_notice() -> Option<String> {
     crate::adapter::temp_dir::state_root()
         .and_then(|dir| crate::plugins::versions::take_notice(&dir))

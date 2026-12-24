@@ -2,7 +2,7 @@ use proptest::prelude::*;
 use semver::Version;
 
 use super::{MarketplacePluginEntry, Seen, crosses_major, plugin_root, plugin_version};
-use super::{keep_notice, record_sync, take_notice, warning_text};
+use super::{amend_notice, record_sync, take_notice, warning_text};
 
 fn seen_as(key: &str, version: Option<&str>) -> Vec<Seen> {
     vec![Seen {
@@ -43,14 +43,22 @@ fn the_suggested_pin_replaces_the_present_pin_of_the_entry() {
 }
 
 #[test]
-fn a_notice_keeps_every_warning_and_shows_one_time() {
+fn the_sync_keeps_every_warning_and_a_session_gets_them_one_time() {
     let dir = tempfile::tempdir().unwrap();
-    keep_notice(dir.path(), "first").unwrap();
-    keep_notice(dir.path(), "second").unwrap();
-    assert_eq!(
-        take_notice(dir.path()).unwrap().as_deref(),
-        Some("first\nsecond")
-    );
+    record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap();
+    let first = record_sync(dir.path(), &seen(Some("2.0.0"))).unwrap();
+    record_sync(dir.path(), &seen(Some("3.0.0"))).unwrap();
+    let short = warning_text(&first, &[]);
+    amend_notice(
+        dir.path(),
+        &short,
+        &warning_text(&first, &[Some("1".to_owned())]),
+    )
+    .unwrap();
+    let notice = take_notice(dir.path()).unwrap().unwrap();
+    assert!(notice.contains("1.0.0 -> 2.0.0"), "{notice}");
+    assert!(notice.contains(r#""m:p@1""#), "{notice}");
+    assert!(notice.contains("2.0.0 -> 3.0.0"), "{notice}");
     assert_eq!(take_notice(dir.path()).unwrap(), None);
 }
 
@@ -84,7 +92,8 @@ fn a_record_that_cannot_be_parsed_starts_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("plugin-versions.json");
     std::fs::write(&path, "{").unwrap();
-    assert!(take_notice(dir.path()).is_err());
+    let err = take_notice(dir.path()).unwrap_err();
+    assert!(format!("{err:#}").contains("cannot parse"), "{err:#}");
     assert_eq!(record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap(), []);
     assert_eq!(take_notice(dir.path()).unwrap(), None);
 }

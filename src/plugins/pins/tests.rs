@@ -211,16 +211,28 @@ fn a_live_manifest_with_a_plugin_root_takes_no_pin() {
 }
 
 #[test]
-fn the_suggested_pin_holds_the_old_major_when_a_tag_has_it() {
+fn the_suggested_pin_holds_the_old_version_and_only_where_a_pin_is_accepted() {
     let cache = tempfile::tempdir().unwrap();
+    let live = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(live.path().join(".claude-plugin")).unwrap();
+    let manifest = live.path().join(".claude-plugin/marketplace.json");
+    let entries = r#"{"name":"m","plugins":[{"name":"tool","source":"./t"},
+        {"name":"far","source":"https://example.com/far.git"}]}"#;
+    std::fs::write(&manifest, entries).unwrap();
     let git = FakeGit::new(line(C1, "tool--v5.9.2") + &line(C2, "tool--v0.3.0"));
     let mut sync = PinSync::with_git(cache.path(), &git);
-    let pin = |sync: &mut PinSync<'_>, old: &str| {
-        sync.pin_for("m", URL, "tool", &Version::parse(old).unwrap())
+    let mut pin = |name: &str, source: &str, plugin: &str, old: &str| {
+        let market = (name, source, live.path());
+        sync.pin_for(market, plugin, &Version::parse(old).unwrap(), Some(C3))
     };
-    assert_eq!(pin(&mut sync, "5.1.0").as_deref(), Some("5"));
-    assert_eq!(pin(&mut sync, "0.3.0").as_deref(), Some("0.3.0"));
-    assert_eq!(pin(&mut sync, "4.0.0"), None);
+    assert_eq!(pin("m", URL, "tool", "5.1.0").as_deref(), Some("5"));
+    assert_eq!(pin("m", URL, "tool", "0.3.0").as_deref(), Some("0.3.0"));
+    assert_eq!(pin("m", URL, "tool", "4.0.0").as_deref(), Some(C3));
+    assert_eq!(pin("m", "/srv/m", "tool", "5.1.0"), None);
+    assert_eq!(pin("claude-plugins-official", URL, "tool", "5.1.0"), None);
+    assert_eq!(pin("m", URL, "far", "5.1.0"), None);
+    std::fs::write(&manifest, r#"{"name":"m","metadata":{"pluginRoot":"./p"}}"#).unwrap();
+    assert_eq!(pin("m", URL, "tool", "5.1.0"), None);
 }
 
 proptest::proptest! {

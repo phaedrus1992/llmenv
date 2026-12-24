@@ -182,8 +182,16 @@ mod tests {
             pin: Some(crate::config::Pin::Major(5)),
             ..Default::default()
         };
+        let marketplace = crate::plugins::resolve::ResolvedMarketplace {
+            name: "m".to_owned(),
+            source: "https://example.com/m.git".to_owned(),
+            install_location: Some(cache.path().to_string_lossy().into_owned()),
+            head: None,
+            live_location: None,
+        };
         let mut manifest = crate::merge::MergedManifest {
             plugins: vec![plugin],
+            marketplaces: vec![marketplace],
             ..Default::default()
         };
         super::put_pins_in_place(cache.path(), &mut manifest);
