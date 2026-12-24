@@ -36,6 +36,7 @@ fn plugin(marketplace: &str, name: &str, collection: &str) -> ResolvedPlugin {
         collection: collection.into(),
         install_path: None,
         git_commit_sha: None,
+        pin: None,
     }
 }
 

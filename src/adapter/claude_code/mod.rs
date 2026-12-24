@@ -3008,6 +3008,7 @@ mod tests {
                 collection: "context_mode (built-in)".into(),
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             }],
             ..Default::default()
         }
@@ -5691,6 +5692,7 @@ mod tests {
                     collection: "test".into(),
                     install_path,
                     git_commit_sha: None,
+                    pin: None,
                 })
                 .collect();
 
@@ -5733,6 +5735,7 @@ mod tests {
                 collection: "test".into(),
                 install_path: Some(install_dir.to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             }],
             ..Default::default()
         };
@@ -6439,6 +6442,7 @@ mod tests {
             collection: "test-collection".to_string(),
             install_path: Some(install_path.to_string()),
             git_commit_sha: Some("deadbeef".to_string()),
+            pin: None,
         }
     }
 

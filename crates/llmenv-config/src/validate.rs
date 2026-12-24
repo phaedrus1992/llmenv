@@ -153,10 +153,18 @@ pub enum ValidateError {
     DuplicatePluginCollectionName(String),
     #[error("plugin-collection {0} has no when: tags")]
     PluginCollectionNoTags(String),
-    #[error(
-        "plugin-collection {collection}: invalid plugin '{plugin}' (must be '<marketplace>:<plugin>')"
-    )]
-    InvalidPluginRef { collection: String, plugin: String },
+    #[error("plugin-collection {collection}: invalid plugin '{plugin}': {reason}")]
+    InvalidPluginRef {
+        collection: String,
+        plugin: String,
+        reason: super::PluginRefError,
+    },
+    #[error("plugin-collection {collection}: cannot pin '{plugin}', because {fix}")]
+    UnpinnablePlugin {
+        collection: String,
+        plugin: String,
+        fix: &'static str,
+    },
     #[error(
         "plugin-collection {collection}: plugin '{plugin}' references unknown marketplace '{marketplace}'"
     )]
@@ -536,12 +544,17 @@ impl Config {
                 return Err(ValidateError::DuplicatePluginCollectionName(c.name.clone()));
             }
             for plugin in &c.plugins {
-                let Some((marketplace, _)) = super::split_plugin_ref(plugin) else {
-                    return Err(ValidateError::InvalidPluginRef {
+                let entry = super::parse_plugin_ref(plugin).map_err(|reason| {
+                    ValidateError::InvalidPluginRef {
                         collection: c.name.clone(),
                         plugin: plugin.clone(),
-                    });
-                };
+                        reason,
+                    }
+                })?;
+                let marketplace = entry.marketplace;
+                if entry.pin.is_some() {
+                    self.check_pinnable(&c.name, plugin, marketplace)?;
+                }
                 if !seen_marketplace_names.contains(marketplace) {
                     return Err(ValidateError::UnknownPluginMarketplace {
                         collection: c.name.clone(),
@@ -552,6 +565,32 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// llmenv pins a plugin by putting its own folder in place of the marketplace folder. That
+    /// is not possible for a marketplace of Anthropic, and a local folder has no tags (#4483).
+    fn check_pinnable(
+        &self,
+        collection: &str,
+        plugin: &str,
+        marketplace: &str,
+    ) -> Result<(), ValidateError> {
+        let fix = if super::is_reserved_official_marketplace(marketplace) {
+            "Claude Code takes this marketplace from GitHub only. Fix: remove the pin"
+        } else if self
+            .marketplace
+            .iter()
+            .any(|m| m.name == marketplace && m.classify_source() == super::MarketplaceSource::Path)
+        {
+            "the marketplace is a local folder. Fix: check out the version there, or remove the pin"
+        } else {
+            return Ok(());
+        };
+        Err(ValidateError::UnpinnablePlugin {
+            collection: collection.to_owned(),
+            plugin: plugin.to_owned(),
+            fix,
+        })
     }
 
     /// Every widget `display` must be a preset that the widget accepts (#3059).

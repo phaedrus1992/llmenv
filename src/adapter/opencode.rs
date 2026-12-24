@@ -1059,6 +1059,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
@@ -1099,6 +1100,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
@@ -2670,6 +2672,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
@@ -2822,6 +2825,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(bad_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
                 crate::plugins::resolve::ResolvedPlugin {
                     marketplace: "test".into(),
@@ -2829,6 +2833,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(good_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
             ],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
@@ -2978,6 +2983,7 @@ mod tests {
                 collection: String::new(),
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![],
             ..Default::default()
@@ -2999,6 +3005,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),

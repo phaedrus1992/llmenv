@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::config::{Config, Marketplace, split_plugin_ref};
+use crate::config::{Config, Marketplace, Pin, parse_plugin_ref};
 
 /// A fully resolved plugin ready for an adapter to render. Carries the
 /// originating marketplace and plugin name split out from the
@@ -31,6 +31,8 @@ pub struct ResolvedPlugin {
     pub install_path: Option<String>,
     /// Full git commit SHA of the installed payload. `None` for first-party plugins.
     pub git_commit_sha: Option<String>,
+    /// The version that the config holds the plugin at.
+    pub pin: Option<Pin>,
 }
 
 /// A marketplace referenced by at least one selected plugin, ready to render
@@ -66,6 +68,15 @@ pub struct ResolvedPlugins {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ResolveError {
     #[error(
+        "plugin '{plugin}' has a different pin in plugin-collection '{first}' and in '{second}'. \
+         Fix: use the same pin in both"
+    )]
+    ConflictingPins {
+        plugin: String,
+        first: String,
+        second: String,
+    },
+    #[error(
         "plugin-collection '{collection}': invalid plugin '{plugin}' (must be '<marketplace>:<plugin>')"
     )]
     InvalidPluginRef { collection: String, plugin: String },
@@ -77,6 +88,38 @@ pub enum ResolveError {
         plugin: String,
         marketplace: String,
     },
+}
+
+/// Joins the pin of a later collection with the plugin that an earlier one selected. A pin wins
+/// over no pin.
+fn merge_pin(
+    plugins: &mut [ResolvedPlugin],
+    marketplace: &str,
+    name: &str,
+    pin: Option<Pin>,
+    collection: &str,
+) -> Result<(), ResolveError> {
+    let Some(pin) = pin else {
+        return Ok(());
+    };
+    let Some(first) = plugins
+        .iter_mut()
+        .find(|p| p.marketplace == marketplace && p.plugin == name)
+    else {
+        return Ok(());
+    };
+    match &first.pin {
+        None => first.pin = Some(pin),
+        Some(held) if *held == pin => {}
+        Some(_) => {
+            return Err(ResolveError::ConflictingPins {
+                plugin: format!("{marketplace}:{name}"),
+                first: first.collection.clone(),
+                second: collection.to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Inject the built-in context-mode marketplace + plugin into the resolved set
@@ -167,12 +210,11 @@ pub(crate) fn resolve_plugins(
             continue;
         }
         for plugin in &collection.plugins {
-            let Some((marketplace, name)) = split_plugin_ref(plugin) else {
-                return Err(ResolveError::InvalidPluginRef {
-                    collection: collection.name.clone(),
-                    plugin: plugin.clone(),
-                });
-            };
+            let entry = parse_plugin_ref(plugin).map_err(|_| ResolveError::InvalidPluginRef {
+                collection: collection.name.clone(),
+                plugin: plugin.clone(),
+            })?;
+            let (marketplace, name) = (entry.marketplace, entry.plugin);
             if !by_name.contains_key(marketplace) {
                 return Err(ResolveError::UnknownMarketplace {
                     collection: collection.name.clone(),
@@ -182,6 +224,7 @@ pub(crate) fn resolve_plugins(
             }
             let key = (marketplace.to_string(), name.to_string());
             if !seen_plugin.insert(key) {
+                merge_pin(&mut plugins, marketplace, name, entry.pin, &collection.name)?;
                 continue;
             }
             referenced.insert(marketplace.to_string());
@@ -189,6 +232,7 @@ pub(crate) fn resolve_plugins(
                 marketplace: marketplace.to_string(),
                 plugin: name.to_string(),
                 collection: collection.name.clone(),
+                pin: entry.pin,
                 ..Default::default()
             });
         }
@@ -256,6 +300,24 @@ mod tests {
             plugin_collection: collections,
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn a_pin_wins_over_no_pin_and_two_pins_conflict() {
+        let config = |second: &str| {
+            config_with(
+                vec![mkt("m")],
+                vec![
+                    collection("one", &["t"], &["m:p"]),
+                    collection("two", &["t"], &["m:p@5"]),
+                    collection("three", &["t"], &[second]),
+                ],
+            )
+        };
+        let held = resolve_plugins(&config("m:p@5"), &tags(&["t"])).unwrap();
+        assert_eq!(held.plugins[0].pin, Some(Pin::Major(5)));
+        let err = resolve_plugins(&config("m:p@6"), &tags(&["t"])).unwrap_err();
+        assert!(err.to_string().contains("'one' and in 'three'"), "{err}");
     }
 
     #[test]

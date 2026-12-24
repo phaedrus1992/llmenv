@@ -257,6 +257,7 @@ mod tests {
                 collection: "c".into(),
                 install_path: Some("/cache/plugin-payloads/m/p".into()),
                 git_commit_sha: None,
+                pin: None,
             });
         let rules = allow_rules(&manifest, Path::new("/cfg"));
         assert_eq!(

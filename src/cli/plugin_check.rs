@@ -101,6 +101,7 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }
     }
 

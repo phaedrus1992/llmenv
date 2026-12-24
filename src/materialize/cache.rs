@@ -1425,6 +1425,7 @@ mod tests {
                         collection: "c".into(),
                         install_path: None,
                         git_commit_sha: None,
+                        pin: None,
                     }],
                     vec![],
                 );

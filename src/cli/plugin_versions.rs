@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::MarketplaceSync;
-use crate::config::Config;
+use crate::config::{Config, PluginRef};
 use crate::plugins::cache::{MarketplaceState, read_marketplace_plugins};
 use crate::plugins::resolve::ResolvedPlugin;
 use crate::plugins::versions::{self, Seen};
@@ -21,7 +21,7 @@ pub(super) fn report_versions(
             let dir = sync.locations.get(&p.marketplace)?;
             let root = root_of(cache_root, &p.marketplace, dir, &p.plugin)?;
             Some(Seen {
-                key: format!("{}:{}", p.marketplace, p.plugin),
+                key: entry_text(p),
                 label: format!("{}@{}", p.plugin, p.marketplace),
                 version: versions::plugin_version(&root),
             })
@@ -36,6 +36,15 @@ pub(super) fn report_versions(
     }
 }
 
+/// The config entry of a plugin, which keys its record.
+fn entry_text(p: &ResolvedPlugin) -> String {
+    let pin = p
+        .pin
+        .as_ref()
+        .map_or_else(String::new, |pin| format!("@{pin}"));
+    format!("{}:{}{pin}", p.marketplace, p.plugin)
+}
+
 fn root_of(cache_root: &Path, marketplace: &str, dir: &Path, plugin: &str) -> Option<PathBuf> {
     let entries = read_marketplace_plugins(dir)
         .map_err(|e| tracing::error!("cannot read the manifest of '{marketplace}': {e:#}"))
@@ -44,9 +53,21 @@ fn root_of(cache_root: &Path, marketplace: &str, dir: &Path, plugin: &str) -> Op
     versions::plugin_root(cache_root, marketplace, dir, entry)
 }
 
+/// `plugin@marketplace`, with the installed version and the pin.
+pub(super) fn row_name(config: &Config, cache_root: &Path, entry: &PluginRef<'_>) -> String {
+    let mut row = format!("{}@{}", entry.plugin, entry.marketplace);
+    if let Some(version) = installed_version(config, cache_root, entry.marketplace, entry.plugin) {
+        row = format!("{row} {version}");
+    }
+    if let Some(pin) = &entry.pin {
+        row = format!("{row} (pinned: {pin})");
+    }
+    row
+}
+
 /// The version of a synced plugin, or the short commit of its marketplace when its manifest has
 /// none. `None` when the plugin is not synced. It makes no network call.
-pub(super) fn installed_version(
+fn installed_version(
     config: &Config,
     cache_root: &Path,
     marketplace: &str,

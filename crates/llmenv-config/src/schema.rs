@@ -1669,18 +1669,6 @@ pub struct PluginCollection {
     pub plugins: Vec<String>,
 }
 
-/// Split a `<marketplace>:<plugin>` identifier into its two halves. Returns
-/// `None` when the string is not exactly one non-empty marketplace and one
-/// non-empty plugin separated by a single `:`.
-#[must_use]
-pub fn split_plugin_ref(s: &str) -> Option<(&str, &str)> {
-    let (marketplace, plugin) = s.split_once(':')?;
-    if marketplace.is_empty() || plugin.is_empty() || plugin.contains(':') {
-        return None;
-    }
-    Some((marketplace, plugin))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
@@ -1950,22 +1938,6 @@ force_for_plugin: true
         assert_eq!(github_owner_repo("not a url"), None);
     }
 
-    #[test]
-    fn split_plugin_ref_roundtrips() {
-        assert_eq!(
-            split_plugin_ref("superpowers:caveman"),
-            Some(("superpowers", "caveman"))
-        );
-    }
-
-    #[test]
-    fn split_plugin_ref_rejects_malformed() {
-        assert_eq!(split_plugin_ref("nocolon"), None);
-        assert_eq!(split_plugin_ref(":plugin"), None);
-        assert_eq!(split_plugin_ref("market:"), None);
-        assert_eq!(split_plugin_ref("a:b:c"), None);
-    }
-
     proptest! {
         #[test]
         fn prop_git_scheme_sources_classified_git(
@@ -1995,25 +1967,6 @@ force_for_plugin: true
         fn prop_classify_source_never_panics(source in ".{0,60}") {
             // The classifier must total over arbitrary input.
             let _ = classify_source(&source);
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_roundtrip(
-            market in "[a-z0-9_-]{1,15}",
-            plugin in "[a-z0-9_-]{1,15}",
-        ) {
-            let s = format!("{market}:{plugin}");
-            prop_assert_eq!(split_plugin_ref(&s), Some((market.as_str(), plugin.as_str())));
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_no_colon_is_none(s in "[a-z0-9_-]{0,30}") {
-            prop_assert_eq!(split_plugin_ref(&s), None);
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_never_panics(s in ".{0,60}") {
-            let _ = split_plugin_ref(&s);
         }
 
         #[test]

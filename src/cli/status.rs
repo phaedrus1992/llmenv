@@ -335,7 +335,7 @@ fn print_detail_rows(rows: &[(String, bool, bool, String)], use_color: bool) {
 }
 
 fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -349,14 +349,14 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
         .iter()
         .filter(|c| c.when.iter().any(|t| active.tags.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
     let referenceable: std::collections::HashSet<&str> = config
         .plugin_collection
         .iter()
         .filter(|c| c.when.iter().any(|t| emitted.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
 
     let mut rows: Vec<(String, bool, bool, String)> = config
@@ -378,7 +378,7 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
 }
 
 fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -393,13 +393,9 @@ fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
         let is_active = collection.when.iter().any(|t| active.tags.contains(t));
         let is_orphan = !collection.when.iter().any(|t| emitted.contains(t));
         for plugin in &collection.plugins {
-            let display = split_plugin_ref(plugin).map_or_else(
-                || plugin.clone(),
-                |(m, p)| match super::plugin_versions::installed_version(&config, &cache_root, m, p)
-                {
-                    Some(version) => format!("{p}@{m} {version}"),
-                    None => format!("{p}@{m}"),
-                },
+            let display = parse_plugin_ref(plugin).map_or_else(
+                |_| plugin.clone(),
+                |entry| super::plugin_versions::row_name(&config, &cache_root, &entry),
             );
             rows.push((display, is_active, is_orphan, collection.name.clone()));
         }
