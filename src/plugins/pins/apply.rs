@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use super::assemble::{Part, assembled_folder};
-use super::{clone_path, read_record};
+use super::sweep::stamp;
+use super::{clone_path, read_record, record_path};
 use crate::plugins::resolve::{ResolvedMarketplace, ResolvedPlugin};
 
 /// The cause of a dropped plugin, with its fix.
@@ -72,6 +73,9 @@ fn part_of(cache_root: &Path, plugin: &ResolvedPlugin) -> Option<Part> {
         .map_err(|e| tracing::error!("{e:#}"))
         .ok()??;
     let root = record.plugin_root(cache_root, &plugin.marketplace)?;
+    if let Some(path) = record_path(cache_root, &plugin.marketplace, &plugin.plugin, pin) {
+        stamp(&path);
+    }
     Some(Part {
         plugin: plugin.plugin.clone(),
         clone: clone_path(cache_root, &plugin.marketplace, &record.commit)?,
@@ -98,6 +102,9 @@ fn put_in_place(
         token,
         parts,
     )?;
+    if let Some(hash_folder) = folder.parent() {
+        stamp(hash_folder);
+    }
     for plugin in plugins.iter_mut() {
         if plugin.marketplace != marketplace.name {
             continue;

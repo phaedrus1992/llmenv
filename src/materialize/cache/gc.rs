@@ -77,6 +77,11 @@ pub fn gc(
             report.record_failure(p.clone(), "the entry has no file name".into());
             continue;
         };
+        // The pins age by their last use, not by their last write, so `sweep_pins` handles them.
+        if name == crate::plugins::pins::PINS_DIR || name == crate::plugins::pins::ASSEMBLED_DIR {
+            report.kept += 1;
+            continue;
+        }
         // In Normal mode, a top-level dir matching the current generation version
         // is a container for per-shape leaf dirs. Walk into it and age-check each
         // shape individually instead of treating the whole generation as a unit.

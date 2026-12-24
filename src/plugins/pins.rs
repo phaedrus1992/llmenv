@@ -12,10 +12,13 @@ use crate::config::Pin;
 mod apply;
 mod assemble;
 mod git;
+mod sweep;
 mod sync;
 mod tags;
 
 pub(crate) use apply::apply_pins;
+pub(crate) use assemble::ASSEMBLED_DIR;
+pub(crate) use sweep::sweep_pins;
 pub(crate) use sync::PinSync;
 
 /// The folder below the cache root that holds the clones and the records.
@@ -93,6 +96,9 @@ pub(crate) fn read_record(
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod apply_tests;
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod sweep_tests;
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests;
