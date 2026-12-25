@@ -39,9 +39,10 @@ pub(super) fn add_task_for_session_with(
             .try_for_each(|name| resolve::check_identifier(name))?;
         let ctx = NameContext {
             state_dir,
-            all_tasks: (names.iter().any(Option::is_some) || new.placement == Placement::Step)
-                .then(|| list_tasks_strict(state_dir))
-                .transpose()?,
+            all_tasks: match names.iter().any(Option::is_some) {
+                true => Some(list_tasks_strict(state_dir)?),
+                false => tasks_for_step(state_dir, new.placement),
+            },
         };
         let (parent_slug, relation, parallel) = place(&ctx, parent, new.placement, session_id)?;
         let blocked_on = match new.after {
@@ -130,6 +131,15 @@ fn place(
             (Some(slug), Relation::Child, false)
         }
     })
+}
+
+/// The tasks that a step looks for its parent in. A new task names no other one here, so a
+/// store that cannot be read gives a queued task, not an error.
+fn tasks_for_step(state_dir: &Path, placement: Placement<'_>) -> Option<StrictTasks> {
+    (placement == Placement::Step)
+        .then(|| list_tasks_strict(state_dir))?
+        .inspect_err(|e| tracing::warn!("cannot read the tasks, so the new one is queued: {e:#}"))
+        .ok()
 }
 
 /// The task of the session that is in progress. With several, the one changed last.

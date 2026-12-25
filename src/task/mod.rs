@@ -639,11 +639,7 @@ fn touch_task_session(state_dir: &Path, task: &Task) {
     }
 }
 
-/// Delete a task outright (#905) — for a task that's being deliberately
-/// abandoned, not just reshuffled. Returns the deleted task. Doesn't touch
-/// other tasks' `parent`/`blocked_on` references to it, which already
-/// tolerate a dangling target the same way a deleted blocker does (see
-/// `start_task`'s warning path).
+/// Deletes one task. Its sub-tasks move to the queue, and a `blocked_on` that names it stays.
 pub(crate) fn delete_task<'a>(
     state_dir: &Path,
     target: impl Into<TaskTarget<'a>>,
@@ -654,10 +650,7 @@ pub(crate) fn delete_task<'a>(
         let task = load_task(state_dir, &slug)?;
         std::fs::remove_file(task_path(state_dir, &slug))?;
         StrictTasks::record_write();
-        // Only a task in progress or in a wait gets sub-tasks from `task add`.
-        if matches!(task.state, TaskState::Wip | TaskState::Waiting) {
-            edit::release_children(state_dir, &slug);
-        }
+        edit::release_children(state_dir, &slug);
         Ok(task)
     })
 }

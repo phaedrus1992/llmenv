@@ -104,3 +104,46 @@ fn a_cleared_parent_and_a_dropped_link_leave_tasks_that_start() {
     ok(path, &["task", "done", "kept"]);
     ok(path, &["task", "start", "moved"]);
 }
+
+#[test]
+fn an_unreadable_task_file_does_not_stop_an_add() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path();
+    ok(
+        path,
+        &["task", "session", "start", "work", "--task", "parent"],
+    );
+    let store = walk_for(path, "parent.json").unwrap();
+    std::fs::write(store.with_file_name("broken.json"), "{").unwrap();
+
+    ok(path, &["task", "add", "more"]);
+}
+
+#[test]
+fn clearing_an_open_parent_releases_its_sub_task() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path();
+    ok(
+        path,
+        &["task", "session", "start", "work", "--task", "parent"],
+    );
+    ok(path, &["task", "add", "part", "--child-of", "parent"]);
+
+    ok(path, &["task", "clear", "parent"]);
+
+    ok(path, &["task", "start", "part"]);
+}
+
+fn walk_for(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = walk_for(&path, name) {
+                return Some(found);
+            }
+        } else if path.file_name().is_some_and(|n| n == name) {
+            return Some(path);
+        }
+    }
+    None
+}
