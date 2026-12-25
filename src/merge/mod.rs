@@ -4,6 +4,8 @@ pub(crate) mod bundle_file;
 use bundle_file::BUNDLE_YAML_KNOWN_KEYS;
 pub(crate) use bundle_file::read_bundle_yaml;
 pub mod capabilities;
+#[cfg(test)]
+mod memory_bounds_tests;
 mod precedence;
 pub mod rules;
 mod subdir;
@@ -561,38 +563,6 @@ mod tests {
             .expect("features must be present");
         assert_eq!(features.memory.len(), 1);
         assert_eq!(features.memory[0].server_host, "still");
-    }
-
-    // The bundle mirror of the `Config::validate()` checks on memory settings: `wakeup_max_tokens`
-    // (#1216) and `prune_after` (#3420). Without it a bundle can pass a value that the top-level
-    // check rejects.
-    #[test]
-    fn a_bundle_memory_setting_out_of_range_is_rejected() {
-        for (setting, name) in [
-            ("wakeup_max_tokens: 4001", "wakeup_max_tokens"),
-            ("prune_after: { low: 0d }", "prune_after.low"),
-            ("turn_start_budget_secs: 0", "turn_start_budget_secs"),
-            ("session_start_budget_secs: 21", "session_start_budget_secs"),
-        ] {
-            let tmp = tempdir().unwrap();
-            let bundle_dir = tmp.path().join("mem-bundle");
-            std::fs::create_dir_all(&bundle_dir).unwrap();
-            std::fs::write(
-                bundle_dir.join("bundle.yaml"),
-                format!(
-                    "features:\n  memory:\n    - server_host: still\n      port: 9092\n      \
-                     when: [home]\n      {setting}\n"
-                ),
-            )
-            .unwrap();
-            let bundle = BundleRef {
-                name: "mem-bundle".into(),
-                path: bundle_dir,
-                precedence: 1,
-            };
-            let err = merge(&Capabilities::default(), &BTreeMap::new(), &[bundle]).unwrap_err();
-            assert!(err.to_string().contains(name), "{name}: {err}");
-        }
     }
 
     // #1224: a bundle-contributed memory entry whose `server_host` has no

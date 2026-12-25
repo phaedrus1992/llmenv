@@ -110,6 +110,7 @@ pub(super) fn default_memory_hook() -> MemoryHookSettings {
         wakeup_max_tokens: None,
         session_start_budget_secs: None,
         turn_start_budget_secs: None,
+        recall_cache_max_age_hours: None,
         adaptive_recall: true,
         failure_recall: true,
         default_type: None,

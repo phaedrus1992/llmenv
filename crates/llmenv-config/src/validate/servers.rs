@@ -128,8 +128,15 @@ fn validate_memory(mem: &Memory, host: &BTreeMap<String, HostEntry>) -> Result<(
     }
     for (key, value) in mem.recall_budgets() {
         if !crate::RECALL_BUDGET_SECS_RANGE.contains(&value) {
-            return Err(ValidateError::MemoryRecallBudgetInvalid { key, value });
+            let allowed = "1 and 20 seconds";
+            return Err(ValidateError::MemoryRecallRange(key, value, allowed));
         }
+    }
+    if let Some(hours) = mem.recall_cache_max_age_hours
+        && !crate::RECALL_CACHE_MAX_AGE_HOURS_RANGE.contains(&hours)
+    {
+        let (key, allowed) = ("recall_cache_max_age_hours", "0 and 168 hours");
+        return Err(ValidateError::MemoryRecallRange(key, hours, allowed));
     }
     if let Some(after) = &mem.prune_after {
         after.ages()?;

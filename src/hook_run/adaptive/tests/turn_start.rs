@@ -154,7 +154,7 @@ async fn a_failed_scope_call_ends_the_fallback_for_this_turn() {
     let server = failing_server().await;
     let f = fixture(&server);
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a"), tag_action("b"), tag_action("c")],
         &mut budget,
@@ -258,8 +258,6 @@ async fn a_hook_records_its_recall_calls_for_doctor() {
 fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'a> {
     AdaptiveCtx {
         wave2_cutoff: Duration::ZERO,
-        session_budget_secs: None,
-        turn_budget_secs: None,
         ..ctx(f, payload)
     }
 }
@@ -334,7 +332,7 @@ async fn a_scope_run_past_its_deadline_makes_no_call_and_says_so() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::ZERO)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,
@@ -358,7 +356,7 @@ async fn a_scope_run_inside_its_deadline_is_complete_and_has_no_notice() {
         .clone()
         .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,
@@ -377,7 +375,7 @@ async fn a_failed_scope_call_inside_its_deadline_is_a_failure_and_not_a_cut() {
         .clone()
         .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a"), tag_action("b"), tag_action("c")],
         &mut budget,
@@ -397,7 +395,7 @@ async fn an_empty_scope_set_past_its_deadline_is_not_a_cut() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::ZERO)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) =
+    let (outcome, unrun, _) =
         run_scope(&ctx(&f, &json!({"prompt": "hi"})), Vec::new(), &mut budget).await;
     assert!(outcome.complete(), "{outcome:?}");
     assert_eq!(unrun, None);
@@ -416,7 +414,7 @@ async fn a_scope_call_cut_by_the_budget_is_not_a_server_failure() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::from_millis(100))));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,

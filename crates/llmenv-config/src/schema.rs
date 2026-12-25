@@ -12,7 +12,7 @@ pub use cache::{Cache, HashingMode, TaskRetention};
 pub use hooks::{
     Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
 };
-use memory_defaults::{default_adaptive_recall, default_failure_recall, default_global_topics};
+use memory_defaults::*;
 pub use permissions::{
     NativePermissionRules, PermissionMode, PermissionPreset, PermissionRule, Permissions,
 };
@@ -749,11 +749,6 @@ pub enum McpTransport {
     Sse,
 }
 
-/// Default bind host for the memory server proxy.
-fn default_listen_host() -> String {
-    "127.0.0.1".to_string()
-}
-
 /// context-mode built-in feature toggle. Loaded as a Claude Code *plugin*
 /// (not an MCP) because its hooks reference `${CLAUDE_PLUGIN_ROOT}`, which only
 /// resolves inside the plugin system. When enabled, llmenv auto-injects the
@@ -1111,14 +1106,6 @@ pub struct RetentionConfig {
     pub procedural: Option<String>,
 }
 
-fn default_retention_episodic() -> Option<String> {
-    Some("30d".to_string())
-}
-
-fn default_retention_procedural() -> Option<String> {
-    Some("365d".to_string())
-}
-
 /// llmenv's memory backend topology. One host (`server_host`) runs the daemon
 /// locally over stdio (wrapped in `mcp-proxy` to expose it on the network);
 /// every other selected host connects to it as an HTTP client at
@@ -1198,6 +1185,10 @@ pub struct Memory {
     /// (#4038). Unset means 3 s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_start_budget_secs: Option<u32>,
+    /// How old the saved session start may be when the memory server gives no answer, in hours
+    /// (#4593). Unset means 24. 0 turns the saved copy off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_cache_max_age_hours: Option<u32>,
     /// Per-session adaptive recall (#2249). When `true`, the hooks send each memory one
     /// time per model context and pick per-turn memories from session activity. `false`
     /// restores the stateless per-turn recall.
@@ -1230,6 +1221,9 @@ pub const WAKEUP_MAX_TOKENS_RANGE: std::ops::RangeInclusive<u32> = 20..=4000;
 /// Valid range for the two recall budget keys of [`Memory`]. The upper limit stays below the
 /// 30 s that Claude Code gives a prompt hook.
 pub const RECALL_BUDGET_SECS_RANGE: std::ops::RangeInclusive<u32> = 1..=20;
+
+/// Valid range for [`Memory::recall_cache_max_age_hours`]. The upper limit is one week.
+pub const RECALL_CACHE_MAX_AGE_HOURS_RANGE: std::ops::RangeInclusive<u32> = 0..=168;
 
 /// A local, tag-activated `codebase-memory-mcp` server. Unlike `Memory`
 /// (ICM), this resolves to a **local stdio** MCP entry, not a network

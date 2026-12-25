@@ -83,6 +83,11 @@ fn emit_mcp_call_trace(tool: &str, elapsed: Duration, req_bytes: u64, resp_bytes
 }
 
 impl McpHttpClient {
+    /// The server URL.
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
     /// Build a client for `url` whose every request is bounded by `timeout`.
     ///
     /// # Errors

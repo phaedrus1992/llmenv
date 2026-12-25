@@ -13,6 +13,8 @@ pub(super) struct Outcome {
     pub(super) failed: usize,
     /// A call was cut off by the time budget. The server did not fail, and the answer is unknown.
     pub(super) cut: bool,
+    /// The open breaker skipped a call, so its answer is unknown.
+    pub(super) skipped: bool,
 }
 
 impl Outcome {
@@ -24,6 +26,7 @@ impl Outcome {
         // A call the open breaker skipped never ran, so it is neither a success nor a failure.
         // The breaker's own notice names the skip, in the process that opened it.
         if matches!(&result, Err(e) if e.is::<recall_breaker::Skipped>()) {
+            self.skipped = true;
             return;
         }
         // A call that the time budget cut off is neither a success nor a failure of the server.
@@ -54,11 +57,12 @@ impl Outcome {
         self.calls += other.calls;
         self.failed += other.failed;
         self.cut |= other.cut;
+        self.skipped |= other.skipped;
     }
 
-    /// Every call answered: none failed and the budget cut none off.
+    /// Every call answered: none failed, and neither the budget nor the breaker stopped one.
     pub(super) fn complete(&self) -> bool {
-        self.failed == 0 && !self.cut
+        self.failed == 0 && !self.cut && !self.skipped
     }
 
     /// The records as text, one per line.

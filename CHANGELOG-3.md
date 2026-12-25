@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- When the memory server gives no answer at session start, llmenv now sends a saved copy of the last good memories and says how old it is. `recall_cache_max_age_hours` sets the age limit, 24 by default. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - `features.memory[].session_start_budget_secs` and `turn_start_budget_secs` set the time budgets of the memory recalls, for a slow memory server. ([#4038](https://github.com/phaedrus1992/llmenv/issues/4038))
 - A `plugin-collection` entry can pin one plugin to a major version, an exact version, or a commit, such as `applied-ai:nbl-dev@5`. See [Pin a plugin version](https://phaedrus1992.github.io/llmenv/docs/plugins#pin-a-plugin-version). [#4483]
 - `llmenv doctor` warns when Claude Code 2.1.347 or later does not read `~/.claude/CLAUDE.md` or `~/.claude/rules` in a llmenv session. See [Claude Code instructions in your home folder](https://phaedrus1992.github.io/llmenv/docs/engines#claude-code-home-instructions). [#4437]
@@ -33,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
 - The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))
 - A failed write of the record of `env` names now reaches the agent, and the empty `LLMENV_TMPDIR` notice says how to export again. ([#4669](https://github.com/phaedrus1992/llmenv/issues/4669))
