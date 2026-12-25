@@ -35,7 +35,7 @@
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "jsdom": "31.3.0",
     "oxlint": "1.99.0",
     "typescript": "7.1.2",
@@ -45,7 +45,7 @@
     "css-what": "8.1.0",
     "lodash-es": "4.18.1",
     "parse5": "8.1.1",
-    "serialize-javascript": "7.1.5",
+    "serialize-javascript": "7.1.6",
     "tinypool": "2.2.0",
     "uuid": "14.0.3",
     "websocket-driver": "0.8.3"
