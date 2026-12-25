@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and unlink asks first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
+- The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
 - The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))
 - A failed write of the record of `env` names now reaches the agent, and the empty `LLMENV_TMPDIR` notice says how to export again. ([#4669](https://github.com/phaedrus1992/llmenv/issues/4669))
 - The temp folder stays under a custom `LLMENV_STATE_DIR` after `llmenv export`. A later run in that shell moved it to the default state folder. `llmenv clean` also no longer follows a `tmp` folder that is a link. [fix:export] [#4667]

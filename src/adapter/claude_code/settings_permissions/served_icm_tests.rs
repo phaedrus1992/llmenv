@@ -32,14 +32,22 @@ fn served_tools(icm: &std::path::Path, home: &std::path::Path) -> BTreeSet<Strin
     ] {
         writeln!(stdin, "{message}").unwrap();
     }
-    let reply = BufReader::new(server.stdout.take().unwrap())
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(&line.unwrap()).unwrap())
-        .find(|value| value["id"] == 2)
-        .unwrap();
+    let stdout = server.stdout.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let reply = BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
+            .find(|value| value["id"] == 2);
+        sender.send(reply).ok();
+    });
+    // A server that gives no tool list in this time fails the test.
+    let reply = receiver.recv_timeout(std::time::Duration::from_secs(60));
     drop(stdin);
     server.kill().unwrap();
     server.wait().unwrap();
+    let reply = reply.ok().flatten().unwrap();
     reply["result"]["tools"]
         .as_array()
         .unwrap()

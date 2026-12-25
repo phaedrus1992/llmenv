@@ -70,13 +70,14 @@ pub(super) const ICM_MUTATION: &[&str] = &[
     "icm_memoir_add_concept",
     "icm_memoir_refine",
     "icm_memoir_link",
-    "icm_memoir_set_ontology",
 ];
 
 pub(super) const ICM_DESTRUCTIVE: &[&str] = &[
     "icm_memory_forget",
     "icm_memory_forget_topic",
     "icm_memoir_unlink",
+    // It replaces or clears the schema of a memoir, and ICM keeps no earlier one.
+    "icm_memoir_set_ontology",
 ];
 
 /// #946: Built-in context-mode MCP plugin tool tiers (without the common

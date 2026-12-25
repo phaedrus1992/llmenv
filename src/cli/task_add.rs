@@ -38,7 +38,10 @@ pub(super) fn run(state_dir: &Path, args: &AddArgs<'_>) -> anyhow::Result<()> {
     let placement = match (args.child_of, args.parallel) {
         (Some(p), _) => Placement::Child(p),
         (None, true) => Placement::Parallel,
-        (None, false) => Placement::Queue,
+        // A task with a predecessor stays in the queue, because a parent cannot close before
+        // its sub-task.
+        (None, false) if args.after.is_some() => Placement::Queue,
+        (None, false) => Placement::Step,
     };
     let project = current_project_tag()?;
     let owner = EngineIdentity::from_env()?;

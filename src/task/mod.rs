@@ -427,6 +427,7 @@ pub(crate) enum SessionChoice<'a> {
 /// for `project`, or with 2+ open and not exactly one owned by the caller →
 /// error telling the agent to run `llmenv task session start` or pass
 /// `--session`; otherwise auto-resolved.
+#[cfg(test)]
 pub(crate) fn add_task(
     state_dir: &Path,
     title: &str,
@@ -439,6 +440,21 @@ pub(crate) fn add_task(
         ..NewTask::default()
     };
     add_task_with(state_dir, &new, parent, session, project)
+}
+
+/// Adds a task for a step that comes up during work (#2902).
+pub(crate) fn add_step(
+    state_dir: &Path,
+    title: &str,
+    session: SessionChoice<'_>,
+    project: &str,
+) -> anyhow::Result<Task> {
+    let new = NewTask {
+        title,
+        placement: Placement::Step,
+        ..NewTask::default()
+    };
+    add_task_with(state_dir, &new, ParentSpec::Detached, session, project)
 }
 
 /// What a new task starts with.
@@ -638,6 +654,10 @@ pub(crate) fn delete_task<'a>(
         let task = load_task(state_dir, &slug)?;
         std::fs::remove_file(task_path(state_dir, &slug))?;
         StrictTasks::record_write();
+        // Only a task in progress or in a wait gets sub-tasks from `task add`.
+        if matches!(task.state, TaskState::Wip | TaskState::Waiting) {
+            edit::release_children(state_dir, &slug);
+        }
         Ok(task)
     })
 }

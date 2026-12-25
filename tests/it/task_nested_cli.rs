@@ -61,3 +61,46 @@ fn finish_names_the_open_sub_tasks_of_a_done_task() {
         "{text}"
     );
 }
+
+#[test]
+fn planned_steps_and_successors_stay_in_the_queue() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path();
+    ok(
+        path,
+        &["task", "session", "start", "work", "--task", "parent"],
+    );
+    ok(path, &["task", "start", "parent"]);
+
+    let after = ok(path, &["task", "add", "verify", "--after", "parent"]);
+    assert!(!after.contains("sub-task"), "{after}");
+    ok(
+        path,
+        &[
+            "task", "session", "start", "--resume", "work", "--task", "planned",
+        ],
+    );
+    let (early, text) = run(path, &["task", "start", "planned"]);
+    assert!(!early, "{text}");
+    ok(path, &["task", "done", "parent"]);
+}
+
+#[test]
+fn a_cleared_parent_and_a_dropped_link_leave_tasks_that_start() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path();
+    ok(
+        path,
+        &["task", "session", "start", "work", "--task", "parent"],
+    );
+    ok(path, &["task", "start", "parent"]);
+    ok(path, &["task", "add", "kept"]);
+    ok(path, &["task", "add", "moved"]);
+
+    ok(path, &["task", "edit", "moved", "--no-parent"]);
+    ok(path, &["task", "clear", "parent"]);
+
+    ok(path, &["task", "start", "kept"]);
+    ok(path, &["task", "done", "kept"]);
+    ok(path, &["task", "start", "moved"]);
+}

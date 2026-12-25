@@ -29,7 +29,7 @@ pub(super) fn add_task_for_session_with(
             },
             match new.placement {
                 Placement::Child(p) => Some(p),
-                Placement::Queue | Placement::Parallel => None,
+                Placement::Queue | Placement::Parallel | Placement::Step => None,
             },
             new.after,
         ];
@@ -39,9 +39,7 @@ pub(super) fn add_task_for_session_with(
             .try_for_each(|name| resolve::check_identifier(name))?;
         let ctx = NameContext {
             state_dir,
-            all_tasks: names
-                .iter()
-                .any(Option::is_some)
+            all_tasks: (names.iter().any(Option::is_some) || new.placement == Placement::Step)
                 .then(|| list_tasks_strict(state_dir))
                 .transpose()?,
         };
@@ -118,10 +116,10 @@ fn place(
     Ok(match placement {
         // A step of a skill that runs inside another step is a part of it, so it does not wait
         // behind it in the queue (#2902).
-        Placement::Queue if explicit_parent.is_none() => {
-            match running_task(ctx.state_dir, session_id) {
+        Placement::Step => {
+            match running_task(ctx, session_id).filter(|_| explicit_parent.is_none()) {
                 Some(slug) => (Some(slug), Relation::Child, false),
-                None => (None, Relation::Queued, false),
+                None => (explicit_parent, Relation::Queued, false),
             }
         }
         Placement::Queue => (explicit_parent, Relation::Queued, false),
@@ -135,17 +133,11 @@ fn place(
 }
 
 /// The task of the session that is in progress. With several, the one changed last.
-fn running_task(state_dir: &Path, session_id: &str) -> Option<String> {
-    // A store that cannot be read gives a queued task.
-    let tasks = list_tasks_strict(state_dir)
-        .inspect_err(|e| tracing::warn!("cannot read the tasks, so the new one is queued: {e:#}"))
-        .ok()?;
-    tasks
-        .as_slice()
-        .iter()
-        .filter(|t| t.state == TaskState::Wip && t.session.as_deref() == Some(session_id))
-        .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
-        .map(|t| t.slug.clone())
+fn running_task(ctx: &NameContext<'_>, session_id: &str) -> Option<String> {
+    let tasks = ctx.all_tasks.as_ref()?.as_slice().iter().filter(|t| {
+        t.state == TaskState::Wip && !t.is_settled() && t.session.as_deref() == Some(session_id)
+    });
+    super::recency::most_recently_updated(tasks).map(|t| t.slug.clone())
 }
 
 /// The slug that a title gives before the number that makes it unique. A title with no

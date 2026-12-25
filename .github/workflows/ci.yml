@@ -133,6 +133,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest run --workspace --profile ci --test-threads "$CARGO_BUILD_JOBS"
       # The permission tiers name each ICM tool, so a release with a new tool must fail here.
+      # A tool that needs embeddings is not listed by this server, so the test cannot see it.
       - name: Compare the ICM tool tiers with a served icm
         env:
           # renovate: datasource=github-release-attachments depName=rtk-ai/icm
@@ -142,7 +143,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/icm"
-          curl --proto '=https' -sSfL -o "$RUNNER_TEMP/icm.tar.gz" \
+          curl --proto '=https' -sSfL --retry 3 --connect-timeout 20 --max-time 300 \
+            -o "$RUNNER_TEMP/icm.tar.gz" \
             "https://github.com/rtk-ai/icm/releases/download/$ICM_VERSION/icm-x86_64-unknown-linux-gnu.tar.gz"
           echo "$ICM_SHA256  $RUNNER_TEMP/icm.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/icm.tar.gz" -C "$RUNNER_TEMP/icm" icm

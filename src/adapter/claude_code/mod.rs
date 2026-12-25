@@ -6709,7 +6709,7 @@ mod tests {
         "icm_memoir_inspect",
         "icm_memoir_export",
         "icm_memoir_list",
-        // MUTATION (14)
+        // MUTATION (13)
         "icm_memory_store",
         "icm_memory_update",
         "icm_memory_consolidate",
@@ -6723,11 +6723,11 @@ mod tests {
         "icm_memoir_add_concept",
         "icm_memoir_refine",
         "icm_memoir_link",
-        "icm_memoir_set_ontology",
-        // DESTRUCTIVE (3)
+        // DESTRUCTIVE (4)
         "icm_memory_forget",
         "icm_memory_forget_topic",
         "icm_memoir_unlink",
+        "icm_memoir_set_ontology",
     ];
 
     /// Snapshot of every tool exported by the context-mode plugin (without
