@@ -165,6 +165,15 @@ pub(crate) fn read_bundle_yaml(
                     );
                 }
             }
+            if let Some(hours) = mem.recall_cache_max_age_hours
+                && !crate::config::RECALL_CACHE_MAX_AGE_HOURS_RANGE.contains(&hours)
+            {
+                anyhow::bail!(
+                    "{context}: features.memory entry for '{}': recall_cache_max_age_hours \
+                     ({hours}) must be between 0 and 168 hours",
+                    mem.server_host
+                );
+            }
             if let Some(after) = &mem.prune_after {
                 after.ages().map_err(|e| {
                     anyhow::anyhow!(

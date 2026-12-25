@@ -701,6 +701,16 @@ With a key set, each recall call of that flow can take half of the budget, and 2
 The keys do not change the recall of a failed tool call, which keeps a timeout of 2 seconds.
 They have no effect with `adaptive_recall: false`.
 
+### Saved session start
+
+(added in v3.16.0)
+
+llmenv keeps a copy of the last good session-start memories in the state directory, readable by your user only.
+When the memory server gives no answer at session start, llmenv sends the saved copy and tells the agent how old it is.
+Each part has its own copy: the wake-up pack, the project memories, and each scope recall.
+Set `recall_cache_max_age_hours` on the `features.memory` entry to change the age limit of 24 hours.
+The value `0` turns the copy off.
+
 ### Write breaker
 
 (added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.

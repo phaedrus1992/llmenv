@@ -1,10 +1,23 @@
 //! The defaults of a `features.memory` entry, shared by serde and `Memory::default`.
 
-use super::{Memory, default_listen_host};
+use super::Memory;
 
 /// The topics that hold facts for every project, as the ICM memory conventions name them.
 pub(super) fn default_global_topics() -> Vec<String> {
     vec!["preferences".to_string(), "errors-resolved".to_string()]
+}
+
+pub(super) fn default_retention_episodic() -> Option<String> {
+    Some("30d".to_string())
+}
+
+pub(super) fn default_retention_procedural() -> Option<String> {
+    Some("365d".to_string())
+}
+
+/// Default bind host for the memory server proxy.
+pub(super) fn default_listen_host() -> String {
+    "127.0.0.1".to_string()
 }
 
 pub(super) fn default_adaptive_recall() -> bool {
@@ -52,6 +65,7 @@ impl Default for Memory {
             wakeup_max_tokens: None,
             session_start_budget_secs: None,
             turn_start_budget_secs: None,
+            recall_cache_max_age_hours: None,
             adaptive_recall: default_adaptive_recall(),
             failure_recall: default_failure_recall(),
             always_load: None,

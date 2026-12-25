@@ -843,6 +843,7 @@ features:
 | `wakeup_max_tokens` | no | Token budget for the `SessionStart` wake-up call, `20`-`4000` (added in v3.8.0) |
 | `session_start_budget_secs` | no | Time budget of the recalls of a session start, `1`-`20` (added in v3.16.0) |
 | `turn_start_budget_secs` | no | Time budget of the recalls of a prompt and of a subagent start, `1`-`20` (added in v3.16.0) |
+| `recall_cache_max_age_hours` | no | How old the saved session start may be when the memory server gives no answer, `0`-`168`. `0` turns it off (added in v3.16.0) |
 | `adaptive_recall` | no | Per-session adaptive recall, `true` or `false`, default `true` (added in v3.12.0) |
 | `failure_recall` | no | Whether a failed tool call recalls memories about its error, `true` or `false`, default `true`. Needs `adaptive_recall` (added in v3.15.0) |
 | `global_topics` | no | Topics that the per-prompt recall reads from every project, default `[preferences, errors-resolved]` (added in v3.13.0) |
