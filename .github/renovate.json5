@@ -9,6 +9,16 @@
   // General settings
   // Off: no update needs dashboard approval; the Mend job log shows held ones (#3146).
   "dependencyDashboard": false,
+  // The pinned ICM release of the tool tier test, with its checksum.
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": [
+        "datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+ICM_VERSION: (?<currentValue>\\S+)\\s+ICM_SHA256: (?<currentDigest>[0-9a-f]{64})",
+      ],
+    },
+  ],
   "assigneesFromCodeOwners": true,
   // Track main plus the maintained release lines only. release/1.x and
   // release/2.x are unmaintained and get no updates, security fixes included.
