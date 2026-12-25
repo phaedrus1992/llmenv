@@ -45,12 +45,28 @@ pub(super) struct CorruptJobs {
     removed: crate::agent_notice::Batch,
     stuck: crate::agent_notice::Batch,
     kept: crate::agent_notice::Batch,
-    /// The job files that this pass removed.
-    pub(super) files_removed: usize,
-    /// The job files that this pass could not remove.
-    pub(super) files_stuck: usize,
-    /// The job files that this pass could not read and left in the queue.
-    pub(super) files_kept: usize,
+}
+
+/// How many job files that cannot be read had each outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Tally {
+    /// The content is bad, and the file is removed.
+    pub(super) removed: usize,
+    /// The content is bad, and the file cannot be removed.
+    pub(super) stuck: usize,
+    /// The file cannot be read now, and stays queued.
+    pub(super) kept: usize,
+}
+
+impl Tally {
+    pub(super) fn add(&mut self, fate: FileFate) {
+        match fate {
+            FileFate::Removed => self.removed += 1,
+            FileFate::Stuck => self.stuck += 1,
+            FileFate::Kept => self.kept += 1,
+            FileFate::Untouched => {}
+        }
+    }
 }
 
 /// What `CorruptJobs::settle` did with a job file.
@@ -72,9 +88,6 @@ impl CorruptJobs {
             removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
             stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
             kept: crate::agent_notice::Batch::new(kept_notice),
-            files_removed: 0,
-            files_stuck: 0,
-            files_kept: 0,
         }
     }
 
@@ -95,8 +108,9 @@ impl CorruptJobs {
                 );
                 FileFate::Untouched
             }
-            Err(e) if is_corrupt(&e) => {
-                // The counts and the notice of this value record whether the file is gone.
+            // A link to no file never reads, so it goes like a file with bad content.
+            Err(e) if is_corrupt(&e) || (path.is_symlink() && !path.exists()) => {
+                // The notice of this value says whether the file is gone.
                 if self.drop_file(path, &format!("{e:#}")) {
                     FileFate::Removed
                 } else {
@@ -104,7 +118,6 @@ impl CorruptJobs {
                 }
             }
             Err(e) => {
-                self.files_kept += 1;
                 tracing::error!(
                     file = %path.display(),
                     error = %format!("{e:#}"),
@@ -125,7 +138,7 @@ impl CorruptJobs {
         }
     }
 
-    /// Remove a job file that cannot be read, and count it. Its record is lost. Returns whether the
+    /// Remove a job file that cannot be read. Its record is lost. Returns whether the
     /// file is gone.
     #[must_use]
     fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
@@ -133,7 +146,6 @@ impl CorruptJobs {
         match checkpoint::complete(path) {
             Ok(()) => {
                 tracing::error!(file = %path.display(), reason, "a queued job file with bad content was removed");
-                self.files_removed += 1;
                 self.removed.add(
                     format!("removed the queued session log record {example}: {reason}"),
                     example,
@@ -147,7 +159,6 @@ impl CorruptJobs {
                     error = %format!("{e:#}"),
                     "a queued job file with bad content cannot be removed"
                 );
-                self.files_stuck += 1;
                 self.stuck.add(
                     format!(
                         "the queued session log record {example} cannot be read ({reason}) and \

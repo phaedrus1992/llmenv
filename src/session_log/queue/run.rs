@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use super::corrupt::{CorruptJobs, FileFate};
+use super::corrupt::{CorruptJobs, Tally};
 use super::{
     JOB_FILE_STUCK_NOTICE, Settled, Stopped, pending_counted, settle_failure, state_failure,
 };
@@ -27,17 +27,12 @@ pub(super) struct Drained {
     pub(super) held: usize,
     /// Jobs whose record the memory server accepted, but whose job file cannot be removed.
     pub(super) stuck: usize,
-    /// Job files that the run removed because they cannot be read.
-    pub(super) unreadable: usize,
-    /// Job files that the run could not remove after it found their content bad.
-    pub(super) unreadable_stuck: usize,
-    /// Job files that the run could not read, and left in the queue.
-    pub(super) unreadable_kept: usize,
-    /// Job files that the last listing of the run could not remove. A later listing counts the
-    /// same files again, so the last count replaces the earlier ones.
-    pub(super) listed_stuck: usize,
-    /// Job files that the last listing of the run could not read, and left in the queue.
-    pub(super) listed_kept: usize,
+    /// Job files that cannot be read. `removed` counts every listing and step of the run, and
+    /// `stuck` and `kept` count the steps only.
+    pub(super) unreadable: Tally,
+    /// The counts of the last listing of the run. A later listing counts the same files again, so
+    /// the last count replaces the earlier ones.
+    pub(super) listed: Tally,
     /// Jobs left in the queue because their lock file cannot be opened or checked. The run goes on
     /// with the jobs behind them.
     pub(super) lock_faults: usize,
@@ -149,9 +144,11 @@ impl Run<'_> {
             {
                 self.done.listings += 1;
             }
-            self.done.unreadable += scan.removed;
-            self.done.listed_stuck = scan.stuck;
-            self.done.listed_kept = scan.kept;
+            self.done.unreadable.removed += scan.files.removed;
+            self.done.listed = Tally {
+                removed: 0,
+                ..scan.files
+            };
             self.queue = scan
                 .jobs
                 .into_iter()
@@ -169,17 +166,12 @@ impl Run<'_> {
         let Some(path) = self.next_path()? else {
             return Ok(Step::End);
         };
-        let checkpoint = match checkpoint::load(&path) {
+        let listed = match checkpoint::load(&path) {
             Ok(checkpoint) => checkpoint,
             // Another process finished the job after the listing.
             Err(_) if job_lock::finished(&path) => return Ok(Step::Next),
             Err(_) => return Ok(self.unreadable(&path)),
         };
-        if let Some(reason) = checkpoint::unrunnable_reason(&checkpoint) {
-            let removed = self.dropped.drop_job(&path, &checkpoint, &reason);
-            self.count_removal(removed);
-            return Ok(Step::Next);
-        }
         // A record child of this checkpoint can run now. It holds the same lock, so this drain
         // leaves the job to it (#4231).
         let held = match job_lock::take_unfinished(&path, JobKind::SessionLogRecord) {
@@ -187,6 +179,10 @@ impl Run<'_> {
             // The fault belongs to this job. The jobs behind it can still run, and this one stays
             // queued, so the run ends with an error that counts it.
             Err(e) => {
+                // A lock that cannot be opened has no holder, so a job that cannot run goes.
+                if self.drop_unrunnable(&path, &listed) {
+                    return Ok(Step::Next);
+                }
                 tracing::error!(
                     file = %path.display(),
                     error = %format!("{e:#}"),
@@ -214,6 +210,16 @@ impl Run<'_> {
         self.send(&path, held)
     }
 
+    /// Removes a job that cannot run, and counts it. Returns whether the job was such a job.
+    fn drop_unrunnable(&mut self, path: &Path, checkpoint: &Checkpoint) -> bool {
+        let Some(reason) = checkpoint::unrunnable_reason(checkpoint) else {
+            return false;
+        };
+        let removed = self.dropped.drop_job(path, checkpoint, &reason);
+        self.count_removal(removed);
+        true
+    }
+
     /// A job file that the run cannot load. A file with bad content is removed, with a notice. A
     /// failed read leaves the file queued and counted, and the run goes on with the jobs behind
     /// it, as the listing does. A file that cannot be removed is also counted by the read of the
@@ -221,13 +227,7 @@ impl Run<'_> {
     fn unreadable(&mut self, path: &Path) -> Step {
         // The settle logs its own cause, because it reads the file again and decides on that
         // read, not on the first error.
-        let fate = self.corrupt.settle(path);
-        match fate {
-            FileFate::Removed => self.done.unreadable += 1,
-            FileFate::Stuck => self.done.unreadable_stuck += 1,
-            FileFate::Kept => self.done.unreadable_kept += 1,
-            FileFate::Untouched => {}
-        }
+        self.done.unreadable.add(self.corrupt.settle(path));
         Step::Next
     }
 
@@ -249,6 +249,11 @@ impl Run<'_> {
             return Ok(step);
         };
         let checkpoint = &checkpoint;
+        // The check runs under the lock, so a record child never loses the file that it holds.
+        if self.drop_unrunnable(path, checkpoint) {
+            drop(held);
+            return Ok(Step::Next);
+        }
         let payload = match serde_json::from_value::<RecordPayload>(checkpoint.inputs.clone()) {
             Ok(payload) => payload,
             Err(e) => {

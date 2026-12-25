@@ -19,9 +19,9 @@ impl Files {
     /// The counts of one read of the queue folder. A file that the read removed is lost.
     pub(super) fn of(scan: &Scan) -> Self {
         Self {
-            lost: scan.removed,
-            stuck: scan.stuck,
-            kept: scan.kept,
+            lost: scan.files.removed,
+            stuck: scan.files.stuck,
+            kept: scan.files.kept,
         }
     }
 }
