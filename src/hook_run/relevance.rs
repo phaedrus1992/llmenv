@@ -7,8 +7,11 @@ use std::path::Path;
 
 use crate::hook_run::session_ledger::{Activity, ToolError};
 
-const QUERY_CAP: usize = 600;
-const PROMPT_CAP: usize = 500;
+/// The time of a recall follows the length of its query. Design:
+/// docs/superpowers/specs/2026-12-22-recall-speed-design.md
+const RECALL_QUERY_CAP: usize = 200;
+/// The short length is not tested for an error query.
+const ERROR_QUERY_CAP: usize = 600;
 const TAIL_CAP: usize = 300;
 const ACTIVITY_WINDOW: usize = 10;
 const FANOUT_KEYWORDS: usize = 2;
@@ -34,14 +37,14 @@ fn cap_chars(text: &str, max: usize) -> String {
         .to_string()
 }
 
-fn join_capped(parts: &[String]) -> String {
+fn join_capped(parts: &[String], cap: usize) -> String {
     let joined = parts
         .iter()
         .filter(|p| !p.is_empty())
         .cloned()
         .collect::<Vec<_>>()
         .join(" ");
-    cap_chars(&joined, QUERY_CAP)
+    cap_chars(&joined, cap)
 }
 
 /// Reduce a tool call to the part that names a topic: a file path or a command name.
@@ -122,12 +125,13 @@ pub(crate) fn turn_query(signals: &TurnSignals<'_>) -> String {
         .filter(|e| e.at > signals.last_turn_at)
         .map(|e| strip_exit_code(&e.head))
         .unwrap_or_default();
-    join_capped(&[
-        cap_chars(signals.prompt, PROMPT_CAP),
+    let parts = [
+        signals.prompt.to_string(),
         activity_terms(signals.activity).join(" "),
         fresh_error,
         cap_chars(signals.assistant_tail.unwrap_or_default(), TAIL_CAP),
-    ])
+    ];
+    join_capped(&parts, RECALL_QUERY_CAP)
 }
 
 /// The `[topic]` of one recall record.
@@ -175,7 +179,8 @@ fn strip_exit_code(error: &str) -> String {
 
 /// The recall query for one failed tool call.
 pub(crate) fn error_query(tool: &str, error: &str) -> String {
-    join_capped(&[tool.to_string(), strip_exit_code(error)])
+    let parts = [tool.to_string(), strip_exit_code(error)];
+    join_capped(&parts, ERROR_QUERY_CAP)
 }
 
 /// The recall query for a new subagent.
@@ -185,8 +190,11 @@ pub(crate) fn subagent_query(
     activity: &VecDeque<Activity>,
 ) -> String {
     match task {
-        Some(task) => cap_chars(task, QUERY_CAP),
-        None => join_capped(&[agent_type.to_string(), activity_terms(activity).join(" ")]),
+        Some(task) => cap_chars(task, RECALL_QUERY_CAP),
+        None => {
+            let parts = [agent_type.to_string(), activity_terms(activity).join(" ")];
+            join_capped(&parts, RECALL_QUERY_CAP)
+        }
     }
 }
 
@@ -396,13 +404,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_prompt_takes_the_whole_turn_query() {
+        let prompt = "x".repeat(100) + &"y".repeat(200);
+        let empty = VecDeque::new();
+        let errors = VecDeque::new();
+        let q = turn_query(&signals(&prompt, &empty, &errors, 0, Some("tail")));
+        assert_eq!(q, prompt[..RECALL_QUERY_CAP]);
+    }
+
+    #[test]
+    fn a_long_task_and_a_long_error_keep_their_own_caps() {
+        let task = "t".repeat(700);
+        let query = subagent_query(Some(&task), "Explore", &VecDeque::new());
+        assert_eq!(query.len(), RECALL_QUERY_CAP);
+        assert_eq!(error_query("Bash", &"e".repeat(700)).len(), ERROR_QUERY_CAP);
+    }
+
     proptest! {
         #[test]
         fn caps_never_split_a_char(prompt in "\\PC{0,900}", tail in "\\PC{0,900}") {
             let empty = VecDeque::new();
             let errors = VecDeque::new();
             let q = turn_query(&signals(&prompt, &empty, &errors, 0, Some(&tail)));
-            prop_assert!(q.chars().count() <= QUERY_CAP);
+            prop_assert!(q.chars().count() <= RECALL_QUERY_CAP);
             prop_assert_eq!(q, turn_query(&signals(&prompt, &empty, &errors, 0, Some(&tail))));
         }
     }

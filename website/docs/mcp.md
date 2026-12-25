@@ -676,6 +676,8 @@ details.
 By default, llmenv sends each memory once per model context.
 It chooses memories from the prompt, the recent tool calls, the newest tool error, and the task of a new subagent.
 A compaction or `/clear` resets the state, so the scope-tagged memories go out again.
+(changed in v3.16.0) The query of a prompt or a subagent has 200 characters at most, because the time of a recall follows the length of its query.
+An error recall keeps 600 characters.
 Set `features.memory[].adaptive_recall: false` to send the same scope-tagged memories on every prompt.
 See [`memory:`](configuration.md#featuresmemory) and [`hook-run`](commands.md#hook-run).
 
