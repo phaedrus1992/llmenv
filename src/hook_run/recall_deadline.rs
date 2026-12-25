@@ -14,11 +14,11 @@ mod cut;
 pub(crate) use cut::Cut;
 
 /// The budget of a session start. A healthy local server answers in milliseconds, so a few
-/// seconds covers a slow server. The value is fixed until a config key sets it (#4038).
+/// seconds covers a slow server. A config key can change it.
 const DEFAULT_SESSION_START_BUDGET: Duration = Duration::from_secs(5);
 
 /// The budget of a prompt and of a subagent start. The agent waits for these hooks, so the bound is
-/// shorter than the session start one. The value is fixed until a config key sets it (#4038).
+/// shorter than the session start one. A config key can change it.
 const DEFAULT_WAITING_BUDGET: Duration = Duration::from_secs(3);
 
 /// A hook flow that bounds the wall time of its recall calls.
@@ -226,6 +226,26 @@ mod tests {
         let turn = Deadline::turn_start(None).cut_notice();
         assert!(turn.contains("turn start recall budget of 3 s"), "{turn}");
         assert!(turn.contains("llmenv doctor"), "{turn}");
+    }
+
+    #[tokio::test]
+    async fn a_call_is_cut_at_a_configured_budget() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok::<_, anyhow::Error>(())
+        };
+        let error = within(Some(Deadline::turn_start(Some(1))), slow())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("budget of 1 s"), "{error}");
+    }
+
+    #[test]
+    fn the_fanout_cutoff_is_half_of_the_turn_budget() {
+        use super::super::adaptive::{WAVE2_CUTOFF, wave2_cutoff};
+        assert_eq!(wave2_cutoff(Some(10)), Duration::from_secs(5));
+        assert_eq!(wave2_cutoff(None), WAVE2_CUTOFF);
+        assert_eq!(wave2_cutoff(Some(3)), WAVE2_CUTOFF);
     }
 
     #[test]

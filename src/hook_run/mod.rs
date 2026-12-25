@@ -498,10 +498,7 @@ async fn run_event_memory(mut call: MemoryCall<'_>) -> anyhow::Result<HookText> 
         global_topics: call.settings.map_or(&[], |s| &s.global_topics),
         failure_recall: call.settings.is_none_or(|s| s.failure_recall),
         state_dir,
-        // Half of the turn budget, so the second wave has as long as the first.
-        wave2_cutoff: turn_budget_secs.map_or(adaptive::WAVE2_CUTOFF, |secs| {
-            Duration::from_secs(secs.into()) / 2
-        }),
+        wave2_cutoff: adaptive::wave2_cutoff(turn_budget_secs),
         session_budget_secs: call.settings.and_then(|s| s.session_start_budget_secs),
         turn_budget_secs,
     };

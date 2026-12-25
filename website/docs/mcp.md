@@ -685,10 +685,10 @@ See [`memory:`](configuration.md#featuresmemory) and [`hook-run`](commands.md#ho
 The keyword and topic fanouts run only when those recalls leave room in the 8,000-byte budget, because fanout memories only fill the bytes that are left.
 A recall skipped for the budget counts in the "recall queries skipped" notice.
 When the budget is already full before the first recall, no recall runs for that prompt.
-When the first recalls take more than 1.5 seconds, the fanouts do not run, and the llmenv log records the skip.
+When the first recalls take more than half of the turn budget, 1.5 seconds by default, the fanouts do not run, and the llmenv log records the skip.
 
 (added in v3.15.0) The recall calls of one hook run share a time budget.
-A session start has 5 seconds, and a prompt and a subagent start have 3 seconds each.
+By default, a session start has 5 seconds, and a prompt and a subagent start have 3 seconds each.
 A call that runs past the budget is cut, and the agent gets a notice that names the budget.
 A slow memory server therefore cannot hold a prompt or a subagent start for longer than the budget.
 A cut call is not a failed recall, and a scope set with a cut call is not marked as sent.
@@ -698,7 +698,8 @@ After three failed recall calls in a row, the breaker skips recall for five minu
 (changed in v3.16.0) Set `session_start_budget_secs` and `turn_start_budget_secs` on the
 `features.memory` entry to change the two budgets, from 1 to 20 seconds.
 With a key set, each recall call of that flow can take half of the budget, and 2 seconds at least.
-The fanouts run when the first recalls take less than half of the turn budget.
+The keys do not change the recall of a failed tool call, which keeps a timeout of 2 seconds.
+They have no effect with `adaptive_recall: false`.
 
 ### Write breaker
 

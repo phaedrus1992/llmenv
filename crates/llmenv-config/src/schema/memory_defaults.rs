@@ -15,11 +15,6 @@ pub(super) fn default_failure_recall() -> bool {
     true
 }
 
-/// Manual, not derived (#1044): `listen_host`'s real default is
-/// `default_listen_host()` (`"127.0.0.1"`), not `String::default()`
-/// (`""`) — a bare `#[derive(Default)]` would silently diverge from the
-/// `#[serde(default = "default_listen_host")]` value every other
-/// construction path (deserialization) actually uses.
 impl Memory {
     /// The recall budget keys that are set, with their names.
     pub fn recall_budgets(&self) -> impl Iterator<Item = (&'static str, u32)> {
@@ -32,6 +27,11 @@ impl Memory {
     }
 }
 
+/// Manual, not derived (#1044): `listen_host`'s real default is
+/// `default_listen_host()` (`"127.0.0.1"`), not `String::default()`
+/// (`""`) — a bare `#[derive(Default)]` would silently diverge from the
+/// `#[serde(default = "default_listen_host")]` value every other
+/// construction path (deserialization) actually uses.
 impl Default for Memory {
     fn default() -> Self {
         Self {

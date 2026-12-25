@@ -55,6 +55,12 @@ const FAILURE_LIMIT: u8 = 5;
 const TAIL_CHARS: usize = 300;
 /// Wave 2 would push a slow backend past the latency that a prompt tolerates.
 pub(super) const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
+
+/// The cutoff for a configured turn budget: half of it, so the second wave has as long as the
+/// first.
+pub(in crate::hook_run) fn wave2_cutoff(turn_budget_secs: Option<u32>) -> Duration {
+    turn_budget_secs.map_or(WAVE2_CUTOFF, |secs| Duration::from_secs(secs.into()) / 2)
+}
 /// The mark icm puts at the end of a record it cut short.
 const CUT_MARKER: &str = "[…]";
 /// The topic of the fixes that work in every project.
