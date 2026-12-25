@@ -219,7 +219,7 @@ fn a_recorded_job_leaves_neither_its_job_file_nor_its_lock_file() {
 fn a_job_that_cannot_run_stays_while_a_record_child_holds_it() {
     let dir = tempfile::tempdir().unwrap();
     let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-6");
-    checkpoint::update(&job, |j| j.attempts = checkpoint::MAX_ATTEMPTS).unwrap();
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
     let _child = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
         .unwrap()
         .unwrap();
@@ -244,4 +244,45 @@ fn a_link_to_no_file_is_removed_from_the_queue() {
     assert_eq!(scan.files.removed, 1);
     assert!(!link.is_symlink());
     assert_eq!(scan.jobs.len(), 1);
+}
+
+#[test]
+fn a_resume_keeps_a_job_that_cannot_run_while_a_child_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-8");
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let mut dropped = checkpoint::DroppedJobs::new();
+    let listed = checkpoint::load(&job).unwrap();
+
+    dropped.drop_unless_held(&job, &listed, "gone");
+    assert!(job.exists(), "the record child keeps its job file");
+
+    drop(held);
+    dropped.drop_unless_held(&job, &listed, "gone");
+    assert!(!job.exists());
+}
+
+#[test]
+fn a_link_that_cannot_be_checked_stays_in_the_queue() {
+    use crate::session_log::queue::test_support::mode;
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-9");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("target"), "{}").unwrap();
+    let link = job.with_file_name(format!("{}-held.json", JobKind::SessionLogRecord.as_str()));
+    std::os::unix::fs::symlink(locked.join("target"), &link).unwrap();
+    mode(&locked, 0o000);
+
+    let scan = super::super::pending_counted(dir.path());
+    mode(&locked, 0o700);
+
+    assert_eq!(scan.unwrap().files.kept, 1);
+    assert!(
+        link.is_symlink(),
+        "a failed stat does not prove that the target is gone"
+    );
 }

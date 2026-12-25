@@ -109,7 +109,10 @@ impl CorruptJobs {
                 FileFate::Untouched
             }
             // A link to no file never reads, so it goes like a file with bad content.
-            Err(e) if is_corrupt(&e) || (path.is_symlink() && !path.exists()) => {
+            Err(e)
+                if is_corrupt(&e)
+                    || (path.is_symlink() && matches!(path.try_exists(), Ok(false))) =>
+            {
                 // The notice of this value says whether the file is gone.
                 if self.drop_file(path, &format!("{e:#}")) {
                     FileFate::Removed

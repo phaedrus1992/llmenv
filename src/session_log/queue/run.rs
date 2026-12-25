@@ -145,6 +145,9 @@ impl Run<'_> {
                 self.done.listings += 1;
             }
             self.done.unreadable.removed += scan.files.removed;
+            // This listing holds each stuck and kept file that a step met, so it replaces them.
+            self.done.unreadable.stuck = 0;
+            self.done.unreadable.kept = 0;
             self.done.listed = Tally {
                 removed: 0,
                 ..scan.files
@@ -179,8 +182,10 @@ impl Run<'_> {
             // The fault belongs to this job. The jobs behind it can still run, and this one stays
             // queued, so the run ends with an error that counts it.
             Err(e) => {
-                // A lock that cannot be opened has no holder, so a job that cannot run goes.
-                if self.drop_unrunnable(&path, &listed) {
+                // With no lock file there is no holder, so a job that cannot run goes.
+                if job_lock::no_holder(&job_lock::beside(&path))
+                    && self.drop_unrunnable(&path, &listed)
+                {
                     return Ok(Step::Next);
                 }
                 tracing::error!(

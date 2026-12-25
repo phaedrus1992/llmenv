@@ -21,11 +21,15 @@ if [[ -z "$HARNESS_SCRATCH" || ! -d "$HARNESS_SCRATCH" ]]; then
 fi
 # A CI runner has no `trash`.
 discard() {
-  if command -v trash >/dev/null 2>&1; then
-    trash "$1"
-  else
-    find "$1" -depth -delete
-  fi || echo "harness: cannot remove the test folder $1" >&2
+  local path
+  for path in "$@"; do
+    [[ -e "$path" ]] || continue
+    if command -v trash >/dev/null 2>&1; then
+      trash "$path"
+    else
+      find "$path" -depth -delete
+    fi || echo "harness: cannot remove the test folder $path" >&2
+  done
 }
 trap 'discard "$HARNESS_SCRATCH"' EXIT
 mkdir -p "$HARNESS_SCRATCH/gh-config" "$HARNESS_SCRATCH/bin" || exit 1
@@ -873,7 +877,7 @@ run_drift() {
     TOOL_OUTPUT="${TOOL_OUTPUT:-}" \
     SOURCE_REF=source TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 }
 
 # ---------------------------------------------------------------------------
@@ -888,7 +892,7 @@ test_2166_same_pin_bump_and_lockfiles_resolve() {
   manifest=$(cd "$DRIFT_REPO" && cat Cargo.toml)
   cargo_lock=$(cd "$DRIFT_REPO" && cat Cargo.lock)
   npm_lock=$(cd "$DRIFT_REPO" && cat website/package-lock.json)
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
 
   if [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$manifest" == *'version = "4.0.0-alpha.1"'* ]] &&
     [[ "$cargo_lock" == regenerated-by-cargo ]] && [[ "$npm_lock" == regenerated-by-npm ]]; then
@@ -900,7 +904,7 @@ test_2166_same_pin_bump_and_lockfiles_resolve() {
 
 test_2166_newer_source_pin_bails() {
   run_drift 1.0.2
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"newer than target"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
@@ -908,7 +912,7 @@ test_2166_newer_source_pin_bails() {
 
 test_2166_lockfile_tool_failure_bails_naming_command() {
   FAIL_TOOL=npm run_drift 1.0.1
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"npm install --package-lock-only"* ]] &&
     return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
@@ -919,7 +923,7 @@ test_2166_lockfile_tool_failure_bails_naming_command() {
 # controls (#2271).
 test_2271_lockfile_tool_output_is_sanitized() {
   TOOL_OUTPUT="warning: path nope ::stop-commands::tok" run_drift 1.0.1
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$DRIFT_OUT" == *"warning: path nope"* ]] &&
     [[ "$DRIFT_OUT" != *"::stop-commands::"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
@@ -928,7 +932,7 @@ test_2271_lockfile_tool_output_is_sanitized() {
 
 test_2166_target_without_manifest_script_bails() {
   run_drift 1.0.1 no-script
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"could not read the manifest-check script"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
@@ -1038,7 +1042,7 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
   discard "$repo"
-  trash "$credfile" 2>/dev/null || true
+  discard "$credfile"
 
   if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
@@ -1121,7 +1125,7 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
   discard "$repo"
-  trash "$runner_temp" 2>/dev/null || true
+  discard "$runner_temp"
 
   if [[ "$file_survived" -eq 0 ]] && grep -q '^AUTHORIZATION: basic' <<<"$out"; then
     return 0
@@ -1158,8 +1162,8 @@ test_1540_includeif_removal_does_not_delete_non_matching_files() {
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
   discard "$repo"
-  trash "$runner_temp" 2>/dev/null || true
-  trash "$credfile" 2>/dev/null || true
+  discard "$runner_temp"
+  discard "$credfile"
 
   if [[ "$file_survived" -eq 1 ]]; then
     return 0
@@ -1693,7 +1697,7 @@ printf '  origin/release/3.x\n  origin/release/x::stop-commands::tok\n  origin/r
 STUB
   chmod +x "$stubs/git"
   branches=$(PATH="$stubs:$PATH" bash -c "$(detect_branches_block)" 2>&1)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   out=$(CURRENT="release/3.x" BRANCHES="$branches" bash -c "$(target_list_block)" 2>&1)
 
   if [[ "$branches" == $'release/3.x\nrelease/4.x' ]] && [[ "$out" == $'release/4.x\nmain' ]]; then
@@ -1776,7 +1780,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/5.x \
     SOURCE_DESC=release/4.x bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" "$stubs" 2>/dev/null || true
+  discard "$repo" "$stubs"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"git checkout --ours failed"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1815,7 +1819,7 @@ test_2271_failed_pr_create_is_not_reported_as_opened() {
   chmod +x "$stubs/git" "$stubs/gh"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x SOURCE_DESC=release/3.x bash -c "$(new_merge_branch_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::Failed to create PR for"* ]] &&
     [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
@@ -1834,7 +1838,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128; no stderr)"* ]] &&
     return 0
@@ -1913,7 +1917,7 @@ test_2273_approves_only_own_runs_on_the_merge_branch() {
   runs_json >"$dir/runs.1"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve" ]] && return 0
   printf '  approved: %s\n  out: %s\n' "${approved//$'\n'/ | }" "${out//$'\n'/ | }" >&2
   return 1
@@ -1927,7 +1931,7 @@ test_2273_approves_a_run_gated_after_the_first_hit() {
     >"$dir/runs.3"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(sort "$dir/approved" 2>/dev/null | tr '\n' ' ')
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve repos/owner/repo/actions/runs/15/approve " ]] &&
     return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -1938,7 +1942,7 @@ test_2273_list_failure_is_a_sanitized_warning() {
   local dir out
   dir=$(make_approve_stubs)
   out=$(LIST_FAIL=1 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::"*"HTTP 401 Bad credentials"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1950,7 +1954,7 @@ test_2273_approve_failure_is_a_sanitized_warning() {
   dir=$(make_approve_stubs)
   runs_json >"$dir/runs.1"
   out=$(APPROVE_FAIL=1 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::failed to approve run 11"*"HTTP 403"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1964,7 +1968,7 @@ test_2273_list_is_filtered_and_paginated() {
   dir=$(make_approve_stubs)
   out=$(run_approve "$dir" "$SHA40")
   listed=$(head -1 "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$listed" == *"--paginate"* ]] && [[ "$listed" == *"head_sha=$SHA40"* ]] &&
     [[ "$listed" == *"status=action_required"* ]] && [[ "$listed" == *"branch=$MB"* ]] &&
     [[ "$listed" == *"per_page=100"* ]] && return 0
@@ -1979,7 +1983,7 @@ test_2273_failed_approval_is_retried() {
   runs_json >"$dir/runs.2"
   out=$(APPROVE_FAIL_ONCE=1 run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve" ]] && return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
   return 1
@@ -1991,7 +1995,7 @@ test_2273_one_failed_round_is_not_a_list_warning() {
   dir=$(make_approve_stubs)
   runs_json >"$dir/runs.1"
   out=$(LIST_FAIL_ROUND=6 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" != *"could not list runs"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -2011,7 +2015,7 @@ test_2273_filter_skips_runs_with_missing_fields() {
 EOF
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/24/approve" ]] && [[ "$out" != *"::warning::"* ]] &&
     return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -2025,13 +2029,13 @@ test_2273_sha_shape_boundaries() {
     dir=$(make_approve_stubs)
     run_approve "$dir" "$sha" >/dev/null
     listed=$(cat "$dir/listed" 2>/dev/null)
-    trash "$dir" 2>/dev/null || true
+    discard "$dir"
     [[ -z "$listed" ]] || bad+=" [$sha]"
   done
   dir=$(make_approve_stubs)
   run_approve "$dir" "$SHA40" >/dev/null
   listed=$(cat "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -n "$listed" ]] || bad+=" [valid SHA made no call]"
   [[ -z "$bad" ]] && return 0
   echo "  wrong result for:$bad" >&2
@@ -2044,7 +2048,7 @@ test_2273_nothing_pending_never_approves() {
   out=$(run_approve "$dir" "$SHA40")
   local approved
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -z "$approved" ]] && [[ "$out" == *"No run for $SHA40 waited for approval"* ]] &&
     [[ "$out" != *"::warning::"* ]] && return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -2060,7 +2064,7 @@ test_2273_approve_failure_does_not_halt() {
 approve_pending_runs '$SHA40' '$MB'
 echo reached-end" 2>&1)
   local rc=$?
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ $rc -eq 0 ]] && [[ "$out" == *"reached-end"* ]] && return 0
   printf '  rc: %s\n  out: %s\n' "$rc" "${out//$'\n'/ | }" >&2
   return 1
@@ -2071,7 +2075,7 @@ test_2273_invalid_sha_makes_no_api_call() {
   dir=$(make_approve_stubs)
   out=$(run_approve "$dir" "")
   listed=$(cat "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -z "$listed" ]] && [[ "$out" == *"::warning::"*"no valid commit SHA"* ]] && return 0
   printf '  listed: %s\n  out: %s\n' "$listed" "${out//$'\n'/ | }" >&2
   return 1
@@ -2172,7 +2176,7 @@ exit 0
 STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" RETRY_TARGET=release/4.x bash -c "$(up_to_date_skip_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   [[ "$out" == *"Retry reached its own target release/4.x"* ]] && [[ "$out" != *"INTO:main"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2226,7 +2230,7 @@ test_2280_unreadable_target_ref_halts() {
   local dir out
   dir=$(target_check_stubs 128 1)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::error::cannot read origin/release/4.x"* ]] && [[ "$out" != *NEXT* ]] &&
     [[ "$out" == *"HALTED=target ref unreadable at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2237,7 +2241,7 @@ test_2280_ancestry_check_failure_halts() {
   local dir out
   dir=$(target_check_stubs 0 128)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::error::git merge-base --is-ancestor failed (exit 128)"* ]] && [[ "$out" != *NEXT* ]] &&
     [[ "$out" == *"HALTED=ancestry check failed at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2248,7 +2252,7 @@ test_2280_not_an_ancestor_still_merges() {
   local dir out
   dir=$(target_check_stubs 0 1)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *NEXT* ]] && [[ "$out" == *"HALTED="* ]] && [[ "$out" != *"::error::"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -2288,7 +2292,7 @@ exit 0
 STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" bash -c "$(up_to_date_skip_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"MERGE_FROM:origin/release/4.x DESC:release/4.x INTO:main"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2366,7 +2370,7 @@ STUB
     SOURCE_DESC=release/3.x MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" ls_rc=0 \
     bash -c "$(existing_branch_update_block)
 echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
     [[ "$out" == *"HALTED=merge failed updating forward-merge/release/3.x-to-release/4.x"* ]] &&
@@ -2411,7 +2415,7 @@ run_stale_arm() {
     SOURCE_DESC=release/3.x MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" ls_rc=0 \
     bash -c "$(existing_branch_update_block)
 echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 }
 
 test_2272_orphan_branch_is_updated_and_gets_a_new_pr() {
@@ -2439,7 +2443,7 @@ test_2272_open_pr_is_updated_in_place() {
   out=$(GH_LOG="$log" run_stale_arm 1)
   local calls
   calls=$(cat "$log")
-  trash "$log" 2>/dev/null || true
+  discard "$log"
   [[ "$out" == *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] &&
     [[ "$out" == *"HELD=PR already open for release/4.x (branch updated with release/3.x)"* ]] &&
     [[ "$calls" == *"pr list --head forward-merge/release/3.x-to-release/4.x --state open"* ]] &&
@@ -2544,7 +2548,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128): fatal: Authentication failed"* ]] &&
     [[ "$out" != *"::stop-commands::"* ]] &&
@@ -2703,7 +2707,7 @@ STUB
     MERGE_BRANCH="forward-merge/rel-to-target" ls_rc=0 \
     bash -c "$script" 2>&1)
   local rc=$?
-  trash "$git_stub" 2>/dev/null || rm -rf "$git_stub"
+  discard "$git_stub"
 
   if [[ $rc -ne 0 ]]; then
     echo "  block exited $rc, expected 0. Output:" >&2
@@ -2882,7 +2886,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ "$before" == "$after" ]] && [[ "$out" != *"Reset stale"* ]] &&
@@ -3302,7 +3306,7 @@ test_2803_approve_reports_an_unparsable_run_list() {
   out=$(env -i PATH="$dir:$PATH" GITHUB_REPOSITORY=o/r bash -c "sleep() { :; }
 $(workflow_function approve_pending_runs)
 approve_pending_runs 0123456789abcdef0123456789abcdef01234567 forward-merge/x" 2>&1)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::could not list runs"* && "$out" != *"No run for"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -3322,7 +3326,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ -n "$before" && "$before" == "$after" ]] &&
@@ -3397,7 +3401,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ -n "$before" && "$before" == "$after" ]] &&

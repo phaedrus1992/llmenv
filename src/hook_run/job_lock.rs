@@ -232,6 +232,15 @@ pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Resul
     Ok(None)
 }
 
+/// True when no process can hold `lock`, so a failed [`take`] of it hides no holder: there is no
+/// lock file, or the entry is not a file. A stat error is not a confirmed absence.
+pub(crate) fn no_holder(lock: &Path) -> bool {
+    match lock.symlink_metadata() {
+        Ok(entry) => !entry.is_file(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Remove the lock file beside `checkpoint` when the checkpoint is gone. The caller may hold the
 /// lock, because the removal runs before the lock is released, and a later `take` checks the inode
 /// of the lock file. A file that cannot be removed is logged, and the prune removes it later.

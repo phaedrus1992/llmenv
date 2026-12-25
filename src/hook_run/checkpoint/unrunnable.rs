@@ -89,6 +89,32 @@ impl DroppedJobs {
         self.drop_into(path, checkpoint, reason, false)
     }
 
+    /// [`Self::drop_job`] under the job lock. A job that a child holds stays. The notice of this
+    /// value reports the removal, so the caller keeps no count.
+    pub(crate) fn drop_unless_held(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
+        use crate::hook_run::job_lock;
+        let lock = match job_lock::of_checkpoint(path, checkpoint) {
+            Ok(lock) => lock,
+            Err(e) => {
+                tracing::error!("job {} stays, its lock has no place: {e:#}", path.display());
+                return;
+            }
+        };
+        let _held = match job_lock::take(&lock, checkpoint.kind) {
+            Ok(Some(held)) => Some(held),
+            Ok(None) => return job_lock::note_busy(&lock, checkpoint.kind),
+            Err(_) if job_lock::no_holder(&lock) => None,
+            Err(e) => {
+                tracing::error!(
+                    "job {} stays, its lock cannot be taken: {e:#}",
+                    path.display()
+                );
+                return;
+            }
+        };
+        let _removed = self.drop_job(path, checkpoint, reason);
+    }
+
     /// [`Self::drop_job`] for a job that ran and failed until it used its attempts. Its work is
     /// lost, so its notice names a fix (#4217).
     #[must_use]
