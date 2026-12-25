@@ -106,11 +106,15 @@ impl DroppedJobs {
             Ok(None) => return job_lock::note_busy(&lock, checkpoint.kind),
             Err(_) if job_lock::no_holder(&lock) => None,
             Err(e) => {
-                crate::agent_notice::record_logged(format!(
-                    "llmenv: the background job {} stays, because its lock cannot be taken \
-                     ({e:#}). Fix: run `llmenv doctor` to check the state folder.",
+                tracing::error!(
+                    "job {} stays, its lock cannot be taken: {e:#}",
                     path.display()
-                ));
+                );
+                // One fixed text, so a pass with many such jobs gives one notice (#3507).
+                crate::agent_notice::record_logged(
+                    "llmenv: a background job stays, because its lock cannot be taken. Fix: run \
+                     `llmenv doctor` to check the state folder. The llmenv log names the job.",
+                );
                 return;
             }
         };

@@ -334,3 +334,22 @@ fn a_link_that_loops_is_removed_from_the_queue() {
     assert_eq!(scan.files.removed, 1);
     assert!(!link.is_symlink());
 }
+
+#[test]
+fn a_job_that_a_child_finished_is_not_reported_as_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-13");
+    let listed = checkpoint::load(&job).unwrap();
+    std::fs::remove_file(&job).unwrap();
+    let mut dropped = checkpoint::DroppedJobs::new();
+
+    dropped.drop_unless_held(&job, &listed, "llmenv-4699-reason");
+    drop(dropped);
+
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(!notices.contains("llmenv-4699-reason"), "{notices}");
+    assert!(
+        !job_lock::beside(&job).exists(),
+        "the lock goes with the job"
+    );
+}
