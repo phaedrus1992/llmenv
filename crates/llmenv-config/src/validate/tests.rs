@@ -3955,3 +3955,28 @@ fn a_pin_with_no_known_form_names_the_three_forms() {
     assert!(text.contains("m:p@6.1"), "{text}");
     assert!(text.contains("40 or 64"), "{text}");
 }
+
+#[test]
+fn a_recall_budget_is_accepted_from_1_to_20_seconds() {
+    let validate = |session: u32| {
+        let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
+        mem.session_start_budget_secs = Some(session);
+        let host = std::collections::BTreeMap::from([(
+            "h".to_string(),
+            crate::HostEntry {
+                addr: "127.0.0.1".to_string(),
+            },
+        )]);
+        config_with_memory_and_host(vec![mem], host).validate()
+    };
+    for accepted in [1, 20] {
+        assert!(validate(accepted).is_ok(), "{accepted}");
+    }
+    for refused in [0, 21] {
+        let error = validate(refused).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("session_start_budget_secs ({refused})")),
+            "{error}"
+        );
+    }
+}

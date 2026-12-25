@@ -158,6 +158,16 @@ impl McpHttpClient {
         self
     }
 
+    /// A request to the server. A configured recall budget gives each request of a recall a longer
+    /// timeout, the handshake included (#4038).
+    fn post(&self) -> reqwest::RequestBuilder {
+        let builder = self.client.post(&self.url);
+        match self.recall_deadline.and_then(Deadline::call_timeout) {
+            Some(timeout) => builder.timeout(timeout),
+            None => builder,
+        }
+    }
+
     /// The time budget of the recall calls, when one is attached.
     pub(crate) fn recall_deadline(&self) -> Option<Deadline> {
         self.recall_deadline
@@ -364,8 +374,7 @@ impl McpHttpClient {
 
         let req = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let mut builder = self
-            .client
-            .post(&self.url)
+            .post()
             // MCP's Streamable HTTP transport requires the client to accept
             // both response shapes a server may reply with. Without this,
             // mcp-proxy (fronting icm serve) 406s every call, which the SSRF

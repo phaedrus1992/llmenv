@@ -710,6 +710,8 @@ fn memory_url_uses_persisted_cache_when_key_matches() {
         consolidation: None,
         mcp_permissions: None,
         wakeup_max_tokens: None,
+        session_start_budget_secs: None,
+        turn_start_budget_secs: None,
         adaptive_recall: true,
         failure_recall: true,
         global_topics: crate::config::Memory::default().global_topics,

@@ -258,6 +258,8 @@ async fn a_hook_records_its_recall_calls_for_doctor() {
 fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'a> {
     AdaptiveCtx {
         wave2_cutoff: Duration::ZERO,
+        session_budget_secs: None,
+        turn_budget_secs: None,
         ..ctx(f, payload)
     }
 }
@@ -354,7 +356,7 @@ async fn a_scope_run_inside_its_deadline_is_complete_and_has_no_notice() {
     f.client = f
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::session_start()));
+        .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
     let (outcome, unrun) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
@@ -373,7 +375,7 @@ async fn a_failed_scope_call_inside_its_deadline_is_a_failure_and_not_a_cut() {
     f.client = f
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::session_start()));
+        .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
     let (outcome, unrun) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),

@@ -56,6 +56,10 @@ pub struct ResolvedMcp {
 pub struct MemoryHookSettings {
     /// Token budget for the `icm_wake_up` call (#1216).
     pub(crate) wakeup_max_tokens: Option<u32>,
+    /// The recall budget of a session start, in seconds (#4038).
+    pub(crate) session_start_budget_secs: Option<u32>,
+    /// The recall budget of a prompt and of a subagent start, in seconds (#4038).
+    pub(crate) turn_start_budget_secs: Option<u32>,
     /// Whether adaptive recall is on (#2249).
     pub(crate) adaptive_recall: bool,
     /// Whether a failed tool call recalls memories about its error (#3897).
@@ -311,6 +315,8 @@ fn resolve_memory(
         // hook_run's dispatch pipeline can pass it explicitly to icm_wake_up.
         memory_hook: Some(MemoryHookSettings {
             wakeup_max_tokens: mem.wakeup_max_tokens,
+            session_start_budget_secs: mem.session_start_budget_secs,
+            turn_start_budget_secs: mem.turn_start_budget_secs,
             adaptive_recall: mem.adaptive_recall,
             failure_recall: mem.failure_recall,
             default_type: mem.default_type,
@@ -648,6 +654,8 @@ mod tests {
             resolved[0].memory_hook,
             Some(MemoryHookSettings {
                 wakeup_max_tokens: Some(750),
+                session_start_budget_secs: None,
+                turn_start_budget_secs: None,
                 adaptive_recall: false,
                 failure_recall: false,
                 default_type: Some(llmenv_config::MemoryType::Semantic),

@@ -489,6 +489,7 @@ async fn run_event_memory(mut call: MemoryCall<'_>) -> anyhow::Result<HookText> 
         );
     }
     let store = session_ledger::LedgerStore::new(state_dir);
+    let turn_budget_secs = call.settings.and_then(|s| s.turn_start_budget_secs);
     let ctx = adaptive::AdaptiveCtx {
         client: call.client,
         store: &store,
@@ -497,7 +498,9 @@ async fn run_event_memory(mut call: MemoryCall<'_>) -> anyhow::Result<HookText> 
         global_topics: call.settings.map_or(&[], |s| &s.global_topics),
         failure_recall: call.settings.is_none_or(|s| s.failure_recall),
         state_dir,
-        wave2_cutoff: adaptive::WAVE2_CUTOFF,
+        wave2_cutoff: adaptive::wave2_cutoff(turn_budget_secs),
+        session_budget_secs: call.settings.and_then(|s| s.session_start_budget_secs),
+        turn_budget_secs,
     };
     match call.event {
         HookEvent::SessionStart => {

@@ -1190,6 +1190,14 @@ pub struct Memory {
     /// instead of being silently truncated by icm.
     #[serde(default)]
     pub wakeup_max_tokens: Option<u32>,
+    /// The time budget of the recall calls of a session start, in seconds (#4038). Unset means
+    /// 5 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_start_budget_secs: Option<u32>,
+    /// The time budget of the recall calls of a prompt and of a subagent start, in seconds
+    /// (#4038). Unset means 3 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_start_budget_secs: Option<u32>,
     /// Per-session adaptive recall (#2249). When `true`, the hooks send each memory one
     /// time per model context and pick per-turn memories from session activity. `false`
     /// restores the stateless per-turn recall.
@@ -1218,6 +1226,10 @@ pub struct Memory {
 /// `crate::merge`, and the proptest generator) so the bound can't drift
 /// between them.
 pub const WAKEUP_MAX_TOKENS_RANGE: std::ops::RangeInclusive<u32> = 20..=4000;
+
+/// Valid range for the two recall budget keys of [`Memory`]. The upper limit stays below the
+/// 30 s that Claude Code gives a prompt hook.
+pub const RECALL_BUDGET_SECS_RANGE: std::ops::RangeInclusive<u32> = 1..=20;
 
 /// A local, tag-activated `codebase-memory-mcp` server. Unlike `Memory`
 /// (ICM), this resolves to a **local stdio** MCP entry, not a network

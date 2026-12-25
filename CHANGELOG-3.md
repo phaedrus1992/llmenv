@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `features.memory[].session_start_budget_secs` and `turn_start_budget_secs` set the time budgets of the memory recalls, for a slow memory server. ([#4038](https://github.com/phaedrus1992/llmenv/issues/4038))
 - A `plugin-collection` entry can pin one plugin to a major version, an exact version, or a commit, such as `applied-ai:nbl-dev@5`. See [Pin a plugin version](https://phaedrus1992.github.io/llmenv/docs/plugins#pin-a-plugin-version). [#4483]
 - `llmenv doctor` warns when Claude Code 2.1.347 or later does not read `~/.claude/CLAUDE.md` or `~/.claude/rules` in a llmenv session. See [Claude Code instructions in your home folder](https://phaedrus1992.github.io/llmenv/docs/engines#claude-code-home-instructions). [#4437]
 - The `doctor` transcript warnings name `icm transcript prune`, which icm 0.11.12 adds. [#4671]
@@ -24,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The memory recall of a prompt or a new subagent sends a query of 200 characters at most, so it takes about half the time. ([#4412](https://github.com/phaedrus1992/llmenv/issues/4412), [#4195](https://github.com/phaedrus1992/llmenv/issues/4195))
 - A task that you add while another task of the session is in progress is now its sub-task, so a nested skill step does not wait behind its parent. A refused `task session finish` names the open sub-tasks of done tasks. ([#2902](https://github.com/phaedrus1992/llmenv/issues/2902))
 - `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP` now, so your shell keeps its own temp folder. It sets `LLMENV_TMPDIR`, Claude Code, Crush, and the shells of opencode use that folder. It also unsets a value that an earlier llmenv left in your shell. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:export] [#4260]
 - `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]

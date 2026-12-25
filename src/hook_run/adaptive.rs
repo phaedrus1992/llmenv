@@ -55,6 +55,12 @@ const FAILURE_LIMIT: u8 = 5;
 const TAIL_CHARS: usize = 300;
 /// Wave 2 would push a slow backend past the latency that a prompt tolerates.
 pub(super) const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
+
+/// The cutoff for a configured turn budget: half of it, so the second wave has as long as the
+/// first.
+pub(in crate::hook_run) fn wave2_cutoff(turn_budget_secs: Option<u32>) -> Duration {
+    turn_budget_secs.map_or(WAVE2_CUTOFF, |secs| Duration::from_secs(secs.into()) / 2)
+}
 /// The mark icm puts at the end of a record it cut short.
 const CUT_MARKER: &str = "[…]";
 /// The topic of the fixes that work in every project.
@@ -77,6 +83,10 @@ pub(super) struct AdaptiveCtx<'a> {
     pub(super) state_dir: &'a Path,
     /// How long the main recalls may take before the second wave of recalls is skipped.
     pub(super) wave2_cutoff: Duration,
+    /// The configured recall budget of a session start, in seconds (#4038).
+    pub(super) session_budget_secs: Option<u32>,
+    /// The configured recall budget of a prompt and of a subagent start, in seconds.
+    pub(super) turn_budget_secs: Option<u32>,
 }
 
 /// A recall across all projects. ICM's default project filter is the ICM
@@ -152,7 +162,7 @@ pub(super) async fn session_start(
     scope: Vec<Action>,
 ) -> anyhow::Result<super::HookText> {
     // One budget for every recall call of this start, the wake-up pack and the scope set alike.
-    let deadline = Deadline::session_start();
+    let deadline = Deadline::session_start(ctx.session_budget_secs);
     // The client holds the deadline, so every recall call of this start is bounded, and the breaker
     // counts a call that the budget cuts off (#4022).
     let bounded = ctx.client.clone().with_recall_deadline(Some(deadline));
@@ -311,7 +321,7 @@ pub(super) async fn turn_start(
     let bounded = ctx
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::turn_start()));
+        .with_recall_deadline(Some(Deadline::turn_start(ctx.turn_budget_secs)));
     let ctx = &AdaptiveCtx {
         client: &bounded,
         ..*ctx
