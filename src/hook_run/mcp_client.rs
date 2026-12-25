@@ -12,6 +12,7 @@ mod handshake;
 mod parse;
 mod request_headers;
 mod session_cache;
+mod tool_error;
 
 mod ssrf;
 
@@ -23,6 +24,7 @@ use parse::{extract_text, parse_rpc_body};
 pub(crate) use session_cache::SessionCache;
 pub(crate) use ssrf::{SsrfPolicy, resolve_with_timeout, validate_url_production};
 use ssrf::{redact_url, require_https_for_public};
+pub(crate) use tool_error::ToolError;
 
 use crate::hook_run::recall_deadline::Deadline;
 
@@ -360,9 +362,8 @@ impl McpHttpClient {
         // MCP reports a tool-level failure as a successful reply with `isError: true`. Treating
         // it as success would mark a failed store as stored in the idempotency set.
         if body["result"]["isError"].as_bool() == Some(true) {
-            return Err(CallToolError::Fatal(anyhow!(
-                "tool {name} reported an error: {text}"
-            )));
+            let name = name.to_string();
+            return Err(CallToolError::Fatal(ToolError { name, text }.into()));
         }
         Ok(text)
     }

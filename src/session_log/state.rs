@@ -10,27 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use llmenv_paths::{state_dir, write_owner_only_atomic};
 
 mod link;
-pub(crate) use link::{Link, claim_pending_at, forget_icm_session_at, link_at, mark_failed_at};
-
-/// Cap on the correlation map's entry count (#509 item 2). Nothing ever
-/// removes an entry, so a long-lived install accumulates them forever
-/// without a bound. This caps *concurrently open* sessions, not lifetime
-/// session count — a session whose `SessionEnd` hasn't fired yet is still
-/// evictable (see the eviction-order comment in `record_at`). 1000
-/// simultaneously open sessions is unrealistic for a single install.
-const MAX_CORRELATION_ENTRIES: usize = 1000;
-
-/// Path to the correlation map file.
-///
-/// # Errors
-/// The state dir cannot be resolved, for example when `$HOME` is not set. A
-/// CWD-relative map would land in the user's project, so there is no fallback (#2668).
-pub(crate) fn state_path() -> anyhow::Result<PathBuf> {
-    Ok(state_path_in(&state_dir()?))
-}
+pub(crate) use link::{forget_icm_session_at, linked_id_at};
 
 /// The correlation map file in the state folder `dir`.
 pub(crate) fn state_path_in(dir: &Path) -> PathBuf {
@@ -198,67 +180,6 @@ fn lock_map(path: &Path) -> anyhow::Result<std::fs::File> {
             )
         },
     )
-}
-
-/// Insert `key -> value` and keep the map within [`MAX_CORRELATION_ENTRIES`]. Expired pending
-/// markers go first, because no record replaces a marker whose link failed (#2834).
-fn insert_capped(map: &mut BTreeMap<String, String>, key: &str, value: &str, now: i64) {
-    map.retain(|k, v| k == key || !link::is_expired_marker(v, now));
-    // Evict before the insert. Evicting after it could drop the new key itself, when that key
-    // sorts first, and the lookup for this session would then miss.
-    if !map.contains_key(key) && map.len() >= MAX_CORRELATION_ENTRIES {
-        map.pop_first();
-    }
-    map.insert(key.to_string(), value.to_string());
-    // ponytail: eviction order is BTreeMap key order (the random session-id
-    // string), not recency — this format carries no timestamp to sort by.
-    // Correlation entries are looked up by exact claude_session_id, and an
-    // evicted-but-still-live session just starts a fresh transcript on its
-    // next lookup miss (no data loss, no error). Upgrade to a timestamped
-    // structure if true LRU ever matters.
-    while map.len() > MAX_CORRELATION_ENTRIES {
-        map.pop_first();
-    }
-}
-
-fn record_at(path: &Path, claude_session_id: &str, icm_session_id: &str) -> anyhow::Result<()> {
-    let _lock = lock_map(path)?;
-    let mut map = load_for_write(path)?;
-    let now = crate::hook_run::session_state::unix_now();
-    insert_capped(&mut map, claude_session_id, icm_session_id, now);
-    let body = serde_json::to_string(&map)?;
-    write_owner_only_atomic(path, body.as_bytes())?;
-    Ok(())
-}
-
-/// The ICM session id for a Claude session, if recorded in the map at `path`. A pending
-/// marker is not an id, so it reads as `None`. Tests only; the hook reads [`link_at`].
-///
-/// # Errors
-/// The map file exists but cannot be read.
-#[cfg(test)]
-pub(crate) fn lookup_session_at(
-    path: &Path,
-    claude_session_id: &str,
-) -> anyhow::Result<Option<String>> {
-    let now = crate::hook_run::session_state::unix_now();
-    Ok(match link_at(path, claude_session_id, now)? {
-        Link::Linked(id) => Some(id),
-        Link::Missing | Link::Pending { .. } | Link::Failed { .. } => None,
-    })
-}
-
-/// Record the correlation into the map at `path` (read-modify-write, atomic,
-/// 0o600). See [`lookup_session_at`] for why this takes an explicit path.
-///
-/// # Errors
-/// Directory creation or atomic-write failure.
-pub(crate) fn record_session_at(
-    path: &Path,
-    claude_session_id: &str,
-    icm_session_id: &str,
-) -> anyhow::Result<()> {
-    record_at(path, claude_session_id, icm_session_id)
 }
 
 #[cfg(test)]

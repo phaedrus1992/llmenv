@@ -10,7 +10,7 @@ use crate::session_log::detached::RecordPayload;
 use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
-    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
+    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with,
     pending::{event_millis, pending_records},
     start_drainer_with,
 };
@@ -249,38 +249,6 @@ fn a_running_drainer_keeps_a_second_one_out() {
 fn a_free_lock_starts_one_drainer() {
     let dir = tempfile::tempdir().unwrap();
     assert!(start_drainer_with(dir.path(), || Ok(())));
-}
-
-#[test]
-fn a_queue_write_starts_one_drainer() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut starts = 0;
-
-    let queued = enqueue_in(
-        Some(dir.path()),
-        "session-1",
-        &event("2026-12-04T04:00:01Z"),
-        |_| {
-            starts += 1;
-            true
-        },
-    );
-
-    assert!(queued);
-    assert_eq!(starts, 1);
-    assert_eq!(pending_records(dir.path()).unwrap().len(), 1);
-}
-
-#[test]
-fn no_state_folder_means_the_per_event_child_runs() {
-    let mut starts = 0;
-    let queued = enqueue_in(None, "session-1", &event("2026-12-04T04:00:01Z"), |_| {
-        starts += 1;
-        true
-    });
-
-    assert!(!queued, "with no state folder there is no queue");
-    assert_eq!(starts, 0);
 }
 
 #[test]

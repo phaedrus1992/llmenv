@@ -28,6 +28,7 @@ pub mod scope_header;
 pub(crate) mod state;
 pub mod tracing_layer;
 pub(crate) mod transcript;
+pub(crate) mod transcript_queue;
 
 pub(crate) use file_sink::default_file_path;
 pub(crate) mod sink_path;

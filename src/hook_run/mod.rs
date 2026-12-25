@@ -53,7 +53,6 @@ use log_content::{event_content, event_fields, event_to_log_kind, json_or_empty}
 use notice::{
     log_memory_without_channel, log_notice_without_channel, write_hook_line, write_notice_only,
 };
-use transcript_link::ensure_transcript_session;
 mod cbm_index_cmd;
 mod consolidation_spawn;
 pub(crate) mod features_scope;
@@ -68,7 +67,7 @@ mod recall;
 pub(crate) mod recall_breaker;
 mod recall_deadline;
 pub(crate) mod recall_health;
-mod record_hash;
+pub(crate) mod record_hash;
 mod relevance;
 pub(crate) mod repeat_detect;
 pub(crate) mod respawn;
@@ -96,7 +95,6 @@ pub(crate) mod task_nudge;
 pub(crate) mod task_tools;
 pub(crate) mod tmp_guard;
 pub(crate) mod transcript;
-mod transcript_link;
 use respawn::respawn_job;
 use session_emit::emit_session_log;
 use stop_reminder::resolve_stop_reminder;
@@ -134,7 +132,8 @@ use crate::hook_run::action::WakeUpArgs;
 use crate::mcp::resolve::MEMORY_MCP_NAME;
 use crate::mcp::resolve::{MemoryHookSettings, ResolvedKind, resolve_mcps};
 use crate::session_log::event::{EventKind, EventScope, SessionLogEvent, now_rfc3339};
-use crate::session_log::{ScopeContext, scope_header_content, scope_metadata_json, state};
+use crate::session_log::transcript_queue::target::Target;
+use crate::session_log::{ScopeContext, scope_header_content, scope_metadata_json};
 use llmenv_config::LogLevel;
 use web_fetch::{handle_web_fetch_post_tool_use, icm_store_command};
 
@@ -1427,15 +1426,6 @@ fn run_inner(
         };
         let memory_skipped = memory_notice.is_some();
         let client = resolved_client.map(|r| r.client);
-        let state_path = state::state_path()
-            .inspect_err(|e| {
-                error!(error = %e, "no ICM transcript state: the session map is unavailable");
-                crate::agent_notice::record(format!(
-                    "llmenv could not open the ICM transcript state, so this session's transcript link is \
-                     not recorded: {e:#}. Fix: run `llmenv doctor` to check the state directory."
-                ));
-            })
-            .ok();
         let ctx = build_scope_context(
             &active,
             tags,
@@ -1511,7 +1501,6 @@ fn run_inner(
             client: client.as_ref(),
             claude_session_id,
             ctx: &ctx,
-            state_path: state_path.as_deref(),
         };
         let agent_line = agent_config::record_for_event(
             event,
@@ -1822,7 +1811,15 @@ struct SessionLogCall<'a> {
     client: Option<&'a McpHttpClient>,
     claude_session_id: Option<&'a str>,
     ctx: &'a ScopeContext,
-    state_path: Option<&'a std::path::Path>,
+}
+
+impl SessionLogCall<'_> {
+    /// The queue of this session. `None` with no engine session, memory server, or state folder.
+    fn target(&self) -> Option<Target> {
+        let (session, client) = (self.claude_session_id?, self.client?);
+        let state_dir = state_dir_or_log("no transcript record: there is no state folder")?;
+        Some(Target::new(state_dir, session, client.url(), self.ctx))
+    }
 }
 
 /// Dispatch the event's session-log handling: baseline lifecycle/scope events
@@ -1835,15 +1832,7 @@ async fn run_session_log(
     stdin_payload: &serde_json::Value,
 ) {
     if matches!(event, HookEvent::SessionStart | HookEvent::SessionEnd) {
-        handle_session_log(
-            event,
-            call.log_cfg,
-            call.client,
-            call.claude_session_id,
-            call.ctx,
-            call.state_path,
-        )
-        .await;
+        handle_session_log(event, call.log_cfg, call.target().as_ref(), call.ctx);
         return;
     }
     let Some((kind, role)) = event_to_log_kind(event) else {
@@ -1853,25 +1842,6 @@ async fn run_session_log(
     if !call.log_cfg.any_sink_wants(level) {
         return;
     }
-    let session_id = match call.claude_session_id {
-        Some(csid) => {
-            // Per-event: no verification, matching this path's pre-#1090
-            // cost — see ensure_transcript_session's `verify` doc.
-            ensure_transcript_session(
-                call.log_cfg,
-                call.client,
-                csid,
-                call.ctx,
-                call.state_path,
-                false,
-            )
-            .await
-        }
-        None => {
-            debug!("event captured without claude_session_id — transcript record skipped");
-            None
-        }
-    };
     let (tool_name, content) = event_content(event, stdin_payload);
     let trace_fields = if level == LogLevel::Trace {
         let mut tf = serde_json::json!({});
@@ -1898,7 +1868,7 @@ async fn run_session_log(
         event_fields(event, stdin_payload),
     );
     ev.trace_fields = trace_fields;
-    emit_session_log(ev, call.log_cfg, session_id.as_deref());
+    emit_session_log(ev, call.log_cfg, call.target().as_ref());
 }
 
 /// Build the active-scope context a session's lifecycle/scope-header events
@@ -1928,63 +1898,32 @@ fn build_scope_context(
     }
 }
 
-/// Emit the baseline session-log events for `event`: `SessionStart` creates or
-/// reuses the correlated transcript session, then emits `lifecycle_start` and
-/// the scope-header `scope` event; `SessionEnd` emits `lifecycle_end` against
-/// the previously-correlated session. No-op when both sinks are disabled, or
-/// for any event other than session start/end. Fully fail-soft. Returns the
-/// transcript session id this call resolved/used, if any (mainly for tests).
-async fn handle_session_log(
+/// Emit the baseline session-log events for `event`: `SessionStart` emits `lifecycle_start`
+/// and the scope-header `scope` event, and `SessionEnd` emits `lifecycle_end`. No-op when both
+/// sinks are disabled. Fully fail-soft.
+fn handle_session_log(
     event: HookEvent,
     cfg: &SessionLog,
-    client: Option<&McpHttpClient>,
-    claude_session_id: Option<&str>,
+    target: Option<&Target>,
     ctx: &ScopeContext,
-    state_path: Option<&std::path::Path>,
-) -> Option<String> {
+) {
     if !cfg.any_sink_enabled() {
-        return None;
+        return;
     }
-    let session_id = match (event, claude_session_id) {
-        (HookEvent::SessionStart, Some(csid)) => {
+    let lifecycle_kind = match event {
+        HookEvent::SessionStart => {
             // Best-effort reaping before any session-log activity.
             session_emit::reap_at_session_start(cfg);
-            // SessionStart: once per launch, worth revalidating (#1090).
-            ensure_transcript_session(cfg, client, csid, ctx, state_path, true).await
+            EventKind::LifecycleStart
         }
-        (_, Some(csid)) => state_path.and_then(|p| {
-            let now = session_state::unix_now();
-            match state::link_at(p, csid, now) {
-                Ok(state::Link::Linked(id)) => Some(id),
-                Ok(state::Link::Pending { since }) => {
-                    transcript_link::note_pending(since, now);
-                    None
-                }
-                Ok(state::Link::Missing | state::Link::Failed { .. }) => None,
-                Err(e) => {
-                    // The engine drops a hook's stderr, so the agent hears it here (#2834).
-                    tracing::error!("ICM transcript skipped for this event: {e:#}");
-                    crate::agent_notice::record(notice::session_map_unreadable_notice(&e));
-                    None
-                }
-            }
-        }),
-        (_, None) => None,
-    };
-    let lifecycle_kind = match event {
-        HookEvent::SessionStart => EventKind::LifecycleStart,
         HookEvent::SessionEnd => EventKind::LifecycleEnd,
-        _ => return session_id,
+        _ => return,
     };
-    emit_session_log(
-        lifecycle_session_event(lifecycle_kind, &event.to_string()),
-        cfg,
-        session_id.as_deref(),
-    );
+    let lifecycle = lifecycle_session_event(lifecycle_kind, &event.to_string());
+    emit_session_log(lifecycle, cfg, target);
     if event == HookEvent::SessionStart {
-        emit_session_log(scope_session_event(ctx), cfg, session_id.as_deref());
+        emit_session_log(scope_session_event(ctx), cfg, target);
     }
-    session_id
 }
 
 /// Shared defaults for every agent-session-scoped `SessionLogEvent`: current
