@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
 - The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))
 - A failed write of the record of `env` names now reaches the agent, and the empty `LLMENV_TMPDIR` notice says how to export again. ([#4669](https://github.com/phaedrus1992/llmenv/issues/4669))

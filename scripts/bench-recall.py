@@ -7,6 +7,7 @@
 
 Run this against a server that holds a COPY of the database, with the same CPU and
 memory limits as the live server. A burst of calls made a live server fail (#4447).
+A port forward to the live server, or a run on the memory host, also reaches it.
 
 The script prints one JSON object that matches bench-recall.schema.json:
 
@@ -14,8 +15,9 @@ The script prints one JSON object that matches bench-recall.schema.json:
    "results": [{"clients": 4, "kind": "turn_main", "samples": 20, "p50_ms": 640.0,
                 "p95_ms": 910.0, "max_ms": 955.0, "failures": 0, "over_budget": 0}]}
 
-Call kinds: wake_up, main_recall, fanout, store, transcript, turn_main (the whole
-main wave) and turn_all (the main wave and the fanouts). p50_ms, p95_ms and max_ms
+Call kinds: connect, wake_up, main_recall, fanout, store, transcript, turn_main (the
+whole main wave) and turn_all (the main wave and the fanouts). A main_recall or a fanout
+slower than the 2 s call timeout of llmenv is a failure. p50_ms, p95_ms and max_ms
 use the successful samples only, and are null when none succeeded. over_budget
 counts the successful samples that are slower than the budget of their kind.
 
@@ -41,13 +43,15 @@ from urllib.parse import urlsplit
 import jsonschema
 
 SCHEMA = Path(__file__).with_name("bench-recall.schema.json")
-PROJECT = "llmenv-bench"
 GLOBAL_TOPICS = ("preferences", "errors-resolved")
-FANOUTS = ("cargo", "git", "config", "test")
+KEYWORDS = ("cargo", "release")
+SIBLING_TOPICS = ("context-llmenv", "decisions-llmenv")
 # The per-call timeout, the second-wave cutoff, and the two flow budgets of llmenv.
 CALL_BUDGET_MS = 2_000
 BUDGET_MS = {"turn_main": 1_500, "turn_all": 3_000, "wake_up": 5_000}
 TIMEOUT_SECS = 10
+# llmenv drops the records of a recall that passes its call timeout.
+RECALL_KINDS = ("main_recall", "fanout")
 QUERIES = (
     "how to run the test suite and read a failure",
     "release branch and forward merge steps",
@@ -105,14 +109,22 @@ class Client:
             {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         )
         # A streamable HTTP server answers with plain JSON or with `data:` event lines.
-        lines = [s[5:] for s in text.splitlines() if s.startswith("data:")] or [text]
-        for line in lines:
+        # Split at newlines only: JSON allows U+2028 inside a string.
+        data = [s[5:].strip() for s in text.split("\n") if s.startswith("data:")]
+        for line in [d for d in data if d] or [text]:
             reply = json.loads(line)
             if reply.get("id") == request_id:
                 if "error" in reply:
                     raise RuntimeError(f"MCP error: {reply['error']}")
                 return reply["result"]
         raise RuntimeError(f"no reply to request {request_id}")
+
+    def peer(self) -> Client:
+        """A client for a parallel call. llmenv shares one MCP session between them."""
+        other = Client(self.url)
+        other.session = self.session
+        other.ids = self.ids
+        return other
 
     def connect(self) -> None:
         self.rpc(
@@ -159,7 +171,12 @@ class _Samples:
             print(f"bench-recall: {kind} failed: {e}", file=sys.stderr)
             self.add(kind, None)
             return False
-        self.add(kind, (time.monotonic() - start) * 1000)
+        millis = (time.monotonic() - start) * 1000
+        if kind in RECALL_KINDS and millis > CALL_BUDGET_MS:
+            print(f"bench-recall: {kind} took {millis:.0f} ms", file=sys.stderr)
+            self.add(kind, None)
+            return False
+        self.add(kind, millis)
         return True
 
     def results(self, clients: int) -> list[dict]:
@@ -200,24 +217,46 @@ def recall(client: Client, query: str, **arguments: object) -> None:
     client.tool("icm_memory_recall", {"query": query, "format": "json", **arguments})
 
 
-def main_wave(client: Client, samples: _Samples, query: str) -> bool:
-    calls = [{"project": PROJECT, "limit": 10}]
-    calls += [{"project": "", "topic": t, "limit": 10} for t in GLOBAL_TOPICS]
-    answered = [
-        samples.timed("main_recall", lambda a=a: recall(client, query, **a))
-        for a in calls
-    ]
-    return all(answered)
+def main_wave(client: Client, samples: _Samples, args, query: str) -> bool:
+    """The project recall beside the global topics, which run one after another."""
+
+    def own() -> bool:
+        peer = client.peer()
+        return samples.timed(
+            "main_recall",
+            lambda: recall(peer, query, project=args.project, limit=10),
+        )
+
+    def topics() -> bool:
+        peer = client.peer()
+        answered = [
+            samples.timed(
+                "main_recall",
+                lambda t=t: recall(peer, query, project="", topic=t, limit=10),
+            )
+            for t in GLOBAL_TOPICS
+        ]
+        return all(answered)
+
+    with ThreadPoolExecutor(2) as pool:
+        waiting = [pool.submit(own), pool.submit(topics)]
+    return all([w.result() for w in waiting])
 
 
-def fanout(main: Client, samples: _Samples, query: str, word: str) -> bool:
-    # llmenv shares one MCP session between the parallel calls, and so does this.
-    client = Client(main.url)
-    client.session = main.session
-    return samples.timed(
-        "fanout",
-        lambda: recall(client, f"{word} {query}", project=PROJECT, limit=3),
-    )
+def fanouts(client: Client, samples: _Samples, args, query: str) -> bool:
+    """Two keyword recalls and two topic recalls of the same query, in parallel."""
+    filters = [{"keyword": k} for k in KEYWORDS]
+    filters += [{"topic": t} for t in SIBLING_TOPICS]
+
+    def one(extra: dict) -> bool:
+        peer = client.peer()
+        return samples.timed(
+            "fanout",
+            lambda: recall(peer, query, project=args.project, limit=3, **extra),
+        )
+
+    with ThreadPoolExecutor(len(filters)) as pool:
+        return all(list(pool.map(one, filters)))
 
 
 def writes(client: Client, samples: _Samples, query: str) -> None:
@@ -229,15 +268,14 @@ def writes(client: Client, samples: _Samples, query: str) -> None:
 
 def one_round(client: Client, samples: _Samples, args, number: int) -> None:
     query = query_of(number, args.query_chars)
-    wake = {"project": PROJECT}
+    wake = {"project": args.project}
     samples.timed("wake_up", lambda: client.tool("icm_wake_up", wake))
     start = time.monotonic()
-    main_ok = main_wave(client, samples, query)
+    main_ok = main_wave(client, samples, args, query)
     samples.add("turn_main", (time.monotonic() - start) * 1000 if main_ok else None)
-    with ThreadPoolExecutor(len(FANOUTS)) as pool:
-        ok = list(pool.map(lambda w: fanout(client, samples, query, w), FANOUTS))
+    fanouts_ok = fanouts(client, samples, args, query)
     whole = (time.monotonic() - start) * 1000
-    samples.add("turn_all", whole if main_ok and all(ok) else None)
+    samples.add("turn_all", whole if main_ok and fanouts_ok else None)
     if args.allow_writes:
         writes(client, samples, query)
 
@@ -250,21 +288,37 @@ def session_id(reply: str) -> str:
     return text.splitlines()[0].strip() if text else ""
 
 
-def client_run(args, samples: _Samples, first: int) -> None:
+def start_client(args, samples: _Samples) -> Client | None:
+    """A connected client, or None after a counted failure."""
     client = Client(args.url)
-    client.connect()
-    if args.allow_writes:
-        text = client.tool("icm_transcript_start_session", {"agent": "bench-recall"})
-        client.transcript = session_id(text)
-    for number in range(first, first + args.rounds):
-        one_round(client, samples, args, number)
+
+    def setup() -> None:
+        client.connect()
+        if args.allow_writes:
+            start = {"agent": "bench-recall"}
+            text = client.tool("icm_transcript_start_session", start)
+            client.transcript = session_id(text)
+
+    return client if samples.timed("connect", setup) else None
 
 
-def measure(args, clients: int) -> list[dict]:
+def client_run(args, samples: _Samples, numbers: list[int]) -> None:
+    client = start_client(args, samples)
+    for number in numbers:
+        if client is None:
+            # A turn that never ran is a failed turn, not a missing sample.
+            samples.add("turn_main", None)
+            samples.add("turn_all", None)
+        else:
+            one_round(client, samples, args, number)
+
+
+def measure(args, clients: int, numbers: count) -> list[dict]:
     samples = _Samples()
+    # `numbers` spans every client count, so no run sends a query that an earlier one sent.
+    shares = [[next(numbers) for _ in range(args.rounds)] for _ in range(clients)]
     with ThreadPoolExecutor(clients) as pool:
-        firsts = [n * args.rounds for n in range(clients)]
-        list(pool.map(lambda first: client_run(args, samples, first), firsts))
+        list(pool.map(lambda share: client_run(args, samples, share), shares))
     return samples.results(clients)
 
 
@@ -297,11 +351,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--clients", type=client_counts, default="1,4,8")
     parser.add_argument("--rounds", type=positive, default=5)
     parser.add_argument("--query-chars", type=positive, default=200)
+    parser.add_argument(
+        "--project", default="llmenv", help="project filter of the recalls"
+    )
     parser.add_argument("--db-bytes", type=positive, help="size of the database file")
     parser.add_argument(
         "--isolated-copy",
         action="store_true",
-        help="the server holds a copy of the database; needed for a remote host",
+        help="the server holds a copy of the database; needed for a remote host "
+        "and for --allow-writes",
     )
     parser.add_argument(
         "--allow-writes",
@@ -311,6 +369,11 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if urlsplit(args.url).scheme not in ("http", "https"):
         parser.error(f"--url must start with http:// or https://, got {args.url!r}")
+    # A port forward makes a live server look local, so a write always needs the flag.
+    if args.allow_writes and not args.isolated_copy:
+        parser.error(
+            "--allow-writes needs --isolated-copy: it writes into the database"
+        )
     if not is_loopback(args.url) and not args.isolated_copy:
         parser.error(
             "--url is not a loopback address. A burst of calls can make a server fail. "
@@ -321,13 +384,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    try:
-        results = [row for n in args.clients for row in measure(args, n)]
-    except ERRORS as e:
-        print(
-            f"bench-recall: cannot start a client at {args.url}: {e}", file=sys.stderr
-        )
-        return 1
+    numbers = count()
+    results = [row for n in args.clients for row in measure(args, n, numbers)]
     report = {
         "query_chars": args.query_chars,
         "db_bytes": args.db_bytes,

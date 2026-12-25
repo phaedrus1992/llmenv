@@ -29,6 +29,7 @@
           "clients": { "type": "integer", "minimum": 1 },
           "kind": {
             "enum": [
+              "connect",
               "wake_up",
               "main_recall",
               "fanout",

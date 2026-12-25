@@ -147,7 +147,7 @@ Today a skipped scope set counts as complete, so the next prompt does not try ag
 
 New key `recall_cache_max_age_hours` on `features.memory`: integer, 0 to 168, default 24.
 The owner chose 24 hours, because the first session of the morning is the case that fails.
-The value 0 turns the file off: llmenv neither reads nor writes it.
+The value 0 turns the file off: llmenv neither reads nor writes it, and it deletes the file of the current key.
 A part older than the limit is not served. A part with a save time in the future is not served.
 The key is validated in the same two places as the budget keys.
 
@@ -156,7 +156,7 @@ The key is validated in the same two places as the budget keys.
 One notice covers all served parts. It uses the age of the oldest one, in minutes below 2 hours and in hours from there:
 
 ```text
-llmenv: the memory server gave no answer, so llmenv used a saved copy of the session-start memories that is 14 hours old. A newer memory can be missing. Fix: run `llmenv doctor` to check the memory server.
+llmenv: a memory recall at session start failed, so llmenv used a saved copy of the session-start memories that is 14 hours old. A newer memory can be missing. Fix: run `llmenv doctor` to check the memory server.
 ```
 
 When the saved copy replaces the wake-up pack, the "memory wake-up skipped" notice does not go out.
@@ -168,7 +168,7 @@ When nothing can be served, the notices of today stay as they are.
 - Write with `write_owner_only_atomic`, because the file holds memory text.
 - Read with `read_file_bounded` and a limit of 256 KiB. A larger, corrupt, or wrong-version file counts as no file, and the log names it.
 - A failed write or read never fails the hook. It goes to the log.
-- After a save, delete each `recall-last-good-*.json` with a change time older than the age limit. Do not follow links.
+- After a save, delete each `recall-last-good-*.json` with a change time older than the upper limit of the age key. Do not follow links.
 - Two sessions can save at the same time. The last one wins, and the atomic write keeps the file whole.
 
 ### Tests
@@ -193,8 +193,8 @@ Use the mock server of the present adaptive tests, and an injected clock.
 New files: `scripts/bench-recall.py` and `scripts/bench-recall.schema.json`.
 The script is a PEP 723 file (it names its own dependencies) that `uv run` starts, with a pinned `jsonschema`.
 
-- Arguments: `--url`, `--clients` (default `1,4,8`), `--rounds` (default 5), `--query-chars` (default 200), `--db-bytes` (the size of the database file, which the script cannot see), `--isolated-copy`, and `--allow-writes`.
-- It refuses a host that is not loopback unless `--isolated-copy` is given. The help text says that the server MUST hold a copy of the database, and that a burst made the live server fail.
+- Arguments: `--url`, `--clients` (default `1,4,8`), `--rounds` (default 5), `--query-chars` (default 200), `--db-bytes` (the size of the database file, which the script cannot see), `--isolated-copy`, `--allow-writes`, and `--project` (default `llmenv`).
+- It refuses a host that is not loopback, and `--allow-writes`, unless `--isolated-copy` is given. The help text says that the server MUST hold a copy of the database, and that a burst made the live server fail.
 - One client round makes a wake-up, then the turn-start pattern: one project recall beside the global topics in a row, then 4 fanouts in parallel. `--allow-writes` adds one store and one transcript record.
 - Each round uses a new query from a list in the script, because a repeated query can be faster.
 - An HTTP error, an MCP error, and a timeout each count as a failure, and never as a fast answer.

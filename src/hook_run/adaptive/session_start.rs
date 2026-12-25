@@ -119,6 +119,10 @@ pub(in crate::hook_run) async fn session_start(
             ));
             let empty = own.is_empty() && budget.kept_keys().is_empty();
             if (outcome.all_failed() || scope_len == 0) && empty {
+                // An empty answer still replaces its saved part.
+                if let Some(s) = saved {
+                    s.finish();
+                }
                 return Err(e);
             }
             own

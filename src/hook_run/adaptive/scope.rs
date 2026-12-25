@@ -72,7 +72,7 @@ pub(super) async fn run_scope(
     }
     let stopped = cut || outcome.failed > 0 || deadline.is_some_and(Deadline::has_passed);
     let unrun: Vec<Action> = actions.collect();
-    if stopped {
+    if stopped && !budget.is_full() {
         answers.missed.extend(unrun.iter().map(query_key));
     }
     // A deadline that passed before the first call also leaves recalls unrun, and the budget

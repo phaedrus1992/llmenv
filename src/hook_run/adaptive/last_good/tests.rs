@@ -72,9 +72,30 @@ fn a_different_server_project_or_scope_set_has_its_own_file() {
 }
 
 #[test]
-fn an_age_of_0_turns_the_file_off() {
+fn an_age_of_0_turns_the_file_off_and_deletes_its_own_copy_only() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(LastGood::open(dir.path(), "u", None, &[], Some(0), NOW).is_none());
+    save_all(dir.path(), NOW);
+    let own = open(dir.path(), NOW).path;
+    let other = open_at(dir.path(), "http://b", "p", "q", NOW).path;
+    std::fs::write(&other, "{}").unwrap();
+    let queries = vec!["q".to_string()];
+    let off = LastGood::open(dir.path(), "http://a", Some("p"), &queries, Some(0), NOW);
+    assert!(off.is_none());
+    assert!(!own.exists() && other.exists());
+}
+
+#[test]
+fn a_copy_too_large_to_read_again_does_not_replace_the_older_one() {
+    let dir = tempfile::tempdir().unwrap();
+    save_all(dir.path(), NOW);
+    let mut good = open(dir.path(), NOW);
+    let large = " ".repeat(usize::try_from(MAX_FILE_BYTES).unwrap());
+    good.wake_or_saved(Ok(large)).unwrap();
+    good.finish();
+    assert_eq!(
+        served(&mut open(dir.path(), NOW)).0.as_deref(),
+        Some("wake")
+    );
 }
 
 #[test]
@@ -121,7 +142,7 @@ fn a_corrupt_a_large_and_a_wrong_version_file_count_as_no_file() {
 #[test]
 fn a_save_deletes_old_copies_and_keeps_other_files() {
     let dir = tempfile::tempdir().unwrap();
-    let past = SystemTime::now() - Duration::from_secs(2 * DAY.unsigned_abs());
+    let past = SystemTime::now() - Duration::from_secs(8 * DAY.unsigned_abs());
     let old = dir.path().join(format!("{PREFIX}dead.json"));
     let other = dir.path().join("ledger.json");
     for path in [&old, &other] {

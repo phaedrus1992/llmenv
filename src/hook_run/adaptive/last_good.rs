@@ -8,8 +8,10 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::agent_notice;
+use crate::config::RECALL_CACHE_MAX_AGE_HOURS_RANGE;
 use crate::hook_run::action::Recalled;
 use crate::hook_run::recall::RecallBudget;
+use crate::hook_run::recall_deadline::Cut;
 use crate::hook_run::record_hash::hash_prefix;
 
 use super::CUT_MARKER;
@@ -73,16 +75,20 @@ impl LastGood {
         max_age_hours: Option<u32>,
         now: i64,
     ) -> Option<Self> {
+        let queries = queries.join("\n");
+        let key = format!("{url}\n{}\n{queries}", project.unwrap_or_default());
+        let path = state_dir.join(format!("{PREFIX}{}.json", hash_prefix(key.as_bytes())));
         let hours = max_age_hours.unwrap_or(DEFAULT_MAX_AGE_HOURS);
         if hours == 0 {
+            // A user who turns the copy off wants its memory text gone. The copy of another
+            // project stays, because its own entry can have the file on.
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("cannot delete {}: {e}", path.display());
+            }
             return None;
         }
-        let key = format!(
-            "{url}\n{}\n{}",
-            project.unwrap_or_default(),
-            queries.join("\n")
-        );
-        let path = state_dir.join(format!("{PREFIX}{}.json", hash_prefix(key.as_bytes())));
         Some(Self {
             file: read(&path),
             path,
@@ -140,6 +146,10 @@ impl LastGood {
                 match saved {
                     Some(text) => {
                         tracing::warn!("icm_wake_up failed, the saved copy goes out: {e:#}");
+                        // The saved-copy notice does not name the budget, so this one does.
+                        if let Some(cut) = e.downcast_ref::<Cut>() {
+                            agent_notice::record(cut.notice());
+                        }
                         Ok(text)
                     }
                     None => Err(e),
@@ -198,12 +208,13 @@ impl LastGood {
             version: VERSION,
             ..self.file
         };
-        let written = serde_json::to_vec(&file)
-            .map_err(std::io::Error::other)
-            .and_then(|body| llmenv_paths::write_owner_only_atomic(&self.path, &body));
-        match written {
-            Ok(()) => remove_old(&self.path, Duration::from_secs(self.max_age_secs)),
-            Err(e) => tracing::warn!("cannot save {}: {e}", self.path.display()),
+        if let Err(e) = write(&self.path, &file) {
+            tracing::warn!("cannot save {}: {e}", self.path.display());
+        } else if let Some(dir) = self.path.parent() {
+            // The longest limit that a key can have, so a short limit here does not delete
+            // the copy of an entry with a long one.
+            let longest = u64::from(*RECALL_CACHE_MAX_AGE_HOURS_RANGE.end());
+            remove_older(dir, Duration::from_secs(longest * HOUR_SECS));
         }
     }
 
@@ -270,16 +281,30 @@ fn read(path: &Path) -> File {
     }
 }
 
-/// Delete each saved copy that is older than `limit`. A link is not followed.
-fn remove_old(saved: &Path, limit: Duration) {
-    let Some(Ok(entries)) = saved.parent().map(std::fs::read_dir) else {
+/// Write the file, unless it is too large to be read again. The older copy stays then.
+fn write(path: &Path, file: &File) -> std::io::Result<()> {
+    let body = serde_json::to_vec(file).map_err(std::io::Error::other)?;
+    if u64::try_from(body.len()).is_ok_and(|len| len > MAX_FILE_BYTES) {
+        return Err(std::io::Error::other(format!(
+            "{} bytes is over the limit of {MAX_FILE_BYTES}",
+            body.len()
+        )));
+    }
+    llmenv_paths::write_owner_only_atomic(path, &body)
+}
+
+/// Delete each saved copy, and each temp file of one, that is older than `limit`. A link is
+/// not followed.
+fn remove_older(state_dir: &Path, limit: Duration) {
+    let Ok(entries) = std::fs::read_dir(state_dir) else {
         return;
     };
     let now = SystemTime::now();
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with(PREFIX) || !name.ends_with(".json") {
+        let ours = name.ends_with(".json") || name.ends_with(".tmp");
+        if !name.starts_with(PREFIX) || !ours {
             continue;
         }
         // `DirEntry::metadata` does not follow a link.
@@ -301,7 +326,7 @@ fn notice(age_secs: u64) -> String {
     };
     let s = if count == 1 { "" } else { "s" };
     format!(
-        "llmenv: the memory server gave no answer, so llmenv used a saved copy of the \
+        "llmenv: a memory recall at session start failed, so llmenv used a saved copy of the \
          session-start memories that is {count} {unit}{s} old. A newer memory can be missing. \
          Fix: run `llmenv doctor` to check the memory server."
     )

@@ -705,11 +705,14 @@ They have no effect with `adaptive_recall: false`.
 
 (added in v3.16.0)
 
+The saved copy needs `adaptive_recall`, which is on by default.
 llmenv keeps a copy of the last good session-start memories in the state directory, readable by your user only.
 When the memory server gives no answer at session start, llmenv sends the saved copy and tells the agent how old it is.
 Each part has its own copy: the wake-up pack, the project memories, and each scope recall.
 Set `recall_cache_max_age_hours` on the `features.memory` entry to change the age limit of 24 hours.
-The value `0` turns the copy off.
+The value `0` turns the copy off and deletes the copy of the current project.
+
+When the circuit breaker skips the scope recalls of a prompt, a later prompt runs them.
 
 ### Write breaker
 
