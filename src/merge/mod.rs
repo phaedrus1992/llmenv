@@ -571,6 +571,8 @@ mod tests {
         for (setting, name) in [
             ("wakeup_max_tokens: 4001", "wakeup_max_tokens"),
             ("prune_after: { low: 0d }", "prune_after.low"),
+            ("turn_start_budget_secs: 0", "turn_start_budget_secs"),
+            ("session_start_budget_secs: 21", "session_start_budget_secs"),
         ] {
             let tmp = tempdir().unwrap();
             let bundle_dir = tmp.path().join("mem-bundle");

@@ -126,6 +126,11 @@ fn validate_memory(mem: &Memory, host: &BTreeMap<String, HostEntry>) -> Result<(
         }
         _ => {}
     }
+    for (key, value) in mem.recall_budgets() {
+        if !crate::RECALL_BUDGET_SECS_RANGE.contains(&value) {
+            return Err(ValidateError::MemoryRecallBudgetInvalid { key, value });
+        }
+    }
     if let Some(after) = &mem.prune_after {
         after.ages()?;
     }

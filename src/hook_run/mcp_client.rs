@@ -377,6 +377,10 @@ impl McpHttpClient {
         if let Some(sid) = &session_id {
             builder = builder.header("mcp-session-id", sid);
         }
+        // A configured recall budget gives each recall call a longer timeout (#4038).
+        if let Some(timeout) = self.recall_deadline.and_then(Deadline::call_timeout) {
+            builder = builder.timeout(timeout);
+        }
         let resp = builder
             .json(&req)
             .send()

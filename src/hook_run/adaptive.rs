@@ -77,6 +77,10 @@ pub(super) struct AdaptiveCtx<'a> {
     pub(super) state_dir: &'a Path,
     /// How long the main recalls may take before the second wave of recalls is skipped.
     pub(super) wave2_cutoff: Duration,
+    /// The configured recall budget of a session start, in seconds (#4038).
+    pub(super) session_budget_secs: Option<u32>,
+    /// The configured recall budget of a prompt and of a subagent start, in seconds.
+    pub(super) turn_budget_secs: Option<u32>,
 }
 
 /// A recall across all projects. ICM's default project filter is the ICM
@@ -152,7 +156,7 @@ pub(super) async fn session_start(
     scope: Vec<Action>,
 ) -> anyhow::Result<super::HookText> {
     // One budget for every recall call of this start, the wake-up pack and the scope set alike.
-    let deadline = Deadline::session_start();
+    let deadline = Deadline::session_start(ctx.session_budget_secs);
     // The client holds the deadline, so every recall call of this start is bounded, and the breaker
     // counts a call that the budget cuts off (#4022).
     let bounded = ctx.client.clone().with_recall_deadline(Some(deadline));
@@ -311,7 +315,7 @@ pub(super) async fn turn_start(
     let bounded = ctx
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::turn_start()));
+        .with_recall_deadline(Some(Deadline::turn_start(ctx.turn_budget_secs)));
     let ctx = &AdaptiveCtx {
         client: &bounded,
         ..*ctx

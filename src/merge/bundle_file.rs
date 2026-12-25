@@ -156,6 +156,15 @@ pub(crate) fn read_bundle_yaml(
                     crate::config::WAKEUP_MAX_TOKENS_RANGE.end()
                 );
             }
+            for (key, value) in mem.recall_budgets() {
+                if !crate::config::RECALL_BUDGET_SECS_RANGE.contains(&value) {
+                    anyhow::bail!(
+                        "{context}: features.memory entry for '{}': {key} ({value}) must be \
+                         between 1 and 20 seconds",
+                        mem.server_host
+                    );
+                }
+            }
             if let Some(after) = &mem.prune_after {
                 after.ages().map_err(|e| {
                     anyhow::anyhow!(

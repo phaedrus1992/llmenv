@@ -43,11 +43,12 @@ pub use schema::{
     Memory, MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef, ModelSource,
     NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER, OutputStyle,
     PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection, PruneAfter,
-    PruneAfterError, PruneAges, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
-    RepeatDetect, Scopes, SessionLog, SkillSource, SlippageControl, StateConfig, StateTool,
-    StatuslineConfig, StatuslineStyle, TaskRetention, TaskTracker, Throttle, TranscriptSinkConfig,
-    UpgradeConfig, UpgradeTrack, UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig,
-    classify_source, dedup_hooks, github_owner_repo, is_reserved_official_marketplace,
+    PruneAfterError, PruneAges, RECALL_BUDGET_SECS_RANGE, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce,
+    ReadOnceMode, RepeatDetect, Scopes, SessionLog, SkillSource, SlippageControl, StateConfig,
+    StateTool, StatuslineConfig, StatuslineStyle, TaskRetention, TaskTracker, Throttle,
+    TranscriptSinkConfig, UpgradeConfig, UpgradeTrack, UserMatch, UserScope,
+    WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks, github_owner_repo,
+    is_reserved_official_marketplace,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};

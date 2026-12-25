@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn a_cut_call_is_neither_a_failure_nor_a_record_and_the_set_is_not_complete() {
         let cut: anyhow::Result<Reply> =
-            Err(crate::hook_run::recall_deadline::Deadline::turn_start()
+            Err(crate::hook_run::recall_deadline::Deadline::turn_start(None)
                 .cut_error()
                 .into());
         let mut out = Outcome::default();

@@ -110,6 +110,8 @@ fn ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'a> {
         failure_recall: true,
         state_dir: f._dir.path(),
         wave2_cutoff: super::WAVE2_CUTOFF,
+        session_budget_secs: None,
+        turn_budget_secs: None,
     }
 }
 

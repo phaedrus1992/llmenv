@@ -34,6 +34,8 @@ fn memory(when: &str, server_host: &str, backend: crate::config::ConsolidationBa
         }),
         mcp_permissions: None,
         wakeup_max_tokens: None,
+        session_start_budget_secs: None,
+        turn_start_budget_secs: None,
         adaptive_recall: true,
         failure_recall: true,
         global_topics: vec![],

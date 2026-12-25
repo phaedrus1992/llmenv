@@ -20,6 +20,18 @@ pub(super) fn default_failure_recall() -> bool {
 /// (`""`) — a bare `#[derive(Default)]` would silently diverge from the
 /// `#[serde(default = "default_listen_host")]` value every other
 /// construction path (deserialization) actually uses.
+impl Memory {
+    /// The recall budget keys that are set, with their names.
+    pub fn recall_budgets(&self) -> impl Iterator<Item = (&'static str, u32)> {
+        [
+            ("session_start_budget_secs", self.session_start_budget_secs),
+            ("turn_start_budget_secs", self.turn_start_budget_secs),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+    }
+}
+
 impl Default for Memory {
     fn default() -> Self {
         Self {
@@ -38,6 +50,8 @@ impl Default for Memory {
             auto_prune: false,
             mcp_permissions: None,
             wakeup_max_tokens: None,
+            session_start_budget_secs: None,
+            turn_start_budget_secs: None,
             adaptive_recall: default_adaptive_recall(),
             failure_recall: default_failure_recall(),
             always_load: None,

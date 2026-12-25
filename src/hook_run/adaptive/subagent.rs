@@ -33,7 +33,7 @@ pub(in crate::hook_run) async fn subagent_start(ctx: &AdaptiveCtx<'_>) -> anyhow
     let bounded = ctx
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::subagent_start()));
+        .with_recall_deadline(Some(Deadline::subagent_start(ctx.turn_budget_secs)));
     let ctx = &AdaptiveCtx {
         client: &bounded,
         ..*ctx

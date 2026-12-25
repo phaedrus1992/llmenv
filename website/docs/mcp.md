@@ -695,7 +695,10 @@ A cut call is not a failed recall, and a scope set with a cut call is not marked
 The recall circuit breaker counts a call that started in time and was cut as a failed call.
 A call that the budget cut before it started is not counted.
 After three failed recall calls in a row, the breaker skips recall for five minutes and prints one notice.
-The budgets are fixed, and no config key sets them.
+(changed in v3.16.0) Set `session_start_budget_secs` and `turn_start_budget_secs` on the
+`features.memory` entry to change the two budgets, from 1 to 20 seconds.
+With a key set, each recall call of that flow can take half of the budget, and 2 seconds at least.
+The fanouts run when the first recalls take less than half of the turn budget.
 
 ### Write breaker
 
