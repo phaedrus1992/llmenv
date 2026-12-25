@@ -19,7 +19,15 @@ if [[ -z "$HARNESS_SCRATCH" || ! -d "$HARNESS_SCRATCH" ]]; then
   echo "harness: mktemp -d failed; cannot isolate the tests" >&2
   exit 1
 fi
-trap 'trash "$HARNESS_SCRATCH" 2>/dev/null || true' EXIT
+# A CI runner has no `trash`.
+discard() {
+  if command -v trash >/dev/null 2>&1; then
+    trash "$1"
+  else
+    find "$1" -depth -delete
+  fi || echo "harness: cannot remove the test folder $1" >&2
+}
+trap 'discard "$HARNESS_SCRATCH"' EXIT
 mkdir -p "$HARNESS_SCRATCH/gh-config" "$HARNESS_SCRATCH/bin" || exit 1
 export GH_CONFIG_DIR="$HARNESS_SCRATCH/gh-config"
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
@@ -248,7 +256,7 @@ test_1381_version_only_conflict_keeps_target_version() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   version=$(cd "$repo" && sed -n 2p Cargo.toml)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$version" == 'version = "5.0.0-alpha.1"' ]]; then
     return 0
@@ -273,7 +281,7 @@ test_1381_non_version_change_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"more than version numbers"* ]]; then
     return 0
@@ -372,7 +380,7 @@ test_1525_changelog_regeneration_failure_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"failed to regenerate the changelog"* ]]; then
     return 0
@@ -431,7 +439,7 @@ test_1532_identical_script_runs_target_copy() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   marker=$(cat "$repo/ran-marker.txt" 2>/dev/null || echo "MISSING")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$marker" == "TARGET_SCRIPT_RAN" ]]; then
     return 0
@@ -460,7 +468,7 @@ test_1532_differing_script_bails() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   [[ -f "$repo/ran-marker.txt" ]] && marker_exists=1 || marker_exists=0
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"differs between"* ]] && [[ "$marker_exists" -eq 0 ]]; then
     return 0
@@ -573,7 +581,7 @@ test_1532_real_script_regenerates_changelog() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   regenerated=$(cat "$repo/website/docs/changelog.md" 2>/dev/null || echo "MISSING")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$regenerated" == *"1.0.0"* ]]; then
     return 0
@@ -717,7 +725,7 @@ test_1534_script_only_change_without_conflict_is_caught() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *"differs between"* ]] && [[ "$out" != *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -732,7 +740,7 @@ test_1534_identical_script_without_conflict_proceeds() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -747,7 +755,7 @@ test_1534_script_added_only_on_source_halts() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *"exists on only one of"* ]] && [[ "$out" != *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -762,7 +770,7 @@ test_1534_script_missing_on_both_sides_skips_check() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -986,7 +994,7 @@ test_1540_push_with_app_token_clears_persisted_header_before_setting_new() {
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
@@ -1029,7 +1037,7 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   trash "$credfile" 2>/dev/null || true
 
   if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
@@ -1112,7 +1120,7 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   trash "$runner_temp" 2>/dev/null || true
 
   if [[ "$file_survived" -eq 0 ]] && grep -q '^AUTHORIZATION: basic' <<<"$out"; then
@@ -1149,7 +1157,7 @@ test_1540_includeif_removal_does_not_delete_non_matching_files() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   trash "$runner_temp" 2>/dev/null || true
   trash "$credfile" 2>/dev/null || true
 
@@ -1224,7 +1232,7 @@ test_1540_unset_all_missing_key_is_silently_tolerated() {
 
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if grep -q "^AUTHORIZATION: basic" <<<"$out" && ! grep -q "::error::" <<<"$out"; then
     return 0
@@ -1256,7 +1264,7 @@ test_1540_push_with_app_token_second_call_is_rejected() {
 push_with_app_token config --get-all http.https://github.com/.extraheader"
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" bash -c "$script" 2>&1)
   rc=$?
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ $rc -ne 0 ]] &&
     grep -q "::error::push_with_app_token called more than once" <<<"$out"; then
@@ -1374,7 +1382,7 @@ test_1543_git_merge_stdout_suppressed_on_conflict() {
   out=$(cd "$repo" && git merge --no-commit --no-ff source >/dev/null 2>&1)
   rc=$?
   (cd "$repo" && git merge --abort 2>/dev/null || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ -z "$out" ]] && [[ "$rc" -ne 0 ]]; then
     return 0
@@ -1729,7 +1737,7 @@ test_2271_no_conflicted_files_bails() {
   )
   out=$(cd "$repo" && SOURCE_REF=target TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"no conflicted files"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1743,7 +1751,7 @@ test_2271_manifest_parse_failure_is_could_not_check() {
   repo=$(make_version_conflict_repo '[broken')
   out=$(cd "$repo" && SOURCE_REF=source TARGET=release/5.x SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"could not check whether keeping"* ]] &&
     [[ "$out" != *"more than version numbers"* ]] && return 0
@@ -2332,7 +2340,7 @@ test_2271_merge_without_merge_head_names_git_reason() {
   )
   out=$(cd "$repo" && SOURCE_REF=source TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(trial_merge_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *"::error::git merge of release/3.x into release/4.x failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
     [[ "$out" == *"HALTED=merge failed at release/4.x"* ]] &&
@@ -3468,7 +3476,7 @@ printf "regenerated\n" > website/docs/third-party-licenses.md')
     bash -c "$(resolve_block)" 2>&1 || true)
   lic=$(cd "$repo" && sed -n 1p THIRD-PARTY-LICENSES.md)
   site=$(cd "$repo" && sed -n 1p website/docs/third-party-licenses.md)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$lic" == regenerated ]] && [[ "$site" == regenerated ]]; then
     return 0
@@ -3488,7 +3496,7 @@ test_2972_attribution_regeneration_failure_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"gen-attribution.sh failed"* ]]; then
     return 0
@@ -3508,7 +3516,7 @@ printf "target\n" > website/docs/third-party-licenses.md' 'printf "changed\n" > 
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"differs from the target's copy"* ]]; then
     return 0
@@ -3577,7 +3585,7 @@ test_4602_stale_lockfile_is_regenerated() {
   local lock notices
   lock=$(git -C "$repo" show HEAD:Cargo.lock)
   notices=$(git -C "$repo" show HEAD:THIRD-PARTY-LICENSES.md)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == "chore(merge): refresh lockfiles after the merge" && "$lock" == fresh && "$notices" == new ]]
 }
 
@@ -3587,7 +3595,7 @@ test_4602_fresh_lockfile_adds_no_commit() {
   refresh_fixture "$repo"
   STALE=0 refresh_run "$repo" Cargo.toml >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3597,7 +3605,7 @@ test_4602_no_manifest_change_skips_the_check() {
   refresh_fixture "$repo"
   STALE=101 refresh_run "$repo" notes.md >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3622,7 +3630,7 @@ test_4602_generator_of_the_source_is_not_run() {
   fi
   local notices
   notices=$(cat "$repo/THIRD-PARTY-LICENSES.md")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$notices" == old && "$out" == *"differs from the target's copy"* ]]
 }
 
@@ -3634,7 +3642,7 @@ test_4602_failed_update_makes_no_commit() {
     return 1
   fi
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3648,7 +3656,7 @@ test_4602_changed_cargo_config_skips_the_refresh() {
   git -C "$repo" commit -qm 'source adds a cargo config'
   out=$(STALE=101 refresh_run "$repo" Cargo.toml) || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change && "$out" == *"no lockfile is refreshed"* ]]
 }
 
@@ -3669,7 +3677,7 @@ test_4602_npm_lock_is_refreshed() {
   npm_fixture "$repo" 'echo new >package-lock.json'
   refresh_run "$repo" website/package.json >/dev/null || return 1
   lock=$(git -C "$repo" show HEAD:website/package-lock.json)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$lock" == new ]]
 }
 
@@ -3678,7 +3686,7 @@ test_4602_failed_npm_halts() {
   repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   npm_fixture "$repo" 'exit 1'
   refresh_run "$repo" website/package.json >/dev/null || rc=$?
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$rc" -ne 0 ]]
 }
 

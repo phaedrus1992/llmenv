@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{deny_reason, guarded_tools, is_tmp_path};
 
-pub(super) const RULE: &str = "Use \"$LLMENV_TMPDIR\" for scratch files. /tmp is not cleaned up.";
+pub(super) const RULE: &str = "Use \"$LLMENV_TMPDIR\" for scratch files, or a `.tmp` folder of the project when it is empty. /tmp is not cleaned up.";
 
 pub(super) fn bash(command: &str) -> Option<String> {
     deny_reason(&json!({"tool_name": "Bash", "tool_input": {"command": command}}))
@@ -185,7 +185,7 @@ fn the_reason_names_the_path_that_the_command_writes() {
     assert_eq!(
         reason,
         "llmenv blocked this call, because it writes to /tmp/b.txt. Use \"$LLMENV_TMPDIR\" for scratch \
-         files. /tmp is not cleaned up."
+         files, or a `.tmp` folder of the project when it is empty. /tmp is not cleaned up."
     );
 }
 

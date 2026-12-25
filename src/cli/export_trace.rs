@@ -222,7 +222,8 @@ pub(crate) fn run_export_core(
             );
             crate::agent_notice::record_logged(format!(
                 "llmenv: LLMENV_TMPDIR is empty, because its folder is not usable ({e:#}). \
-                 Fix: check the owner and the mode of the state folder."
+                 Fix: check the owner and the mode of the state folder. Then run \
+                 `unset LLMENV_TMPDIR`, and the shell hook exports again at the next prompt."
             ));
         }
     }

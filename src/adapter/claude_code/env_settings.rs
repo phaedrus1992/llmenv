@@ -51,11 +51,11 @@ impl EnvMerge {
                 crate::paths::write_owner_only_atomic(&path, &bytes).map_err(Into::into)
             });
         if let Err(e) = written {
-            eprintln!(
-                "warning: cannot write the env record {}: {e}. A dropped `env` name may stay in \
-                 settings.json.",
+            crate::agent_notice::record_logged(format!(
+                "llmenv: cannot write the env record {}: {e}. A dropped `env` name may stay in \
+                 settings.json. Fix: check the owner and the mode of that folder.",
                 path.display()
-            );
+            ));
         }
     }
 }
