@@ -101,11 +101,35 @@ fn check_names(edit: &TaskEdit<'_>) -> anyhow::Result<()> {
         .try_for_each(resolve::check_identifier)
 }
 
+/// Moves the sub-tasks of a deleted task to the queue, so none names a task that is gone. A
+/// failure is logged, because the delete is already done.
+pub(super) fn release_children(state_dir: &Path, parent: &str) {
+    let children = super::list_tasks_strict(state_dir);
+    let Ok(children) = children.inspect_err(|e| {
+        tracing::error!("cannot read the sub-tasks of '{parent}': {e:#}");
+    }) else {
+        return;
+    };
+    for child in children.as_slice() {
+        if child.parent.as_deref() != Some(parent) || child.relation != Relation::Child {
+            continue;
+        }
+        let mut child = child.clone();
+        child.parent = None;
+        child.relation = Relation::Queued;
+        if let Err(e) = super::save_task(state_dir, &child) {
+            tracing::error!("sub-task '{}' still names '{parent}': {e:#}", child.slug);
+        }
+    }
+}
+
 /// Apply `--parent` or `--no-parent`. A parent wins over `--no-parent`.
 fn set_parent(ctx: &EditContext<'_>, task: &mut Task, edit: &TaskEdit<'_>) -> anyhow::Result<()> {
     let Some(parent_input) = edit.parent else {
         if edit.no_parent {
             task.parent = None;
+            // A sub-task with no parent is damaged, so it joins the queue.
+            task.relation = Relation::Queued;
         }
         return Ok(());
     };

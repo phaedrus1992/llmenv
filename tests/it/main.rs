@@ -67,6 +67,7 @@ mod task_batch_cli;
 mod task_cli;
 mod task_cli_ownership;
 mod task_ls_cli;
+mod task_nested_cli;
 mod task_nudges;
 mod temp_env;
 mod test_isolation_guard;

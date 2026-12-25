@@ -132,6 +132,24 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest run --workspace --profile ci --test-threads "$CARGO_BUILD_JOBS"
+      # The permission tiers name each ICM tool, so a release with a new tool must fail here.
+      # A tool that needs embeddings is not listed by this server, so the test cannot see it.
+      - name: Compare the ICM tool tiers with a served icm
+        env:
+          # renovate: datasource=github-release-attachments depName=rtk-ai/icm
+          ICM_VERSION: icm-v0.11.12
+          ICM_SHA256: 00ea5c7752665553f78feea8b0ab8e55326951289dfe6444c5a380a73d443113
+          LLMENV_REQUIRE_ICM: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/icm"
+          curl --proto '=https' -sSfL --retry 3 --connect-timeout 20 --max-time 300 \
+            -o "$RUNNER_TEMP/icm.tar.gz" \
+            "https://github.com/rtk-ai/icm/releases/download/$ICM_VERSION/icm-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ICM_SHA256  $RUNNER_TEMP/icm.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/icm.tar.gz" -C "$RUNNER_TEMP/icm" icm
+          PATH="$RUNNER_TEMP/icm:$PATH" cargo nextest run -p llmenv --profile ci \
+            -E 'test(/served_icm/)'
       # A stale binary must not pass the tests unnoticed (#2438).
       - run: bash scripts/check-binary-version.sh
   deny:

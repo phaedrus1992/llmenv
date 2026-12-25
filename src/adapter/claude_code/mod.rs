@@ -6723,9 +6723,11 @@ mod tests {
         "icm_memoir_add_concept",
         "icm_memoir_refine",
         "icm_memoir_link",
-        // DESTRUCTIVE (2)
+        // DESTRUCTIVE (4)
         "icm_memory_forget",
         "icm_memory_forget_topic",
+        "icm_memoir_unlink",
+        "icm_memoir_set_ontology",
     ];
 
     /// Snapshot of every tool exported by the context-mode plugin (without

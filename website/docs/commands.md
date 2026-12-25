@@ -817,7 +817,10 @@ Only when the open session has no match does the search cover the whole project.
   a task (`open` state). (changed in v3.12.0) A new task joins the **queue** of its session (tasks run in creation
   order): it cannot start
   until the task ahead of it is `done` or `waiting`, and until no other queued task is in progress.
-  `--child-of SLUG` makes it a **sub-task** instead. Sub-tasks run in parallel, starting one puts every `open`
+  (changed in v3.16.0) While a task of the session is in progress, a task from `task add`
+  (with no `--after`) or from TaskCreate becomes its sub-task, so a step of a skill that runs
+  inside another step does not wait behind it. Use `--parallel` for a task beside it.
+  `--child-of SLUG` makes it a **sub-task** of another task. Sub-tasks run in parallel, starting one puts every `open`
   ancestor in progress (a queued ancestor must be allowed to start, and a `done` parent refuses).
   (added in v3.14.0) A sub-task whose open ancestor, at any level, belongs to another session is refused, and the
   error names the parent and the fix `llmenv task edit <task> --no-parent`. The parent

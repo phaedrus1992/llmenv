@@ -37,6 +37,9 @@ pub enum Placement<'a> {
     Queue,
     /// Beside the head of the queue: no predecessor.
     Parallel,
+    /// A step that comes up during work: a sub-task of the task in progress, else the end of the
+    /// queue (#2902).
+    Step,
     /// A sub-task of this task.
     Child(&'a str),
 }

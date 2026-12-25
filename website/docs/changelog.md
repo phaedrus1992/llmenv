@@ -33,12 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A task that you add while another task of the session is in progress is now its sub-task, so a nested skill step does not wait behind its parent. A refused `task session finish` names the open sub-tasks of done tasks. ([#2902](https://github.com/phaedrus1992/llmenv/issues/2902))
 - `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP` now, so your shell keeps its own temp folder. It sets `LLMENV_TMPDIR`, Claude Code, Crush, and the shells of opencode use that folder. It also unsets a value that an earlier llmenv left in your shell. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:export] [#4260]
 - `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 - `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 
 ### Fixed
 
+- The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
 - The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))
 - A failed write of the record of `env` names now reaches the agent, and the empty `LLMENV_TMPDIR` notice says how to export again. ([#4669](https://github.com/phaedrus1992/llmenv/issues/4669))
 - The temp folder stays under a custom `LLMENV_STATE_DIR` after `llmenv export`. A later run in that shell moved it to the default state folder. `llmenv clean` also no longer follows a `tmp` folder that is a link. [fix:export] [#4667]

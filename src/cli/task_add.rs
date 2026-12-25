@@ -38,7 +38,10 @@ pub(super) fn run(state_dir: &Path, args: &AddArgs<'_>) -> anyhow::Result<()> {
     let placement = match (args.child_of, args.parallel) {
         (Some(p), _) => Placement::Child(p),
         (None, true) => Placement::Parallel,
-        (None, false) => Placement::Queue,
+        // A task with a predecessor stays in the queue, because a parent cannot close before
+        // its sub-task.
+        (None, false) if args.after.is_some() => Placement::Queue,
+        (None, false) => Placement::Step,
     };
     let project = current_project_tag()?;
     let owner = EngineIdentity::from_env()?;
@@ -62,5 +65,11 @@ pub(super) fn run(state_dir: &Path, args: &AddArgs<'_>) -> anyhow::Result<()> {
     };
     let task = add_task_with(state_dir, &new, parent_spec, choice, &project)?;
     println!("Added task '{}' ({})", task.slug, task.title);
+    if let (None, Some(parent), None) = (args.child_of, task.parent(), args.parent) {
+        println!(
+            "It is a sub-task of '{parent}', which is in progress. Use --parallel for a task \
+             beside it."
+        );
+    }
     Ok(())
 }
