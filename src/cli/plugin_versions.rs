@@ -73,7 +73,7 @@ fn warn_crossed(
     let holds: Vec<Option<String>> = crossed
         .iter()
         .map(|c| {
-            let p = resolved.plugins.iter().find(|p| entry_text(p) == c.key)?;
+            let p = plugin_of(resolved, &c.key)?;
             let live = sync.locations.get(&p.marketplace)?;
             let market = (
                 p.marketplace.as_str(),
@@ -86,6 +86,11 @@ fn warn_crossed(
     let warning = versions::warning_text(&crossed, &holds);
     eprintln!("{warning}");
     versions::amend_notice(&state, &short, &warning)
+}
+
+/// The selected plugin whose entry text is `key`.
+fn plugin_of<'a>(resolved: &'a ResolvedPlugins, key: &str) -> Option<&'a ResolvedPlugin> {
+    resolved.plugins.iter().find(|p| entry_text(p) == key)
 }
 
 /// Syncs each pinned plugin, and prints one line for each. A pin that fails keeps its old record
@@ -243,6 +248,14 @@ mod tests {
             locations: std::collections::HashMap::new(),
             skipped: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_crossed_plugin_is_found_by_its_entry_text() {
+        let both = resolved(vec![pinned("first"), pinned("second")]);
+        let key = entry_text(&both.plugins[1]);
+        assert_eq!(plugin_of(&both, &key).unwrap().plugin, "second");
+        assert!(plugin_of(&both, "m:absent").is_none());
     }
 
     #[test]

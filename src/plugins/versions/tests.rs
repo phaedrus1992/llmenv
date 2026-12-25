@@ -160,3 +160,11 @@ fn a_record_that_is_not_text_starts_again() {
     assert_eq!(record_sync(dir.path(), &seen(Some("1.0.0"))).unwrap(), []);
     assert_eq!(take_notice(dir.path()).unwrap(), None);
 }
+
+#[test]
+fn a_manifest_of_some_kilobytes_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = format!(r#"{{"version":"1.2.3"}}{}"#, " ".repeat(8 * 1024));
+    std::fs::write(dir.path().join("plugin.json"), manifest).unwrap();
+    assert_eq!(plugin_version(dir.path()), Some(Version::new(1, 2, 3)));
+}

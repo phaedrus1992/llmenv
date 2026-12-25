@@ -363,6 +363,21 @@ mod tests {
         assert!(err.to_string().contains("'two' and in 'three'"), "{err}");
     }
 
+    /// The pin of a later collection goes to the plugin of its own marketplace only.
+    #[test]
+    fn a_pin_does_not_move_to_a_plugin_of_another_marketplace() {
+        let config = config_with(
+            vec![mkt("a"), mkt("b")],
+            vec![
+                collection("one", &["t"], &["a:p@4", "b:p"]),
+                collection("two", &["t"], &["b:p@5"]),
+            ],
+        );
+        let resolved = resolve_plugins(&config, &tags(&["t"])).unwrap();
+        let pins: Vec<_> = resolved.plugins.iter().map(|p| p.pin.clone()).collect();
+        assert_eq!(pins, [Some(Pin::Major(4)), Some(Pin::Major(5))]);
+    }
+
     #[test]
     fn selects_only_collections_with_intersecting_tags() {
         let cfg = config_with(
