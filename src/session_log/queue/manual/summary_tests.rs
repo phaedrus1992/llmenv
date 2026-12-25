@@ -5,6 +5,7 @@ use serde_json::json;
 use crate::hook_run::checkpoint::{self, Checkpoint, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 
+use super::super::corrupt::Tally;
 use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
@@ -19,9 +20,11 @@ fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
         jobs: (0..jobs)
             .map(|i| (format!("job-{i}.json").into(), job.clone()))
             .collect(),
-        removed,
-        stuck,
-        kept: 0,
+        files: Tally {
+            removed,
+            stuck,
+            kept: 0,
+        },
     }
 }
 
@@ -86,7 +89,10 @@ fn a_paused_drain_counts_the_queued_records_as_the_report_does() {
 #[test]
 fn an_unreadable_file_that_the_run_could_not_remove_is_counted_when_the_final_read_fails() {
     let done = Drained {
-        unreadable_stuck: 1,
+        unreadable: Tally {
+            stuck: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let out = with_report(|report| {
@@ -399,7 +405,10 @@ fn a_job_that_another_process_finished_is_not_counted_as_held() {
 #[test]
 fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
     let done = Drained {
-        unreadable: 2,
+        unreadable: Tally {
+            removed: 2,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let mut result = Ok(());

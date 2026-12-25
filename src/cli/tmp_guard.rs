@@ -149,7 +149,7 @@ mod tests {
             hook["permissionDecisionReason"]
                 .as_str()
                 .unwrap()
-                .contains("Use \"$LLMENV_TMPDIR\" for scratch files. /tmp is not cleaned up.")
+                .contains("Use \"$LLMENV_TMPDIR\" for scratch files, or a `.tmp` folder of the project when it is empty. /tmp is not cleaned up.")
         );
     }
 

@@ -284,10 +284,11 @@ mod tests {
         }
         let rule = AgeRule::new(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(20));
-        gc(dir.path(), rule, HashingMode::Strict, false).unwrap();
+        let report = gc(dir.path(), rule, HashingMode::Strict, false).unwrap();
         for name in folders {
             assert!(dir.path().join(name).is_dir(), "{name}");
         }
+        assert_eq!(report.kept, folders.len());
     }
 
     /// #4238: a dry run reports an unreadable cache root and keeps its mode. A real run heals it.

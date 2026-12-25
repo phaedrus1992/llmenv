@@ -1544,7 +1544,8 @@ with an error that names the fix.
 Crush has no fail-closed setting for a hook.
 A missing `llmenv` binary there prints the shell's `command not found` error, and the call runs.
 
-The deny message is `Use "$LLMENV_TMPDIR" for scratch files. /tmp is not cleaned up.`, with the path that the call writes.
+The deny message names the path that the call writes.
+It tells the agent to use `$LLMENV_TMPDIR`, or a `.tmp` folder of the project when that is empty.
 
 The guard denies a write under `/tmp`, `/private/tmp`, `/var/folders`, `/private/var/folders`, `/var/tmp`,
 `/private/var/tmp`, or `/dev/shm`.

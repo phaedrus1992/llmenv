@@ -1,6 +1,7 @@
 //! The report when the read of the queue after a drain fails: the counts of the run stand.
 
 use super::super::Drained;
+use super::super::corrupt::Tally;
 use super::conclude;
 use super::leftover::Files;
 use super::tests::with_report;
@@ -14,7 +15,10 @@ fn report_after_a_failed_read(done: Drained, first: Files) -> String {
 #[test]
 fn a_file_that_the_run_could_not_read_is_counted_when_the_final_read_fails() {
     let done = Drained {
-        unreadable_kept: 1,
+        unreadable: Tally {
+            kept: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
 
@@ -29,8 +33,11 @@ fn a_file_that_the_run_could_not_read_is_counted_when_the_final_read_fails() {
 #[test]
 fn the_files_of_the_first_read_and_of_the_run_add_up_when_the_final_read_fails() {
     let done = Drained {
-        unreadable: 1,
-        unreadable_kept: 1,
+        unreadable: Tally {
+            removed: 1,
+            kept: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let first = Files {
@@ -54,8 +61,11 @@ fn the_files_of_the_first_read_and_of_the_run_add_up_when_the_final_read_fails()
 #[test]
 fn the_files_that_a_listing_of_the_run_met_count_when_the_final_read_fails() {
     let done = Drained {
-        listed_stuck: 2,
-        listed_kept: 1,
+        listed: Tally {
+            stuck: 2,
+            kept: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
 
@@ -74,8 +84,11 @@ fn the_files_that_a_listing_of_the_run_met_count_when_the_final_read_fails() {
 #[test]
 fn the_same_files_in_the_first_read_and_a_listing_count_once() {
     let done = Drained {
-        listed_stuck: 2,
-        listed_kept: 1,
+        listed: Tally {
+            stuck: 2,
+            kept: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let first = Files {

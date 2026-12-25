@@ -290,6 +290,28 @@ fn a_name_that_is_not_safe_as_a_folder_has_no_record() {
             None
         );
     }
+    for (marketplace, plugin) in [("..", "tool"), ("m", "../tool")] {
+        assert!(super::record_path(cache.path(), marketplace, plugin, &pin).is_none());
+    }
     assert!(super::clone_path(cache.path(), "..", C1).is_none());
     assert!(super::clone_path(cache.path(), "m", "main").is_none());
+}
+
+/// The size limit of a record is far above the size of a real one.
+#[test]
+fn a_record_of_some_kilobytes_is_read() {
+    let cache = tempfile::tempdir().unwrap();
+    let git = FakeGit::new(String::new());
+    let pin = Pin::Commit(C1.to_owned());
+    PinSync::with_git(cache.path(), &git)
+        .sync("m", URL, "tool", &pin)
+        .unwrap();
+    let path = super::record_path(cache.path(), "m", "tool", &pin).unwrap();
+    let padded = std::fs::read_to_string(&path).unwrap() + &" ".repeat(8 * 1024);
+    std::fs::write(&path, padded).unwrap();
+    assert!(
+        read_record(cache.path(), "m", "tool", &pin)
+            .unwrap()
+            .is_some()
+    );
 }

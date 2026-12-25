@@ -75,7 +75,7 @@ fn a_job_file_that_no_longer_reads_under_the_lock_is_settled_as_unreadable() {
 
     assert!(run.send(&job, held).is_ok());
 
-    assert_eq!(run.done.unreadable, 1);
+    assert_eq!(run.done.unreadable.removed, 1);
     assert!(!job.exists());
     assert!(!recorded);
     assert!(
@@ -171,7 +171,7 @@ fn the_listing_of_the_queue_removes_the_lock_file_of_a_bad_job_file() {
 
     let scan = super::super::pending::pending_counted(dir.path()).unwrap();
 
-    assert_eq!(scan.removed, 1);
+    assert_eq!(scan.files.removed, 1);
     assert!(!job.exists() && !lock.exists());
 }
 
@@ -213,4 +213,143 @@ fn a_recorded_job_leaves_neither_its_job_file_nor_its_lock_file() {
 
     assert_eq!(run.done.recorded, 1);
     assert!(!job.exists() && !lock.exists());
+}
+
+#[test]
+fn a_job_that_cannot_run_stays_while_a_record_child_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-6");
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
+    let _child = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    let mut run = new_run(dir.path(), &mut record);
+
+    assert!(run.step().is_ok());
+
+    assert!(job.exists(), "the record child keeps its job file");
+    assert_eq!((run.done.held, run.done.removed), (1, 0));
+}
+
+#[test]
+fn a_link_to_no_file_is_removed_from_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-7");
+    let link = job.with_file_name(format!("{}-gone.json", JobKind::SessionLogRecord.as_str()));
+    std::os::unix::fs::symlink(dir.path().join("absent"), &link).unwrap();
+
+    let scan = super::super::pending_counted(dir.path()).unwrap();
+
+    assert_eq!(scan.files.removed, 1);
+    assert!(!link.is_symlink());
+    assert_eq!(scan.jobs.len(), 1);
+}
+
+#[test]
+fn a_resume_keeps_a_job_that_cannot_run_while_a_child_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-8");
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let mut dropped = checkpoint::DroppedJobs::new();
+    let listed = checkpoint::load(&job).unwrap();
+
+    dropped.drop_unless_held(&job, &listed, "gone");
+    assert!(job.exists(), "the record child keeps its job file");
+
+    drop(held);
+    dropped.drop_unless_held(&job, &listed, "gone");
+    assert!(!job.exists());
+}
+
+#[test]
+fn a_link_that_cannot_be_checked_stays_in_the_queue() {
+    use crate::session_log::queue::test_support::mode;
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-9");
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("target"), "{}").unwrap();
+    let link = job.with_file_name(format!("{}-held.json", JobKind::SessionLogRecord.as_str()));
+    std::os::unix::fs::symlink(locked.join("target"), &link).unwrap();
+    mode(&locked, 0o000);
+
+    let scan = super::super::pending_counted(dir.path());
+    mode(&locked, 0o700);
+
+    assert_eq!(scan.unwrap().files.kept, 1);
+    assert!(
+        link.is_symlink(),
+        "a failed stat does not prove that the target is gone"
+    );
+}
+
+#[test]
+fn a_listing_replaces_the_kept_count_of_the_steps() {
+    use crate::session_log::queue::test_support::mode;
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-10");
+    mode(&job, 0o000);
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    let mut run = new_run(dir.path(), &mut record);
+    run.unreadable(&job);
+    assert_eq!(run.done.unreadable.kept, 1);
+
+    assert!(run.next_path().is_ok());
+    mode(&job, 0o600);
+
+    assert_eq!((run.done.unreadable.kept, run.done.listed.kept), (0, 1));
+}
+
+#[test]
+fn a_session_start_leaves_a_held_job_that_cannot_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-11");
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let later = checkpoint::load(&job).unwrap().created_at + 3600;
+
+    checkpoint::resume_pending(dir.path(), later, |_, _| Ok(()));
+    assert!(job.exists(), "the record child keeps its job file");
+
+    drop(held);
+    checkpoint::resume_pending(dir.path(), later, |_, _| Ok(()));
+    assert!(!job.exists());
+}
+
+#[test]
+fn a_link_that_loops_is_removed_from_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-12");
+    let link = job.with_file_name(format!("{}-loop.json", JobKind::SessionLogRecord.as_str()));
+    std::os::unix::fs::symlink(&link, &link).unwrap();
+
+    let scan = super::super::pending_counted(dir.path()).unwrap();
+
+    assert_eq!(scan.files.removed, 1);
+    assert!(!link.is_symlink());
+}
+
+#[test]
+fn a_job_that_a_child_finished_is_not_reported_as_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-13");
+    let listed = checkpoint::load(&job).unwrap();
+    std::fs::remove_file(&job).unwrap();
+    let mut dropped = checkpoint::DroppedJobs::new();
+
+    dropped.drop_unless_held(&job, &listed, "llmenv-4699-reason");
+    drop(dropped);
+
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(!notices.contains("llmenv-4699-reason"), "{notices}");
+    assert!(
+        !job_lock::beside(&job).exists(),
+        "the lock goes with the job"
+    );
 }

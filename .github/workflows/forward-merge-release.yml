@@ -719,21 +719,18 @@ jobs:
           # $1 is HEAD before the merge, $2 is the target ref that holds the trusted scripts.
           # The fix is a new commit, because a fast-forward leaves no local commit to amend.
           refresh_stale_lockfiles() {
-            local before="$1" trusted="$2" changed file cargo_touched=0 npm_touched=0 rc=0 why
-            changed="$(git diff --name-only "$before" HEAD)" || {
+            local before="$1" trusted="$2" cargo npm cargo_touched=0 npm_touched=0 rc=0 why
+            if ! cargo="$(git diff --name-only "$before" HEAD -- Cargo.lock Cargo.toml '*/Cargo.toml')" ||
+              ! npm="$(git diff --name-only "$before" HEAD -- website/package.json website/package-lock.json)"; then
               echo "::error::cannot list the files that the merge changed" >&2
               return 1
-            }
-            while IFS= read -r file; do
-              case "$file" in
-                Cargo.lock | Cargo.toml | */Cargo.toml)
-                  cargo_touched=1
-                  ;;
-                website/package.json | website/package-lock.json)
-                  npm_touched=1
-                  ;;
-              esac
-            done <<< "$changed"
+            fi
+            if [[ -n "$cargo" ]]; then
+              cargo_touched=1
+            fi
+            if [[ -n "$npm" ]]; then
+              npm_touched=1
+            fi
             if [[ "$cargo_touched$npm_touched" == 00 ]]; then
               return 0
             fi

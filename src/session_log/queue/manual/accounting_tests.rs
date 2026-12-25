@@ -293,16 +293,9 @@ fn a_job_file_that_another_process_removed_is_not_counted_as_unreadable() {
     let dir = tempfile::tempdir().unwrap();
     let mut corrupt = CorruptJobs::new();
 
-    corrupt.settle(&dir.path().join("gone.json"));
+    let fate = corrupt.settle(&dir.path().join("gone.json"));
 
-    assert_eq!(
-        (
-            corrupt.files_removed,
-            corrupt.files_stuck,
-            corrupt.files_kept
-        ),
-        (0, 0, 0)
-    );
+    assert_eq!(fate, super::super::corrupt::FileFate::Untouched);
 }
 
 #[test]

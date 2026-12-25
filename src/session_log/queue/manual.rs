@@ -128,7 +128,7 @@ fn conclude(
     let (counted, mut files) = match last {
         Ok(scan) => {
             let files = Files {
-                lost: first.lost + scan.removed,
+                lost: first.lost + scan.files.removed,
                 ..Files::of(&scan)
             };
             (Ok(scan.jobs.len()), files)
@@ -137,14 +137,14 @@ fn conclude(
         // again failed, so the run's own count is the best answer.
         Err(e) => {
             let files = Files {
-                stuck: first.stuck.max(ran.listed_stuck) + ran.unreadable_stuck,
-                kept: first.kept.max(ran.listed_kept) + ran.unreadable_kept,
+                stuck: first.stuck.max(ran.listed.stuck) + ran.unreadable.stuck,
+                kept: first.kept.max(ran.listed.kept) + ran.unreadable.kept,
                 ..first
             };
             (Err(e), files)
         }
     };
-    files.lost += ran.unreadable;
+    files.lost += ran.unreadable.removed;
     let left = counted.as_ref().ok().copied();
     match result {
         Err(stopped) => {
