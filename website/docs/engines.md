@@ -171,6 +171,42 @@ It is overlaid onto the engine's config last. Putting a modeled-feature key
 `native_<feature>` sibling, so the security-rendered output is never silently
 clobbered.
 
+## Claude Code sandbox
+
+(the `native:` block was added in v1.0.0)
+
+llmenv has no typed config for the Claude Code `sandbox` setting.
+Set it in the `native:` block, and llmenv writes it into `settings.json`:
+
+```yaml
+native:
+  claude_code:
+    sandbox:
+      enabled: true
+      filesystem:
+        allowRead:
+          - ~/.ssh/known_hosts
+      credentials:
+        preset: standard
+      allowNewRepositories: true
+```
+
+| Key | Claude Code version | Effect |
+| ----- | ----- | ----- |
+| `sandbox.credentials.preset` | 2.1.341 | `standard`, the default, hides common credential locations from sandboxed commands. `none` leaves them readable. |
+| `sandbox.filesystem.allowRead` | 2.1.77 | Allows reads inside a denied region. From 2.1.341 it also opens a location that is hidden by default. |
+| `sandbox.allowNewRepositories` | 2.1.346 | macOS: sandboxed commands can create or clone a repository in a new folder, up to two levels inside the working directory. It weakens the sandbox. |
+| `sandbox.bwrapPath`, `sandbox.socatPath` | 2.1.133 | Linux: the `bwrap` and `socat` programs to start. Managed settings only. |
+| `sandbox.allowManagedExcludedCommandsOnly` | 2.1.345 | Only an administrator can exclude a command from the sandbox. Managed settings only. |
+
+With the sandbox on, a command that needs a saved login can fail from 2.1.341.
+This affects `git` over SSH, SSH commit signing, `gh`, and cloud command-line tools.
+Open the one location that the command needs with `filesystem.allowRead`, or set `credentials.preset` to `none`.
+From 2.1.345, a managed `sandbox` value that is not valid can restrict commands or stop startup.
+
+A key that you remove from `native:` can stay in a `settings.json` that exists already ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700)).
+After you remove a sandbox key, check `settings.json` and delete the key there.
+
 ## What the Claude Code adapter emits
 
 For each materialized environment, the adapter writes (all with `0600`
