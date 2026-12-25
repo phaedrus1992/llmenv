@@ -17,9 +17,12 @@ The script prints one JSON object that matches bench-recall.schema.json:
 
 Call kinds: connect, wake_up, main_recall, fanout, store, transcript, turn_main (the
 whole main wave) and turn_all (the main wave and the fanouts). A main_recall or a fanout
-slower than the 2 s call timeout of llmenv is a failure. p50_ms, p95_ms and max_ms
-use the successful samples only, and are null when none succeeded. over_budget
-counts the successful samples that are slower than the budget of their kind.
+slower than the 2 s call timeout of llmenv is a failure, so their over_budget is
+always 0 and the slow calls are in failures.
+
+p50_ms, p95_ms and max_ms use the successful samples only, and are null when none
+succeeded. over_budget counts the successful samples that are slower than the budget of
+their kind.
 
 Design: docs/superpowers/specs/2026-12-22-recall-speed-design.md, part 4.
 """
