@@ -28,7 +28,7 @@ pub(super) struct Drained {
     /// Jobs whose record the memory server accepted, but whose job file cannot be removed.
     pub(super) stuck: usize,
     /// Job files that cannot be read. `removed` counts every listing and step of the run, and
-    /// `stuck` and `kept` count the steps only.
+    /// `stuck` and `kept` count the steps since the last listing.
     pub(super) unreadable: Tally,
     /// The counts of the last listing of the run. A later listing counts the same files again, so
     /// the last count replaces the earlier ones.

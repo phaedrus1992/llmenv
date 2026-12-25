@@ -90,7 +90,8 @@ impl DroppedJobs {
     }
 
     /// [`Self::drop_job`] under the job lock. A job that a child holds stays. The notice of this
-    /// value reports the removal, so the caller keeps no count.
+    /// value reports the removal, so the caller keeps no count. A consolidation job whose folder is
+    /// gone gives a different lock name than its child took (#4699).
     pub(crate) fn drop_unless_held(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
         use crate::hook_run::job_lock;
         let lock = match job_lock::of_checkpoint(path, checkpoint) {
@@ -105,13 +106,18 @@ impl DroppedJobs {
             Ok(None) => return job_lock::note_busy(&lock, checkpoint.kind),
             Err(_) if job_lock::no_holder(&lock) => None,
             Err(e) => {
-                tracing::error!(
-                    "job {} stays, its lock cannot be taken: {e:#}",
+                crate::agent_notice::record_logged(format!(
+                    "llmenv: the background job {} stays, because its lock cannot be taken \
+                     ({e:#}). Fix: run `llmenv doctor` to check the state folder.",
                     path.display()
-                );
+                ));
                 return;
             }
         };
+        // A child can finish the job between the listing and the lock.
+        if job_lock::finished(path) {
+            return job_lock::remove_if_finished(path);
+        }
         let _removed = self.drop_job(path, checkpoint, reason);
     }
 

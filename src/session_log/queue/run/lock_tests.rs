@@ -286,3 +286,51 @@ fn a_link_that_cannot_be_checked_stays_in_the_queue() {
         "a failed stat does not prove that the target is gone"
     );
 }
+
+#[test]
+fn a_listing_replaces_the_kept_count_of_the_steps() {
+    use crate::session_log::queue::test_support::mode;
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-10");
+    mode(&job, 0o000);
+    let mut record = |_checkpoint: &checkpoint::Checkpoint, _payload| Ok(());
+    let mut run = new_run(dir.path(), &mut record);
+    run.unreadable(&job);
+    assert_eq!(run.done.unreadable.kept, 1);
+
+    assert!(run.next_path().is_ok());
+    mode(&job, 0o600);
+
+    assert_eq!((run.done.unreadable.kept, run.done.listed.kept), (0, 1));
+}
+
+#[test]
+fn a_session_start_leaves_a_held_job_that_cannot_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-11");
+    checkpoint::update(&job, |j| j.cwd = Some("/llmenv-4641-gone".into())).unwrap();
+    let held = job_lock::take_unfinished(&job, JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let later = checkpoint::load(&job).unwrap().created_at + 3600;
+
+    checkpoint::resume_pending(dir.path(), later, |_, _| Ok(()));
+    assert!(job.exists(), "the record child keeps its job file");
+
+    drop(held);
+    checkpoint::resume_pending(dir.path(), later, |_, _| Ok(()));
+    assert!(!job.exists());
+}
+
+#[test]
+fn a_link_that_loops_is_removed_from_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = queue_at_with_id(dir.path(), "2026-12-04T04:00:01Z", "id-12");
+    let link = job.with_file_name(format!("{}-loop.json", JobKind::SessionLogRecord.as_str()));
+    std::os::unix::fs::symlink(&link, &link).unwrap();
+
+    let scan = super::super::pending_counted(dir.path()).unwrap();
+
+    assert_eq!(scan.files.removed, 1);
+    assert!(!link.is_symlink());
+}

@@ -109,10 +109,7 @@ impl CorruptJobs {
                 FileFate::Untouched
             }
             // A link to no file never reads, so it goes like a file with bad content.
-            Err(e)
-                if is_corrupt(&e)
-                    || (path.is_symlink() && matches!(path.try_exists(), Ok(false))) =>
-            {
+            Err(e) if is_corrupt(&e) || (path.is_symlink() && leads_nowhere(path)) => {
                 // The notice of this value says whether the file is gone.
                 if self.drop_file(path, &format!("{e:#}")) {
                     FileFate::Removed
@@ -173,6 +170,17 @@ impl CorruptJobs {
             }
         }
     }
+}
+
+/// True when the target of the link at `path` can never be read: it is absent, a part of its path
+/// is not a folder, or the links form a loop. Another stat error can pass, so the link stays.
+fn leads_nowhere(path: &Path) -> bool {
+    std::fs::metadata(path).is_err_and(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    })
 }
 
 /// Whether a load error says that the content of the job file is bad: a size above the limit, text
