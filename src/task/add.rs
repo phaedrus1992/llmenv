@@ -116,6 +116,14 @@ fn place(
         ParentSpec::Detached => None,
     };
     Ok(match placement {
+        // A step of a skill that runs inside another step is a part of it, so it does not wait
+        // behind it in the queue (#2902).
+        Placement::Queue if explicit_parent.is_none() => {
+            match running_task(ctx.state_dir, session_id) {
+                Some(slug) => (Some(slug), Relation::Child, false),
+                None => (None, Relation::Queued, false),
+            }
+        }
         Placement::Queue => (explicit_parent, Relation::Queued, false),
         Placement::Parallel => (explicit_parent, Relation::Queued, true),
         Placement::Child(p) => {
@@ -124,6 +132,20 @@ fn place(
             (Some(slug), Relation::Child, false)
         }
     })
+}
+
+/// The task of the session that is in progress. With several, the one changed last.
+fn running_task(state_dir: &Path, session_id: &str) -> Option<String> {
+    // A store that cannot be read gives a queued task.
+    let tasks = list_tasks_strict(state_dir)
+        .inspect_err(|e| tracing::warn!("cannot read the tasks, so the new one is queued: {e:#}"))
+        .ok()?;
+    tasks
+        .as_slice()
+        .iter()
+        .filter(|t| t.state == TaskState::Wip && t.session.as_deref() == Some(session_id))
+        .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
+        .map(|t| t.slug.clone())
 }
 
 /// The slug that a title gives before the number that makes it unique. A title with no

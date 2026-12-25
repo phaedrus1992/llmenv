@@ -14,7 +14,8 @@ pub(crate) fn core_instruction_text(redirect: bool) -> String {
          1. Open a session when the work has more than one part: `llmenv task session start \
          <name> --task \"<step 1>\" --task \"<step 2>\"`.\n\
          2. A session with no task is an error. Add each step before you start it: `llmenv task \
-         add \"<step>\"`. Use `--child-of <slug>` for the parts of a step, and `--parallel` for a \
+         add \"<step>\"`. A task that you add while another is in progress is its sub-task. Use \
+         `--child-of <slug>` for the parts of a step, and `--parallel` for a \
          step that runs beside the queue.\n\
          3. Do one queued task at a time. Run `llmenv task start <slug>` when you begin it, and \
          `llmenv task done <slug>` when it is finished. A parent is done only after its \

@@ -164,6 +164,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// The slug of the task that this one is a part of.
+    pub(crate) fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
     /// Whether the task is finished for the work in hand: `done`, or abandoned.
     #[must_use]
     fn is_settled(&self) -> bool {

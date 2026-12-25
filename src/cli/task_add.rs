@@ -62,5 +62,11 @@ pub(super) fn run(state_dir: &Path, args: &AddArgs<'_>) -> anyhow::Result<()> {
     };
     let task = add_task_with(state_dir, &new, parent_spec, choice, &project)?;
     println!("Added task '{}' ({})", task.slug, task.title);
+    if let (None, Some(parent), None) = (args.child_of, task.parent(), args.parent) {
+        println!(
+            "It is a sub-task of '{parent}', which is in progress. Use --parallel for a task \
+             beside it."
+        );
+    }
     Ok(())
 }
