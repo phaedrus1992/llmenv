@@ -219,7 +219,7 @@ async fn a_lost_transcript_is_replaced_and_gets_the_event() {
     mount(&server, "\"OLD\"", lost).await;
     mount(&server, "icm_transcript_record", reply("recorded")).await;
     let mut links = Links::load(state.path()).unwrap();
-    links.set(&stem("s", KEY), "OLD").unwrap();
+    links.set(&stem("s", KEY), "OLD", now()).unwrap();
     assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 1);
     let records = calls(&server, "icm_transcript_record").await;
     assert!(records.last().unwrap().contains("\"T2\""), "{records:?}");
@@ -234,4 +234,73 @@ async fn an_event_older_than_7_days_is_dropped() {
     send(state.path(), &[(KEY, &server)], later).await;
     assert!(calls(&server, "icm_transcript_record").await.is_empty());
     assert_eq!(files(state.path()), 0);
+}
+
+#[tokio::test]
+async fn a_start_that_icm_refuses_loses_no_event_however_often_it_fails() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "s", KEY, "kept");
+    let server = MockServer::start().await;
+    mount(&server, "initialize", reply("")).await;
+    let refusal = Reply {
+        text: "disk full".to_string(),
+        is_error: true,
+    };
+    mount(&server, "icm_transcript_start_session", refusal).await;
+    for at in [0, 7200, 14_400, 21_600] {
+        assert_eq!(send(state.path(), &[(KEY, &server)], now() + at).await, 0);
+    }
+    let back = healthy().await;
+    assert_eq!(send(state.path(), &[(KEY, &back)], now() + 30_000).await, 1);
+}
+
+#[tokio::test]
+async fn a_refused_record_is_not_sent_again_before_1_hour() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "s", KEY, "bad");
+    let server = MockServer::start().await;
+    mount(&server, "initialize", reply("")).await;
+    mount(
+        &server,
+        "icm_transcript_start_session",
+        reply(r#"{"session_id":"T1"}"#),
+    )
+    .await;
+    let refusal = Reply {
+        text: "disk full".to_string(),
+        is_error: true,
+    };
+    mount(&server, "icm_transcript_record", refusal).await;
+    let start = now();
+    for at in [0, 1, 3599] {
+        send(state.path(), &[(KEY, &server)], start + at).await;
+    }
+    assert_eq!(calls(&server, "icm_transcript_record").await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_old_event_of_a_server_with_no_client_is_dropped() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "s", "gone", "old");
+    send(state.path(), &[], now() + 8 * 24 * 3600).await;
+    assert_eq!(files(state.path()), 0);
+}
+
+#[tokio::test]
+async fn an_oversized_or_damaged_line_is_passed_over_and_a_link_to_a_queue_is_not_read() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "s", KEY, "one");
+    let queue = folder(state.path()).join(format!("{}.jsonl", stem("s", KEY)));
+    let mut body = std::fs::read(&queue).unwrap();
+    body.extend("x".repeat(200_000).bytes());
+    body.push(b'\n');
+    std::fs::write(&queue, body).unwrap();
+    put(state.path(), "s", KEY, "two");
+    let elsewhere = state.path().join("elsewhere");
+    std::fs::write(&elsewhere, "id\n").unwrap();
+    let link = folder(state.path()).join(format!("{}.jsonl", stem("t", KEY)));
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let server = healthy().await;
+    assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 2);
+    assert!(elsewhere.exists());
 }

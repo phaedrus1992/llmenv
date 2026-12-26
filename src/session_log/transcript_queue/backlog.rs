@@ -9,10 +9,8 @@ use super::{QUEUE_EXTENSION, folder};
 /// The unsent events of the queue folder.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Backlog {
-    /// Unsent events for each server key.
-    pub(crate) events: BTreeMap<String, usize>,
-    /// The Unix second of the oldest unsent event.
-    pub(crate) oldest: Option<i64>,
+    /// For each server key, the unsent events and the Unix second of the oldest one.
+    pub(crate) events: BTreeMap<String, (usize, Option<i64>)>,
 }
 
 impl Backlog {
@@ -31,7 +29,11 @@ impl Backlog {
     }
 
     pub(crate) fn total(&self) -> usize {
-        self.events.values().sum()
+        self.events.values().map(|(count, _)| count).sum()
+    }
+
+    pub(crate) fn oldest(&self) -> Option<i64> {
+        self.events.values().filter_map(|(_, oldest)| *oldest).min()
     }
 
     fn add(&mut self, queue: &Path) {
@@ -49,11 +51,12 @@ impl Backlog {
         if events.is_empty() {
             return;
         }
-        *self.events.entry(key.to_string()).or_default() += events.len();
         let first = events
             .first()
             .and_then(|ts| ts.parse::<jiff::Timestamp>().ok())
             .map(|ts| ts.as_second());
-        self.oldest = [self.oldest, first].into_iter().flatten().min();
+        let server = self.events.entry(key.to_string()).or_default();
+        server.0 += events.len();
+        server.1 = [server.1, first].into_iter().flatten().min();
     }
 }

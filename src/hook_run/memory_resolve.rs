@@ -60,6 +60,32 @@ pub(crate) fn merged_memory<'a>(
     })
 }
 
+/// The memory and host entries of the top-level config and of every bundle, active or not. The
+/// transcript sender needs them, because an event can wait for a server of another folder.
+///
+/// # Errors
+/// A bundle's `bundle.yaml` cannot be read or merged.
+pub(crate) fn every_memory_entry(
+    config: &crate::config::Config,
+    config_dir: &std::path::Path,
+    active: &crate::scope::ActiveScopes,
+) -> anyhow::Result<(
+    Vec<crate::config::Memory>,
+    std::collections::BTreeMap<String, crate::config::HostEntry>,
+)> {
+    let all: Vec<&crate::config::Bundle> = config.bundle.iter().collect();
+    let bundle_refs = crate::cli::build_bundle_refs(config_dir, active, &all);
+    let (mut memory, mut host) = resolve_bundle_memory_host(config, &bundle_refs)?;
+    if let Some(features) = &config.features {
+        memory.extend(features.memory.iter().cloned());
+    }
+    crate::util::dedup(&mut memory);
+    for (k, v) in &config.host {
+        host.insert(k.clone(), v.clone());
+    }
+    Ok((memory, host))
+}
+
 /// Find the resolved memory backend's HTTP URL for the active tags, or the
 /// reason none resolved.
 ///

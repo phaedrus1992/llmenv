@@ -2,15 +2,16 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use serde_json::json;
 
 use super::append::lock_folder;
-use super::cursor::{self, Cursor};
+use super::cursor::Cursor;
 use super::line::Line;
 use super::links::Links;
+use super::prune::{KEEP, remove};
 use super::{QUEUE_EXTENSION, folder};
 use crate::hook_run::idempotency::request_id;
 use crate::hook_run::mcp_client::{McpHttpClient, ToolError};
@@ -19,14 +20,15 @@ use crate::session_log::dispatch;
 
 /// ICM waits up to 30 s for its database, so a shorter wait would store a record two times.
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(35);
-/// An unsent event is kept this long.
-pub(crate) const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A refused record is tried again after this time, so a full disk of ICM loses little.
 const ATTEMPT_SPACING_SECS: i64 = 3600;
 const MAX_ATTEMPTS: u32 = 3;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+const LOCAL_NOTICE: &str = "llmenv: the transcript queue on disk cannot be read or updated, so \
+     some transcript records wait. Fix: run `llmenv doctor` to check the state folder. The cause \
+     is in the llmenv log.";
 
-/// What happens with the file after one step.
+/// What happens with a file after one step.
 enum Step {
     /// One event left the file.
     Moved,
@@ -50,7 +52,9 @@ pub(crate) struct Sender<'a> {
 
 impl Sender<'_> {
     /// Send what is ready, and return the number of records and whether a server failed. A
-    /// failure of one server ends the work for that server only.
+    /// failure of one server ends the work for that server only, and a file that cannot be
+    /// read or updated ends the work for that file only. The run lists the folder again until
+    /// a pass moves nothing, so an event that arrives during the run goes out too.
     ///
     /// # Errors
     /// The links cannot be read, or the queue folder cannot be listed.
@@ -58,35 +62,45 @@ impl Sender<'_> {
         let started = Instant::now();
         let mut links = Links::load(self.state_dir)?;
         let mut dead = HashSet::new();
+        let mut broken = HashSet::new();
         let mut sent = 0;
-        for queue in self.queues()? {
-            let key = server_key_of(&queue);
-            let Some(client) = self.servers.get(key).filter(|_| !dead.contains(key)) else {
-                continue;
-            };
-            while started.elapsed() < self.budget {
-                match self.step(&queue, key, client, &mut links).await {
-                    Ok(Step::Moved) => {
-                        sent += 1;
-                        tokio::time::sleep(self.pause).await;
-                    }
-                    Ok(Step::Empty) => {
-                        self.delete_finished(&queue)?;
-                        break;
-                    }
-                    Ok(Step::Wait) => break,
-                    Err(e) => {
-                        tracing::error!("transcript records of one server wait on disk: {e:#}");
-                        dead.insert(key.to_string());
-                        break;
+        loop {
+            let before = sent;
+            for queue in self.queues()? {
+                let key = server_key_of(&queue).to_string();
+                while started.elapsed() < self.budget && !broken.contains(&queue) {
+                    let client = self.servers.get(&key).filter(|_| !dead.contains(&key));
+                    match self.step(&queue, &key, client, &mut links).await {
+                        Ok(Step::Moved) => {
+                            sent += 1;
+                            tokio::time::sleep(self.pause).await;
+                        }
+                        Ok(Step::Empty) => {
+                            if self.delete_finished(&queue)? {
+                                break;
+                            }
+                        }
+                        Ok(Step::Wait) => break,
+                        Err(e) if e.is::<Local>() => {
+                            tracing::error!("{} is skipped: {e:#}", queue.display());
+                            crate::agent_notice::record_logged(LOCAL_NOTICE.to_string());
+                            broken.insert(queue.clone());
+                        }
+                        Err(e) => {
+                            tracing::error!("transcript records of one server wait: {e:#}");
+                            dead.insert(key.clone());
+                            break;
+                        }
                     }
                 }
             }
+            if sent == before || started.elapsed() >= self.budget {
+                return Ok((sent, !dead.is_empty()));
+            }
         }
-        Ok((sent, !dead.is_empty()))
     }
 
-    /// The queue files, the one with the oldest write first. An old file is deleted.
+    /// The queue files, the one with the oldest unsent event first.
     fn queues(&self) -> anyhow::Result<Vec<PathBuf>> {
         let dir = folder(self.state_dir);
         let entries = match std::fs::read_dir(&dir) {
@@ -94,51 +108,50 @@ impl Sender<'_> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(e).context(format!("cannot list {}", dir.display())),
         };
-        let mut queues = Vec::new();
-        for path in entries.flatten().map(|e| e.path()) {
-            if path.extension().is_none_or(|x| x != QUEUE_EXTENSION) {
-                continue;
-            }
-            let Ok(written) = path.metadata().and_then(|m| m.modified()) else {
-                continue;
-            };
-            let age = SystemTime::now()
-                .duration_since(written)
-                .unwrap_or_default();
-            if age > KEEP {
-                let _lock = lock_folder(self.state_dir, LOCK_WAIT)?;
-                remove(&path);
-                continue;
-            }
-            queues.push((written, path));
-        }
+        let mut queues: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| path.extension().is_some_and(|x| x == QUEUE_EXTENSION))
+            .map(|path| {
+                let first = Cursor::load(&path).and_then(|c| c.next(&path));
+                let time = first.ok().flatten().map(|(line, _)| line.event.ts);
+                (time.unwrap_or_default(), path)
+            })
+            .collect();
         queues.sort();
         Ok(queues.into_iter().map(|(_, path)| path).collect())
     }
 
-    /// Send or drop the next event of `queue`.
+    /// Send or drop the next event of `queue`. With no `client`, only an event that is too old
+    /// leaves the file.
     async fn step(
         &self,
         queue: &Path,
         key: &str,
-        client: &McpHttpClient,
+        client: Option<&McpHttpClient>,
         links: &mut Links,
     ) -> anyhow::Result<Step> {
-        let mut cursor = Cursor::load(queue)?;
-        let Some((line, end)) = cursor.next(queue)? else {
+        let mut cursor = Cursor::load(queue).context(Local)?;
+        let Some((line, end)) = cursor.next(queue).context(Local)? else {
             return Ok(Step::Empty);
         };
         if self.expired(&line.event.ts) {
             cursor.advance(end);
-            cursor.save(queue)?;
+            cursor.save(queue).context(Local)?;
             return Ok(Step::Moved);
         }
+        let recent = cursor
+            .attempted_at
+            .is_some_and(|at| self.now.saturating_sub(at) < ATTEMPT_SPACING_SECS);
+        let Some(client) = client.filter(|_| !recent) else {
+            return Ok(Step::Wait);
+        };
         // The id is saved before the send, so a run after a crash sends the same one.
         if cursor.in_flight.is_none() {
             let at = cursor.position.to_string();
             let id = request_id(&["transcript-queue", &cursor.queue, &at]);
             cursor.in_flight = Some((end, id));
-            cursor.save(queue)?;
+            cursor.save(queue).context(Local)?;
         }
         let id = cursor
             .in_flight
@@ -148,7 +161,7 @@ impl Sender<'_> {
         match self.deliver(queue, key, client, links, line, &id).await {
             Ok(()) => {
                 cursor.advance(end);
-                cursor.save(queue)?;
+                cursor.save(queue).context(Local)?;
                 Ok(Step::Moved)
             }
             Err(e) if e.is::<ToolError>() => self.refused(queue, cursor, end, &e),
@@ -182,18 +195,23 @@ impl Sender<'_> {
             let id = match links.get(stem, &line.session, &self.old_links) {
                 Some(id) => id,
                 None => {
+                    // A transcript that cannot be linked would be empty, so the write comes first.
+                    links.save().context(Local)?;
                     let project = line.project.as_deref();
                     let start =
                         dispatch::start_session(client, &line.adapter, project, &line.start);
-                    let id = guard_server(self.state_dir, key, start).await?;
-                    links.set(stem, &id)?;
+                    // A failed start is never a refused record, so it loses no event.
+                    let id = guard_server(self.state_dir, key, start)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("cannot start a transcript: {e:#}"))?;
+                    links.set(stem, &id, self.now).context(Local)?;
                     id
                 }
             };
             let record = dispatch::record(client, &id, &event);
             match guard_server(self.state_dir, key, record).await {
                 Err(e) if !replaced && gone(&e, &id) => {
-                    links.forget(stem)?;
+                    links.forget(stem, self.now).context(Local)?;
                     replaced = true;
                 }
                 result => return result,
@@ -209,17 +227,11 @@ impl Sender<'_> {
         end: u64,
         error: &anyhow::Error,
     ) -> anyhow::Result<Step> {
-        let recent = cursor
-            .attempted_at
-            .is_some_and(|at| self.now.saturating_sub(at) < ATTEMPT_SPACING_SECS);
-        if recent {
-            return Ok(Step::Wait);
-        }
         cursor.attempts += 1;
         cursor.attempted_at = Some(self.now);
         if cursor.attempts < MAX_ATTEMPTS {
             tracing::error!("ICM refused a transcript record: {error:#}");
-            cursor.save(queue)?;
+            cursor.save(queue).context(Local)?;
             return Ok(Step::Wait);
         }
         tracing::error!("a transcript record is skipped after {MAX_ATTEMPTS} tries: {error:#}");
@@ -230,7 +242,7 @@ impl Sender<'_> {
                 .to_string(),
         );
         cursor.advance(end);
-        cursor.save(queue)?;
+        cursor.save(queue).context(Local)?;
         Ok(Step::Moved)
     }
 
@@ -243,26 +255,22 @@ impl Sender<'_> {
     }
 
     /// Delete a queue file whose events ICM has. The check runs under the lock, so an event
-    /// that a hook appends now is not lost.
-    fn delete_finished(&self, queue: &Path) -> anyhow::Result<()> {
+    /// that a hook appends now is not lost. `false` means that such an event arrived.
+    fn delete_finished(&self, queue: &Path) -> anyhow::Result<bool> {
         let _lock = lock_folder(self.state_dir, LOCK_WAIT)?;
-        if Cursor::load(queue)?.next(queue)?.is_none() {
-            remove(queue);
+        let left = Cursor::load(queue).and_then(|c| c.next(queue));
+        if matches!(left, Ok(Some(_))) {
+            return Ok(false);
         }
-        Ok(())
+        remove(queue);
+        Ok(true)
     }
 }
 
-/// The queue file first, then its position: a position with no file is ignored.
-fn remove(queue: &Path) {
-    for path in [queue.to_path_buf(), cursor::path_of(queue)] {
-        if let Err(e) = std::fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::error!("cannot delete {}: {e}", path.display());
-        }
-    }
-}
+/// The context of an error of the state folder, which says nothing about the memory server.
+#[derive(Debug, thiserror::Error)]
+#[error("the transcript queue cannot be read or updated")]
+struct Local;
 
 /// The server key is the last part of the file name.
 fn server_key_of(queue: &Path) -> &str {

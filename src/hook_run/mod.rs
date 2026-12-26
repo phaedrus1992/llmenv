@@ -39,7 +39,9 @@ use memory_call::MemoryCallContext;
 use memory_endpoint::{apply_memory_config_defaults, resolve_memory_client};
 #[cfg(test)]
 use memory_resolve::classify_missing_memory;
-pub(crate) use memory_resolve::{memory_url, merged_memory, suppressed_memory_bundles};
+pub(crate) use memory_resolve::{
+    every_memory_entry, memory_url, merged_memory, suppressed_memory_bundles,
+};
 pub(crate) use memory_target::MemoryEndpoint;
 use memory_target::default_memory_hook;
 mod notice;
@@ -74,6 +76,7 @@ pub(crate) mod respawn;
 mod resume_cache;
 mod text_join;
 use text_join::{append_section, join_notes};
+mod session_call;
 mod session_emit;
 mod session_ledger;
 mod session_notices;
@@ -96,6 +99,7 @@ pub(crate) mod task_tools;
 pub(crate) mod tmp_guard;
 pub(crate) mod transcript;
 use respawn::respawn_job;
+use session_call::SessionLogCall;
 use session_emit::emit_session_log;
 use stop_reminder::resolve_stop_reminder;
 mod global_topics;
@@ -1426,6 +1430,7 @@ fn run_inner(
         };
         let memory_skipped = memory_notice.is_some();
         let client = resolved_client.map(|r| r.client);
+        let server_url = session_call::server_url(client.as_ref(), &config, config_dir, &active);
         let ctx = build_scope_context(
             &active,
             tags,
@@ -1498,7 +1503,7 @@ fn run_inner(
         };
         let session_log = SessionLogCall {
             log_cfg: &log_cfg,
-            client: client.as_ref(),
+            server_url: server_url.as_deref(),
             claude_session_id,
             ctx: &ctx,
         };
@@ -1529,6 +1534,7 @@ fn run_inner(
             // After the notice, so the proxy it may restart is up (#2396).
             let t_start = std::time::Instant::now();
             resume_checkpoints(checkpoint::spawner_state_dir().as_deref());
+            session_call::prune_queue(checkpoint::spawner_state_dir().as_deref());
             Some(u64::try_from(t_start.elapsed().as_micros()).unwrap_or(u64::MAX))
         } else {
             None
@@ -1801,24 +1807,6 @@ async fn run_memory_actions(
     HookText {
         memory: text,
         notes: budget.notice().unwrap_or_default(),
-    }
-}
-
-/// Borrowed inputs `run_session_log` needs, grouped to keep the function under
-/// the project's positional-parameter limit.
-struct SessionLogCall<'a> {
-    log_cfg: &'a SessionLog,
-    client: Option<&'a McpHttpClient>,
-    claude_session_id: Option<&'a str>,
-    ctx: &'a ScopeContext,
-}
-
-impl SessionLogCall<'_> {
-    /// The queue of this session. `None` with no engine session, memory server, or state folder.
-    fn target(&self) -> Option<Target> {
-        let (session, client) = (self.claude_session_id?, self.client?);
-        let state_dir = state_dir_or_log("no transcript record: there is no state folder")?;
-        Some(Target::new(state_dir, session, client.url(), self.ctx))
     }
 }
 

@@ -321,9 +321,7 @@ enum Command {
     },
     /// Record one session-log event into an ICM transcript session.
     ///
-    /// Internal plumbing: this is the detached-child entrypoint
-    /// `session_log::detached::spawn_record` launches so a hook process can
-    /// return immediately instead of blocking on the transcript MCP call. Not
+    /// Internal plumbing: only a process of an llmenv older than 3.16.0 starts it. Not
     /// meant to be invoked directly. Reads the `{session_id, event}` JSON
     /// payload from stdin (the session id travels in the payload rather than
     /// as a CLI argument so it isn't visible in the process table).

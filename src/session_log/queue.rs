@@ -1,12 +1,8 @@
-//! The local transcript queue (#4035).
+//! The record jobs that an older llmenv left in the checkpoint folder (#4035).
 //!
-//! A hook process writes one record job to the checkpoint folder and returns; it does not start
-//! a process for each event. One detached drainer records the queued jobs with one MCP session,
-//! paced, so the transcript calls do not compete with a recall in the same turn.
-//!
-//! The checkpoint is the queue. Its file is durable, and the job is deleted only after the record
-//! succeeds, so a crash loses nothing. The request id in the payload keeps a re-record from
-//! writing the same event twice.
+//! New events go to the queue of [`crate::session_log::transcript_queue`]. One detached drainer
+//! records the old jobs first, paced, and then runs the sender of the new queue. A job is deleted
+//! only after its record succeeds, and its request id keeps a re-record from writing it twice.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -93,7 +89,7 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
         return Ok(());
     };
     let t0 = std::time::Instant::now();
-    let result = Recorder::new(state_dir)
+    let old_jobs = Recorder::new(state_dir)
         .map_err(state_failure)
         .and_then(|mut recorder| {
             drain_with(
@@ -102,13 +98,14 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
                 &mut |checkpoint, payload| recorder.record(checkpoint, payload),
                 &mut || std::thread::sleep(DRAIN_INTERVAL),
             )
-        })
-        // After the jobs of an older llmenv, the queue of this one.
-        .and_then(|recorded| {
-            crate::session_log::transcript_queue::drain::run(state_dir)
-                .map_err(state_failure)
-                .map(|()| recorded)
         });
+    // The queue of this llmenv runs whatever the jobs of an older one gave.
+    let queue = crate::session_log::transcript_queue::drain::run(
+        state_dir,
+        crate::session_log::transcript_queue::drain::BUDGET,
+    )
+    .map_err(state_failure);
+    let result = old_jobs.and_then(|recorded| queue.map(|_sent| recorded));
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "session-log-drain",
         request_id: None,

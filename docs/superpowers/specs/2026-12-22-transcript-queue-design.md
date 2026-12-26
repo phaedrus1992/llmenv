@@ -97,8 +97,8 @@ A run ends when nothing is ready, when each server with waiting events failed or
 
 ### Old jobs
 
-The new version writes no `session-log-record` job. The sender and `llmenv drain` first finish the jobs that the old version left, with the code of #4503 and its rules. When the transcript of an old job is gone from ICM, the job is dropped with the notice of today.
-The sender also removes each `session-log-record-*.lock` file whose job file is gone.
+The new version writes no `session-log-record` job. The sender and `llmenv drain` finish the jobs that the old version left, and then the queue, also when a job fails, with the code of #4503 and its rules. When the transcript of an old job is gone from ICM, the job is dropped with the notice of today.
+The age prune of a session start removes each `session-log-record-*.lock` file after 7 days.
 The links of the new version are in a new file, `transcript-links.json`, with the session and the server key as the key. When it has no link, the sender reads the old `transcript-sessions.json`, but never writes it, because the old version would call the new form corrupt.
 Old and new processes therefore do not damage the files of each other. When both run in one session during an upgrade, that session can get two transcripts. This is accepted.
 `llmenv drain` works on both, and its counts name both.

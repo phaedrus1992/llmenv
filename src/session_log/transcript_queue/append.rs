@@ -2,14 +2,14 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 
 use super::line::Line;
-use super::{QUEUE_EXTENSION, folder, lock_path};
+use super::{QUEUE_EXTENSION, folder, lock_path, regular_or_absent};
 use crate::hook_run::checkpoint::run_tag;
 
 /// A hook waits this long for the lock. After that the queue counts as one that cannot be
@@ -38,10 +38,7 @@ pub(crate) fn append(
     limit: u64,
 ) -> anyhow::Result<Appended> {
     let dir = folder(state_dir);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
+    llmenv_paths::create_dir_owner_only(&dir)
         .with_context(|| format!("cannot create {}", dir.display()))?;
     let is_tool = line.event.role == "tool";
     let mut text = line.encode().context("cannot serialize the event")?;
@@ -50,19 +47,15 @@ pub(crate) fn append(
         return Ok(Appended::Full);
     }
     let path = dir.join(format!("{stem}.{QUEUE_EXTENSION}"));
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(&path)
+    regular_or_absent(&path)?;
+    let mut file = llmenv_paths::open_append_owner_only(&path)
         .with_context(|| format!("cannot open {}", path.display()))?;
     let len = file.metadata().context("cannot read the queue file")?.len();
     text.push('\n');
     if len == 0 {
         // The first line is the queue id, so a cursor of an older file is not used on this one.
         text.insert_str(0, &format!("{}\n", run_tag()));
-    } else if last_byte(&mut file)? != b'\n' {
+    } else if last_byte(&path)? != b'\n' {
         // A crash left a cut line. The new event starts on a line of its own.
         text.insert(0, '\n');
     }
@@ -71,8 +64,9 @@ pub(crate) fn append(
     Ok(Appended::Written)
 }
 
-fn last_byte(file: &mut File) -> anyhow::Result<u8> {
+fn last_byte(path: &Path) -> anyhow::Result<u8> {
     let mut byte = [0u8];
+    let mut file = File::open(path).context("cannot open the queue file")?;
     file.seek(SeekFrom::End(-1))
         .and_then(|_| file.read_exact(&mut byte))
         .context("cannot read the end of the queue file")?;
@@ -85,6 +79,7 @@ fn last_byte(file: &mut File) -> anyhow::Result<u8> {
 /// The lock file cannot be opened, or another process holds it for all of `wait`.
 pub(crate) fn lock_folder(state_dir: &Path, wait: Duration) -> anyhow::Result<File> {
     let path = lock_path(state_dir);
+    regular_or_absent(&path)?;
     let file = OpenOptions::new()
         .write(true)
         .create(true)

@@ -14,6 +14,7 @@ pub(crate) mod drain;
 pub(crate) mod line;
 pub(crate) mod links;
 pub(crate) mod outage;
+pub(crate) mod prune;
 pub(crate) mod send;
 pub(crate) mod target;
 
@@ -24,6 +25,19 @@ pub(crate) const QUEUE_EXTENSION: &str = "jsonl";
 pub(crate) const CURSOR_EXTENSION: &str = "pos";
 /// The longest engine session id that goes into a file name as it is.
 const MAX_SESSION_CHARS: usize = 64;
+
+/// Refuse a path that exists and is not a regular file. A link could move the events to another
+/// place, and a FIFO would block the reader.
+pub(crate) fn regular_or_absent(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if !found.is_file() => Err(std::io::Error::other(format!(
+            "{} is not a regular file",
+            path.display()
+        ))),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
 
 pub(crate) fn folder(state_dir: &Path) -> PathBuf {
     state_dir.join(FOLDER)

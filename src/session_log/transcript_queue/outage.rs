@@ -15,17 +15,18 @@ struct Marker {
     noticed_at: i64,
 }
 
-/// Record the outcome of one sender run, and return the notice that it calls for.
-pub(crate) fn notice(state_dir: &Path, failed: bool, now: i64) -> Option<String> {
+/// Record the outcome of one sender run, and return the notice that it calls for. The queue
+/// is read only when a notice is possible.
+pub(crate) fn notice(state_dir: &Path, sent: usize, failed: bool, now: i64) -> Option<String> {
     let path = state_dir.join(FILE);
     let marker = llmenv_paths::read_file_bounded(&path, 1024)
         .ok()
         .flatten()
         .and_then(|bytes| serde_json::from_slice::<Marker>(&bytes).ok());
-    let backlog = Backlog::read(state_dir);
     if !failed {
-        // Events of a server that no memory entry names can still wait.
-        if marker.is_none() || backlog.total() > 0 {
+        // Only a record that the server took shows that it accepts records again. Events of a
+        // server that no memory entry names can still wait.
+        if marker.is_none() || sent == 0 || Backlog::read(state_dir).total() > 0 {
             return None;
         }
         if let Err(e) = std::fs::remove_file(&path) {
@@ -38,15 +39,20 @@ pub(crate) fn notice(state_dir: &Path, failed: bool, now: i64) -> Option<String>
                 .to_string(),
         );
     }
-    let recent = marker.is_some_and(|m| now.saturating_sub(m.noticed_at) < REPEAT_SECS);
-    if recent || backlog.total() == 0 {
+    if marker.is_some_and(|m| now.saturating_sub(m.noticed_at) < REPEAT_SECS) {
+        return None;
+    }
+    let backlog = Backlog::read(state_dir);
+    if backlog.total() == 0 {
         return None;
     }
     let body = serde_json::to_vec(&Marker { noticed_at: now }).ok()?;
     if let Err(e) = llmenv_paths::write_owner_only_atomic(&path, &body) {
         tracing::warn!("cannot write {}: {e}", path.display());
     }
-    let age = backlog.oldest.map_or(0, |at| now.saturating_sub(at).max(0));
+    let age = backlog
+        .oldest()
+        .map_or(0, |at| now.saturating_sub(at).max(0));
     Some(format!(
         "llmenv: the memory server does not accept transcript records. {} events wait on disk, \
          the oldest for {}. llmenv keeps them for 7 days. Fix: run `llmenv doctor` to check the \
@@ -83,21 +89,22 @@ mod tests {
         }
         let at = line("x").event.ts.parse::<jiff::Timestamp>().unwrap();
         let start = at.as_second() + 3 * REPEAT_SECS;
-        let first = notice(state.path(), true, start).unwrap();
+        let first = notice(state.path(), 0, true, start).unwrap();
         assert!(
             first.contains("2 events wait") && first.contains("for 3 hours"),
             "{first}"
         );
-        assert_eq!(notice(state.path(), true, start + REPEAT_SECS - 1), None);
-        assert!(notice(state.path(), true, start + REPEAT_SECS).is_some());
+        assert_eq!(notice(state.path(), 0, true, start + REPEAT_SECS - 1), None);
+        assert!(notice(state.path(), 0, true, start + REPEAT_SECS).is_some());
         assert_eq!(
-            notice(state.path(), false, start),
+            notice(state.path(), 1, false, start),
             None,
             "events still wait"
         );
         std::fs::remove_dir_all(folder(state.path())).unwrap();
-        let end = notice(state.path(), false, start).unwrap();
+        assert_eq!(notice(state.path(), 0, false, start), None, "no send");
+        let end = notice(state.path(), 1, false, start).unwrap();
         assert!(end.contains("again"), "{end}");
-        assert_eq!(notice(state.path(), false, start), None);
+        assert_eq!(notice(state.path(), 1, false, start), None);
     }
 }

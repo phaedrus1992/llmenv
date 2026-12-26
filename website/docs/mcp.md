@@ -505,9 +505,9 @@ Its `MCP servers:` section prints one line for each managed server: a pass, or a
 
 ### Background work: request ids and checkpoints (added in v3.12.0)
 
-Four jobs run in a detached child so a hook returns at once:
-post-session consolidation, the ICM store of a web fetch, the transcript record of a session event,
-and the `codebase-memory-mcp` index.
+Three jobs run in a detached child so a hook returns at once:
+post-session consolidation, the ICM store of a web fetch, and the `codebase-memory-mcp` index.
+(changed in v3.16.0) Transcript events go to the [transcript queue](#transcript-queue) and have no job file.
 Each job writes a checkpoint file under `<state dir>/checkpoints/` before it starts,
 and deletes the file when it succeeds.
 If the child dies, or ICM is down, the file stays.
@@ -524,7 +524,7 @@ See [Background work](troubleshooting.md#background-work-that-did-not-finish).
 (added in v3.14.0) If llmenv cannot save a checkpoint, it shows a notice at every session start until the state folder is fixed.
 The save is what fails, so llmenv cannot store a count of failed starts toward the 3-attempt cap.
 
-A resumed memory store or transcript record must not store the same thing twice.
+A resumed memory store must not store the same thing twice.
 llmenv derives a request id from the event, so a resume sends the same id.
 The child records each stored id in `<state dir>/idempotency/<session>.json` (the last 1000 ids)
 and skips an id that is already there.
@@ -729,6 +729,10 @@ A record that the server refuses 3 times, at least 1 hour apart, is skipped with
 A crash or a timeout can store one record two times. Both copies have the same `request_id`.
 
 ### Write breaker
+
+(changed in v3.16.0) The transcript queue has one breaker for each server, in `write-breaker-<key>.json`.
+There, every failure counts, also an HTTP error such as 401, but not a record that the server refuses.
+The rest of this section covers the other memory writes.
 
 (added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.
 The writes are the transcript records, the stores of web memories, and the rules that a consolidation run stores.

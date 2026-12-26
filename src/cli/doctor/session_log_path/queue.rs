@@ -26,9 +26,9 @@ pub(super) fn run_doctor_transcript_queue(use_color: bool, config: &Config) {
         return;
     }
     let now = crate::hook_run::session_state::unix_now();
-    let age = age_text(backlog.oldest.map_or(0, |at| now.saturating_sub(at).max(0)));
-    let servers = clients().unwrap_or_default();
-    for (key, events) in &backlog.events {
+    let servers = clients().map(|(servers, _)| servers).unwrap_or_default();
+    for (key, (events, oldest)) in &backlog.events {
+        let age = age_text(oldest.map_or(0, |at| now.saturating_sub(at).max(0)));
         let host = servers
             .get(key)
             .and_then(|c| Url::parse(c.url()).ok()?.host_str().map(str::to_string));

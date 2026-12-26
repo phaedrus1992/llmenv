@@ -37,19 +37,21 @@ impl Line {
         }
         self.event.fields = Value::Null;
         text = serde_json::to_string(&self)?;
+        if text.len() < MAX_LINE_BYTES {
+            return Ok(text);
+        }
         let full = std::mem::take(&mut self.event.content);
         let mut keep = full.len().min(MAX_LINE_BYTES);
-        while text.len() >= MAX_LINE_BYTES || self.event.content.is_empty() {
+        loop {
             keep = full.floor_char_boundary(keep);
             self.event.content = format!("{}{CUT_MARK}", &full[..keep]);
             text = serde_json::to_string(&self)?;
-            if keep == 0 {
-                break;
+            if text.len() < MAX_LINE_BYTES || keep == 0 {
+                return Ok(text);
             }
             // JSON escapes can make the text several times longer than the content.
             keep = keep * 3 / 4;
         }
-        Ok(text)
     }
 }
 

@@ -1,14 +1,14 @@
 //! The read side of a queue file: how far ICM has the events, and the next event to send.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
-use super::CURSOR_EXTENSION;
-use super::line::Line;
+use super::line::{Line, MAX_LINE_BYTES};
+use super::{CURSOR_EXTENSION, regular_or_absent};
 
 /// The `.pos` file of one queue file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -90,11 +90,21 @@ impl Cursor {
         let mut bytes = Vec::new();
         loop {
             bytes.clear();
-            let read = reader.read_until(b'\n', &mut bytes)?;
-            if read == 0 || !bytes.ends_with(b"\n") {
+            let limit = MAX_LINE_BYTES as u64 + 1;
+            let read = (&mut reader).take(limit).read_until(b'\n', &mut bytes)?;
+            if read == 0 {
                 return Ok(None);
             }
             at += u64::try_from(read).context("a queue line is too long")?;
+            if !bytes.ends_with(b"\n") {
+                // A longer line is damaged: pass over the rest of it.
+                let rest = reader.skip_until(b'\n')?;
+                if rest == 0 {
+                    return Ok(None);
+                }
+                at += u64::try_from(rest).context("a queue line is too long")?;
+                continue;
+            }
             if let Ok(line) = serde_json::from_slice::<Line>(&bytes) {
                 return Ok(Some((line, at)));
             }
@@ -103,17 +113,19 @@ impl Cursor {
 }
 
 fn open(queue: &Path) -> anyhow::Result<BufReader<File>> {
+    regular_or_absent(queue)?;
     let file = File::open(queue).with_context(|| format!("cannot read {}", queue.display()))?;
     Ok(BufReader::new(file))
 }
 
 /// The random id in the first line of a queue file.
 fn queue_id(queue: &Path) -> anyhow::Result<String> {
-    let mut first = String::new();
+    let mut first = Vec::new();
     open(queue)?
-        .read_line(&mut first)
+        .take(128)
+        .read_until(b'\n', &mut first)
         .with_context(|| format!("cannot read {}", queue.display()))?;
-    Ok(first.trim_end().to_string())
+    Ok(String::from_utf8_lossy(&first).trim_end().to_string())
 }
 
 #[cfg(test)]

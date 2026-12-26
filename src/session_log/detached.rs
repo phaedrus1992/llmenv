@@ -1,12 +1,5 @@
-//! Detaches the per-event ICM transcript `record` MCP call into a background
-//! child process so a hook invocation returns immediately instead of blocking
-//! on the network round trip. `spawn_record` is the parent-side launcher
-//! (called from `hook_run::emit_session_log`); `run_record` is the child
-//! entrypoint, wired to the hidden `llmenv session-log-record` command.
-//!
-//! `start_session` (which must return an id the caller persists) stays
-//! synchronous in the SessionStart hook — only the per-event records, which
-//! fire on every turn, are detached.
+//! The record job of one event, as an older llmenv started it. The hidden command
+//! `llmenv session-log-record` stays for one release, because such a process can still run.
 
 use anyhow::Context as _;
 use std::process::{Child, Command, Stdio};
@@ -61,9 +54,9 @@ const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written
 
 /// The notice for a transcript that ICM no longer holds. Its links are removed, so the records stop
 /// until the next session start creates a new transcript (#4304).
-const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer exists, \
-     so its records stop. A new transcript starts at the next session start. Fix: none is needed. \
-     The cause is in the llmenv log.";
+const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer \
+     exists, so this record is not written. A new transcript starts at the next event. Fix: none \
+     is needed. The cause is in the llmenv log.";
 
 /// The cause of a record that failed because ICM no longer holds the transcript, after the links
 /// to it were removed. The record job reads it to choose the notice (#4304).
