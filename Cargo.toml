@@ -18,7 +18,7 @@ serde_yaml = { package = "serde_yaml_ng", version = "=0.10.0" }
 # Reads the [package] and [tool.*] tables of scanned Cargo.toml and pyproject.toml files for
 # onboarding (#2785). No writer: onboarding never re-serializes a manifest.
 toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
-thiserror = "=2.0.21"
+thiserror = "=2.0.22"
 tracing = "=0.1.45"
 proptest = "=1.12.0"
 pulldown-cmark = "=0.13.6"
@@ -82,7 +82,7 @@ toml = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }
-thiserror = "=2.0.21"
+thiserror = "=2.0.22"
 anyhow = "=1.0.105"
 walkdir = { workspace = true }
 sha2 = { workspace = true }
