@@ -714,6 +714,20 @@ The value `0` turns the copy off and deletes the copy of the current project.
 
 When the circuit breaker skips the scope recalls of a prompt, a later prompt runs them.
 
+### Transcript queue
+
+(added in v3.16.0)
+
+Each hook appends its event to a file in `<state dir>/transcript-queue/`, one file for each session and memory server.
+The hook does not call the memory server, so a slow or dead server cannot delay or fail it.
+One background sender records the events in order, and starts the transcript of a session when it sends the first one.
+When the server does not answer, the events wait on disk for up to 7 days.
+The queue holds 1 GB at most. When it is full, llmenv drops new tool events and keeps all other events.
+The agent gets one notice at the start of an outage, one each hour while events wait, and one when the queue is empty again.
+`llmenv doctor` shows the number of waiting events, the age of the oldest one, and the server that they wait for.
+A record that the server refuses 3 times, at least 1 hour apart, is skipped with a notice.
+A crash or a timeout can store one record two times. Both copies have the same `request_id`.
+
 ### Write breaker
 
 (added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.

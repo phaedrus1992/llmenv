@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
+use super::outage;
 use super::send::{SEND_TIMEOUT, Sender};
 use super::{folder, server_key};
 use crate::hook_run::mcp_client::{McpHttpClient, SessionCache};
@@ -36,7 +37,10 @@ pub(crate) fn run(state_dir: &Path) -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("cannot start the runtime of the transcript sender")?;
-    runtime.block_on(sender.run())?;
+    let (_sent, failed) = runtime.block_on(sender.run())?;
+    if let Some(notice) = outage::notice(state_dir, failed, sender.now) {
+        crate::agent_notice::record_logged(notice);
+    }
     Ok(())
 }
 
@@ -44,7 +48,7 @@ pub(crate) fn run(state_dir: &Path) -> anyhow::Result<()> {
 ///
 /// # Errors
 /// The config cannot be loaded or merged.
-fn clients() -> anyhow::Result<BTreeMap<String, McpHttpClient>> {
+pub(crate) fn clients() -> anyhow::Result<BTreeMap<String, McpHttpClient>> {
     let config_path = crate::paths::config_path()?;
     let config = crate::config::Config::load(&config_path)?;
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;

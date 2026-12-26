@@ -635,6 +635,9 @@ A bundle counts whether or not it is active in the current folder.
 
 (added in v3.16.0)
 
+(changed in v3.16.0) `drain` records the jobs that an older llmenv left. The
+[transcript queue](mcp.md#transcript-queue) has its own background sender.
+
 ```text
 llmenv drain
 ```

@@ -65,6 +65,19 @@ impl Cursor {
         self.attempted_at = None;
     }
 
+    /// The time of each unsent event, in order. It moves the position to the end.
+    ///
+    /// # Errors
+    /// The queue file cannot be read.
+    pub(crate) fn unsent(&mut self, queue: &Path) -> anyhow::Result<Vec<String>> {
+        let mut times = Vec::new();
+        while let Some((line, end)) = self.next(queue)? {
+            times.push(line.event.ts);
+            self.advance(end);
+        }
+        Ok(times)
+    }
+
     /// The first complete event after the position, and the byte after it. A damaged line and a last line with no line
     /// end are passed over. `None` when no event is left.
     ///

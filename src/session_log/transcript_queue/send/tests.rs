@@ -85,7 +85,7 @@ async fn send(state: &Path, servers: &[(&str, &MockServer)], now: i64) -> usize 
         pause: Duration::ZERO,
         budget: Duration::from_secs(60),
     };
-    sender.run().await.unwrap()
+    sender.run().await.unwrap().0
 }
 
 fn now() -> i64 {

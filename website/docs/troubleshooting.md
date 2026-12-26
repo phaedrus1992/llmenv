@@ -545,6 +545,9 @@ A link or a folder in `notice_spool/` is removed unread.
   (changed in v3.15.0) A timeout, a refused connection, or a skip by the write breaker is not one of the three failures.
   llmenv removed it, and its work is lost.
   (added in v3.15.0) Run `llmenv doctor` to check the memory server and the state folder.
+- `the memory server does not accept transcript records` — (added in v3.16.0)
+  events wait in the [transcript queue](mcp.md#transcript-queue) on disk.
+  Run `llmenv doctor` to check the memory server.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —
   a file in `notice_spool/` is broken. Remove the file.

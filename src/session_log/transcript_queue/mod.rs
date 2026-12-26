@@ -8,10 +8,12 @@ use url::Url;
 use crate::hook_run::record_hash::hash_prefix;
 
 pub(crate) mod append;
+pub(crate) mod backlog;
 pub(crate) mod cursor;
 pub(crate) mod drain;
 pub(crate) mod line;
 pub(crate) mod links;
+pub(crate) mod outage;
 pub(crate) mod send;
 pub(crate) mod target;
 

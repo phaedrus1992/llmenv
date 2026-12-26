@@ -49,11 +49,12 @@ pub(crate) struct Sender<'a> {
 }
 
 impl Sender<'_> {
-    /// Send what is ready. A failure of one server ends the work for that server only.
+    /// Send what is ready, and return the number of records and whether a server failed. A
+    /// failure of one server ends the work for that server only.
     ///
     /// # Errors
     /// The links cannot be read, or the queue folder cannot be listed.
-    pub(crate) async fn run(&self) -> anyhow::Result<usize> {
+    pub(crate) async fn run(&self) -> anyhow::Result<(usize, bool)> {
         let started = Instant::now();
         let mut links = Links::load(self.state_dir)?;
         let mut dead = HashSet::new();
@@ -82,7 +83,7 @@ impl Sender<'_> {
                 }
             }
         }
-        Ok(sent)
+        Ok((sent, !dead.is_empty()))
     }
 
     /// The queue files, the one with the oldest write first. An old file is deleted.

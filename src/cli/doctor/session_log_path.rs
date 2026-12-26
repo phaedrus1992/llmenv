@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, SessionLog};
 
+mod queue;
+
 /// The result of the check on one resolved path.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
@@ -32,6 +34,7 @@ enum Line {
 
 /// Print the session-log path check. Prints nothing when no file path is in use.
 pub(super) fn run_doctor_session_log_path(use_color: bool, config: &Config) {
+    queue::run_doctor_transcript_queue(use_color, config);
     let Some(line) = report(&config.session_log_resolved()) else {
         return;
     };

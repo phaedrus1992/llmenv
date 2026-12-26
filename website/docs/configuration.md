@@ -1550,17 +1550,10 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `enabled` | no | Enable/disable the ICM transcript sink; default `true` |
 | `level` | no | Minimum event level (`info`, `debug`, `trace`); default `info` |
 | `retention_days` | no | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
-| `queue` | no | (added in v3.15.0) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+| `queue` | no | (changed in v3.16.0) No effect. Every record goes through the queue on disk. You can remove the key |
 
-(queue added in v3.15.0) The queue keeps the transcript calls off the turn.
-A hook writes the record to a durable local job file and returns, and one
-drainer records the queued events in order at a bounded rate, so a transcript
-call does not compete with a recall in the same turn. A record that fails stays
-in the queue, and the next event starts the drainer again; a record that fails
-three times is dropped with a notice, so one job cannot block the queue. An
-event larger than 64 KiB bypasses the queue and is recorded by one detached
-job for that event. Off by default until the recall-latency measurement on the
-issue (#4035) is recorded.
+(changed in v3.16.0) Every transcript record goes through a queue on disk, and one sender works through it.
+See [Transcript queue](mcp.md#transcript-queue).
 
 `retention_days: 0` is a config error (`transcript.retention_days must be >= 1`).
 In this shape, `file` is also a mapping (`FileSinkConfig: enabled, level, path`) and the
