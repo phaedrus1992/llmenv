@@ -148,9 +148,9 @@ pub(crate) fn current() -> Option<String> {
 
 /// [`current`] after the notices that detached children spooled under the state folder are read
 /// in, for the hook output (#3398). A state folder that cannot be found leaves the spool unread.
-pub(crate) fn current_with_children() -> Option<String> {
+pub(crate) fn current_with_children(session: Option<&str>) -> Option<String> {
     match crate::paths::state_dir() {
-        Ok(state_dir) => spool::collect(&state_dir),
+        Ok(state_dir) => spool::collect(&state_dir, session),
         Err(e) => no_state_folder("the notices of detached jobs are not read", &e),
     }
     current()

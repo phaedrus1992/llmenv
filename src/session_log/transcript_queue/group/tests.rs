@@ -100,6 +100,17 @@ fn a_record_that_was_on_its_way_is_made_of_the_same_events_again() {
     assert_eq!((line.event.content.as_str(), at), ("one", end));
 }
 
+#[test]
+fn a_zero_age_sends_an_event_that_is_newer_than_the_run() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "tool", "late");
+    let queue = folder(state.path()).join("s-k.jsonl");
+    let cursor = Cursor::load(&queue).unwrap();
+    let first = cursor.next(&queue).unwrap().unwrap();
+    let group = Group::collect(&cursor, &queue, first, None, start() - 5, 0).unwrap();
+    assert!(matches!(group, Group::Ready(..)));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]

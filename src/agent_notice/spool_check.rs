@@ -5,15 +5,15 @@ use std::path::Path;
 
 use crate::hook_run::record_hash::hash_prefix;
 
-/// Tell the agent, one time for each engine session, that `spool` cannot be written.
-pub(crate) fn report_unwritable(state_dir: &Path, spool: &Path) {
+/// Tell the agent that `spool` cannot be written: one time for each engine session when a marker
+/// can be written in `state_dir`, and else at each call.
+pub(crate) fn report_unwritable(state_dir: &Path, spool: &Path, session: Option<&str>) {
     let Err(e) = probe(spool) else {
         return;
     };
-    let session = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
     let marker = state_dir.join(format!(
         "spool-unwritable-{}.notice",
-        hash_prefix(session.as_bytes())
+        hash_prefix(session.unwrap_or_default().as_bytes())
     ));
     let made = std::fs::OpenOptions::new()
         .write(true)
@@ -46,12 +46,12 @@ mod tests {
     fn a_spool_that_cannot_be_written_gives_one_notice() {
         let state = tempfile::tempdir().unwrap();
         let spool = state.path().join("notice_spool");
-        report_unwritable(state.path(), &spool);
+        report_unwritable(state.path(), &spool, Some("s"));
         assert!(spool.is_dir());
         std::fs::remove_dir(&spool).unwrap();
         std::fs::write(&spool, "a file").unwrap();
-        report_unwritable(state.path(), &spool);
-        report_unwritable(state.path(), &spool);
+        report_unwritable(state.path(), &spool, Some("s"));
+        report_unwritable(state.path(), &spool, Some("s"));
         let notices = crate::agent_notice::current().unwrap_or_default();
         assert_eq!(notices.matches("cannot report a failure").count(), 1);
     }

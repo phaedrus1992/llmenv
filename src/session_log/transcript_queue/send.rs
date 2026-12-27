@@ -31,9 +31,9 @@ const LOCAL_NOTICE: &str = "llmenv: the transcript queue on disk cannot be read 
 
 /// What happens with a file after one step.
 enum Step {
-    /// ICM took one event.
+    /// ICM took one record.
     Moved,
-    /// One event left the file with no send: it was too old, or ICM refused it too often.
+    /// Events left the file with no send: one was too old, or ICM refused their record too often.
     Dropped,
     /// Nothing is left to send.
     Empty,
@@ -273,7 +273,7 @@ impl Sender<'_> {
         tracing::error!("a transcript record is skipped after {MAX_ATTEMPTS} tries: {error:#}");
         crate::agent_notice::record_logged(
             "llmenv: the memory server refused a transcript record 3 times, so llmenv skipped \
-             it. Fix: run `llmenv doctor` to check the memory server. The cause is in the llmenv \
+             it, with each event that it held. Fix: run `llmenv doctor` to check the memory server. The cause is in the llmenv \
              log."
                 .to_string(),
         );

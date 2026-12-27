@@ -38,11 +38,12 @@ impl Group {
         if first.event.role != TOOL_ROLE {
             return Ok(Self::Ready(Box::new(first), first_end));
         }
-        let old = first
-            .event
-            .ts
-            .parse::<jiff::Timestamp>()
-            .map_or(true, |at| now.saturating_sub(at.as_second()) >= age);
+        let old = age <= 0
+            || first
+                .event
+                .ts
+                .parse::<jiff::Timestamp>()
+                .map_or(true, |at| now.saturating_sub(at.as_second()) >= age);
         let mut ahead = cursor.clone();
         ahead.advance(first_end);
         let mut members = vec![first];

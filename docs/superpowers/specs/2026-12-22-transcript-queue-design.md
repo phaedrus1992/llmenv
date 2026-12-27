@@ -179,7 +179,7 @@ After the outage, one notice says that the queue is empty again. `llmenv doctor`
 A background process gives its notices to the agent through the folder `notice_spool`. When that folder cannot be written, nobody hears about it.
 
 - Each hook that starts a background process first checks that it can create and remove a file in `notice_spool`. On a failure, the hook gives the notice itself, with the folder and the cause, one time for each session. The background process still starts.
-- `checked_checkpoint` also writes its message to the detached log file when no state folder exists. When the log file cannot be opened either, the process exits with an error code. The parent does not wait for it, so the check above is the real signal.
+- A process with no state folder writes no log, because the detached log file is in that folder. The parent hook has the same environment, and it tells the agent that the state folder is not usable.
 
 ## Part 5: a failed memory store of the agent (#2804)
 

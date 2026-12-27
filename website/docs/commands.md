@@ -641,7 +641,7 @@ The background sender works through the queue on its own, and ends a run after 5
 `llmenv drain` works through the whole queue in one run.
 It first records the jobs that an older llmenv left, with the lines below.
 (added in v3.16.0) Then it sends the [transcript queue](mcp.md#transcript-queue), and prints
-`Transcript events sent: N. Still waiting: M.`
+`Transcript records sent: N. Still waiting: M.`
 It exits with an error when events still wait.
 
 The command records the events in the order that they happened, and waits 200 ms after each record.
