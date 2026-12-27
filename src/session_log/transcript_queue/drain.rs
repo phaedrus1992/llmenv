@@ -64,13 +64,13 @@ pub(crate) fn clients() -> anyhow::Result<(BTreeMap<String, McpHttpClient>, BTre
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;
     let active = crate::scope::evaluate(&config, &env);
     let config_dir = config_path.parent().context("config path has no parent")?;
-    let (memory, host) = crate::hook_run::every_memory_entry(&config, config_dir, &active)?;
+    let entries = crate::hook_run::every_memory_entry(&config, config_dir, &active);
     let mut servers = BTreeMap::new();
     let mut unreachable = BTreeSet::new();
-    for entry in &memory {
+    for (entry, host) in &entries {
         // Each entry is resolved with its own tags, so an entry of another network counts too.
         let tags = entry.when.iter().cloned().collect();
-        let resolved = resolve_mcps(&[], std::slice::from_ref(entry), &host, &tags);
+        let resolved = resolve_mcps(&[], std::slice::from_ref(entry), host, &tags);
         let url = resolved.ok().and_then(|mcps| {
             mcps.into_iter().find_map(|m| match m.kind {
                 ResolvedKind::Remote { url, .. } => Some(url),

@@ -80,6 +80,11 @@ fn send_queue(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)
         .context("checking the drain lock")?
     else {
+        writeln!(
+            out,
+            "Another drain holds the lock, so the transcript queue is not sent here."
+        )
+        .context("cannot write the drain report")?;
         return Ok(());
     };
     let sent = drain::run(state_dir, Duration::MAX)?;

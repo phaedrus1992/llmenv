@@ -30,8 +30,10 @@ const LOCAL_NOTICE: &str = "llmenv: the transcript queue on disk cannot be read 
 
 /// What happens with a file after one step.
 enum Step {
-    /// One event left the file.
+    /// ICM took one event.
     Moved,
+    /// One event left the file with no send: it was too old, or ICM refused it too often.
+    Dropped,
     /// Nothing is left to send.
     Empty,
     /// The record waits, and the server is fine.
@@ -63,9 +65,10 @@ impl Sender<'_> {
         let mut links = Links::load(self.state_dir)?;
         let mut dead = HashSet::new();
         let mut broken = HashSet::new();
+        let mut refused_start = false;
         let mut sent = 0;
         loop {
-            let before = sent;
+            let mut moved = false;
             for queue in self.queues()? {
                 let key = server_key_of(&queue).to_string();
                 while started.elapsed() < self.budget && !broken.contains(&queue) {
@@ -73,18 +76,29 @@ impl Sender<'_> {
                     match self.step(&queue, &key, client, &mut links).await {
                         Ok(Step::Moved) => {
                             sent += 1;
+                            moved = true;
                             tokio::time::sleep(self.pause).await;
                         }
-                        Ok(Step::Empty) => {
-                            if self.delete_finished(&queue)? {
+                        Ok(Step::Dropped) => moved = true,
+                        Ok(Step::Empty) => match self.delete_finished(&queue) {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(e) => {
+                                tracing::error!("{} stays: {e:#}", queue.display());
                                 break;
                             }
-                        }
+                        },
                         Ok(Step::Wait) => break,
                         Err(e) if e.is::<Local>() => {
                             tracing::error!("{} is skipped: {e:#}", queue.display());
                             crate::agent_notice::record_logged(LOCAL_NOTICE.to_string());
                             broken.insert(queue.clone());
+                        }
+                        // ICM answers, so the other sessions of this server go on.
+                        Err(e) if e.is::<StartRefused>() => {
+                            tracing::error!("{} waits: {e:#}", queue.display());
+                            refused_start = true;
+                            break;
                         }
                         Err(e) => {
                             tracing::error!("transcript records of one server wait: {e:#}");
@@ -94,8 +108,8 @@ impl Sender<'_> {
                     }
                 }
             }
-            if sent == before || started.elapsed() >= self.budget {
-                return Ok((sent, !dead.is_empty()));
+            if !moved || started.elapsed() >= self.budget {
+                return Ok((sent, refused_start || !dead.is_empty()));
             }
         }
     }
@@ -138,7 +152,7 @@ impl Sender<'_> {
         if self.expired(&line.event.ts) {
             cursor.advance(end);
             cursor.save(queue).context(Local)?;
-            return Ok(Step::Moved);
+            return Ok(Step::Dropped);
         }
         let recent = cursor
             .attempted_at
@@ -165,6 +179,12 @@ impl Sender<'_> {
                 Ok(Step::Moved)
             }
             Err(e) if e.is::<ToolError>() => self.refused(queue, cursor, end, &e),
+            Err(e) if e.is::<StartRefused>() => {
+                // The same spacing as a refused record, with no try counted: no event is lost.
+                cursor.attempted_at = Some(self.now);
+                cursor.save(queue).context(Local)?;
+                Err(e)
+            }
             Err(e) => Err(e),
         }
     }
@@ -203,7 +223,13 @@ impl Sender<'_> {
                     // A failed start is never a refused record, so it loses no event.
                     let id = guard_server(self.state_dir, key, start)
                         .await
-                        .map_err(|e| anyhow::anyhow!("cannot start a transcript: {e:#}"))?;
+                        .map_err(|e| {
+                            if e.is::<ToolError>() {
+                                anyhow::Error::new(StartRefused(format!("{e:#}")))
+                            } else {
+                                e.context("cannot start a transcript")
+                            }
+                        })?;
                     links.set(stem, &id, self.now).context(Local)?;
                     id
                 }
@@ -243,7 +269,7 @@ impl Sender<'_> {
         );
         cursor.advance(end);
         cursor.save(queue).context(Local)?;
-        Ok(Step::Moved)
+        Ok(Step::Dropped)
     }
 
     fn expired(&self, ts: &str) -> bool {
@@ -259,7 +285,8 @@ impl Sender<'_> {
     fn delete_finished(&self, queue: &Path) -> anyhow::Result<bool> {
         let _lock = lock_folder(self.state_dir, LOCK_WAIT)?;
         let left = Cursor::load(queue).and_then(|c| c.next(queue));
-        if matches!(left, Ok(Some(_))) {
+        // A file that cannot be read can hold an unsent event, so it stays.
+        if left.context(Local)?.is_some() {
             return Ok(false);
         }
         remove(queue);
@@ -271,6 +298,11 @@ impl Sender<'_> {
 #[derive(Debug, thiserror::Error)]
 #[error("the transcript queue cannot be read or updated")]
 struct Local;
+
+/// ICM refused to start a transcript. The events of that session wait.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot start a transcript: {0}")]
+struct StartRefused(String);
 
 /// The server key is the last part of the file name.
 fn server_key_of(queue: &Path) -> &str {

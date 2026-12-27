@@ -190,10 +190,10 @@ async fn a_refused_record_is_skipped_after_3_tries_that_are_1_hour_apart() {
     };
     mount(&server, "icm_transcript_record", refusal).await;
     let start = now();
-    for (at, sent) in [(0, 0), (60, 0), (3600, 0), (7200, 1)] {
+    for at in [0, 60, 3600, 7200] {
         assert_eq!(
             send(state.path(), &[(KEY, &server)], start + at).await,
-            sent,
+            0,
             "{at}"
         );
     }
@@ -231,7 +231,8 @@ async fn an_event_older_than_7_days_is_dropped() {
     put(state.path(), "s", KEY, "old");
     let server = healthy().await;
     let later = now() + 8 * 24 * 3600;
-    send(state.path(), &[(KEY, &server)], later).await;
+    let sent = send(state.path(), &[(KEY, &server)], later).await;
+    assert_eq!(sent, 0, "a dropped event is not a sent one");
     assert!(calls(&server, "icm_transcript_record").await.is_empty());
     assert_eq!(files(state.path()), 0);
 }
@@ -303,4 +304,35 @@ async fn an_oversized_or_damaged_line_is_passed_over_and_a_link_to_a_queue_is_no
     let server = healthy().await;
     assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 2);
     assert!(elsewhere.exists());
+}
+
+#[tokio::test]
+async fn a_refused_start_of_one_session_does_not_block_another_one() {
+    let state = tempfile::tempdir().unwrap();
+    put(state.path(), "bad", KEY, "kept");
+    put(state.path(), "good", KEY, "sent");
+    let server = MockServer::start().await;
+    mount(&server, "initialize", reply("")).await;
+    let refusal = Reply {
+        text: "bad project".to_string(),
+        is_error: true,
+    };
+    mount(&server, "refuse-me", refusal).await;
+    mount(
+        &server,
+        "icm_transcript_start_session",
+        reply(r#"{"session_id":"T1"}"#),
+    )
+    .await;
+    mount(&server, "icm_transcript_record", reply("recorded")).await;
+    let path = folder(state.path()).join(format!("{}.jsonl", stem("bad", KEY)));
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replace("\"project\":\"p\"", "\"project\":\"refuse-me\""),
+    )
+    .unwrap();
+    assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 1);
+    assert!(calls(&server, "icm_transcript_record").await[0].contains("sent"));
+    assert!(path.exists());
 }
