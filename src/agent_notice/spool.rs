@@ -69,6 +69,7 @@ fn write_in(dir: &Path, notice: &str) -> std::io::Result<()> {
 /// itself, so a broken spool is not silent.
 pub(crate) fn collect(state_dir: &Path) {
     let dir = state_dir.join(DIR);
+    super::spool_check::report_unwritable(state_dir, &dir);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,

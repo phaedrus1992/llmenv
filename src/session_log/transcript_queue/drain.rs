@@ -15,13 +15,19 @@ use crate::mcp::resolve::{ResolvedKind, resolve_mcps};
 const PAUSE: Duration = Duration::from_millis(200);
 /// One run ends after this time, so a slow server does not hold the drain lock without end.
 pub(crate) const BUDGET: Duration = Duration::from_secs(300);
+/// A group of tool events waits this long for more events.
+pub(crate) const GROUP_AGE: Duration = Duration::from_secs(60);
 
 /// Send the queued events, and return how many went out. No queue folder means that nothing
 /// waits.
 ///
 /// # Errors
 /// The config cannot be loaded, or the queue cannot be read.
-pub(crate) fn run(state_dir: &Path, budget: Duration) -> anyhow::Result<usize> {
+pub(crate) fn run(
+    state_dir: &Path,
+    budget: Duration,
+    group_age: Duration,
+) -> anyhow::Result<usize> {
     if !folder(state_dir).exists() {
         return Ok(0);
     }
@@ -34,6 +40,7 @@ pub(crate) fn run(state_dir: &Path, budget: Duration) -> anyhow::Result<usize> {
         now: crate::hook_run::session_state::unix_now(),
         pause: PAUSE,
         budget,
+        group_age,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

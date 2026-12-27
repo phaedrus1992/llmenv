@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 mod batch;
 mod spool;
+mod spool_check;
 pub(crate) use batch::Batch;
 pub(crate) use spool::start as start_spool;
 

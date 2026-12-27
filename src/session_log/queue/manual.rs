@@ -87,7 +87,7 @@ fn send_queue(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
         .context("cannot write the drain report")?;
         return Ok(());
     };
-    let sent = drain::run(state_dir, Duration::MAX)?;
+    let sent = drain::run(state_dir, Duration::MAX, Duration::ZERO)?;
     let waiting = Backlog::read(state_dir).total();
     writeln!(
         out,

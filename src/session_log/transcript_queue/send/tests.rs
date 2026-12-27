@@ -65,6 +65,7 @@ async fn down() -> MockServer {
 fn put(state: &Path, session: &str, key: &str, content: &str) {
     let mut line = line(content);
     line.session = session.to_string();
+    line.event.role = "user".to_string();
     line.event.ts = crate::session_log::event::now_rfc3339();
     append(state, &stem(session, key), line, MAX_QUEUE_BYTES).unwrap();
 }
@@ -84,6 +85,7 @@ async fn send(state: &Path, servers: &[(&str, &MockServer)], now: i64) -> usize 
         now,
         pause: Duration::ZERO,
         budget: Duration::from_secs(60),
+        group_age: Duration::ZERO,
     };
     sender.run().await.unwrap().0
 }
@@ -335,4 +337,20 @@ async fn a_refused_start_of_one_session_does_not_block_another_one() {
     assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 1);
     assert!(calls(&server, "icm_transcript_record").await[0].contains("sent"));
     assert!(path.exists());
+}
+
+#[tokio::test]
+async fn tool_events_go_out_as_one_record() {
+    let state = tempfile::tempdir().unwrap();
+    for content in ["first", "second"] {
+        let mut line = line(content);
+        line.event.ts = crate::session_log::event::now_rfc3339();
+        append(state.path(), &stem("s-1", KEY), line, MAX_QUEUE_BYTES).unwrap();
+    }
+    let server = healthy().await;
+    assert_eq!(send(state.path(), &[(KEY, &server)], now()).await, 1);
+    let records = calls(&server, "icm_transcript_record").await;
+    assert_eq!(records.len(), 1);
+    assert!(records[0].contains("first") && records[0].contains("second"));
+    assert_eq!(files(state.path()), 0);
 }
