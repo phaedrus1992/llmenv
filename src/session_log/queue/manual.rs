@@ -5,6 +5,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context as _;
 
@@ -14,6 +15,8 @@ use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
+use crate::session_log::transcript_queue::backlog::Backlog;
+use crate::session_log::transcript_queue::drain;
 use leftover::{Files, leftover, unremovable};
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
@@ -61,12 +64,38 @@ impl Report<'_> {
 /// queued.
 pub(crate) fn run_on_demand(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
     let mut recorder = Recorder::new(state_dir)?;
-    run_on_demand_with(
+    let old_jobs = run_on_demand_with(
         state_dir,
         out,
         &mut |checkpoint, payload| recorder.record(checkpoint, payload),
         &mut || std::thread::sleep(DRAIN_INTERVAL),
+    );
+    let queue = send_queue(state_dir, out);
+    old_jobs.and(queue)
+}
+
+/// Send the transcript queue of this llmenv, and report what went out and what still waits.
+fn send_queue(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
+    let Some(_lock) = try_lock_state_file(state_dir, DRAIN_LOCK, "transcript queue drain")
+        .map_err(anyhow::Error::msg)
+        .context("checking the drain lock")?
+    else {
+        writeln!(
+            out,
+            "Another drain holds the lock, so the transcript queue is not sent here."
+        )
+        .context("cannot write the drain report")?;
+        return Ok(());
+    };
+    let sent = drain::run(state_dir, Duration::MAX)?;
+    let waiting = Backlog::read(state_dir).total();
+    writeln!(
+        out,
+        "Transcript events sent: {sent}. Still waiting: {waiting}."
     )
+    .context("cannot write the drain report")?;
+    anyhow::ensure!(waiting == 0, "{waiting} transcript events stay queued");
+    Ok(())
 }
 
 /// [`run_on_demand`] with the record and the pause passed in, so a test needs no memory backend

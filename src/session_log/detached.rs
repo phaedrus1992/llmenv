@@ -1,22 +1,14 @@
-//! Detaches the per-event ICM transcript `record` MCP call into a background
-//! child process so a hook invocation returns immediately instead of blocking
-//! on the network round trip. `spawn_record` is the parent-side launcher
-//! (called from `hook_run::emit_session_log`); `run_record` is the child
-//! entrypoint, wired to the hidden `llmenv session-log-record` command.
-//!
-//! `start_session` (which must return an id the caller persists) stays
-//! synchronous in the SessionStart hook — only the per-event records, which
-//! fire on every turn, are detached.
+//! The record job of one event, as an older llmenv started it. The hidden command
+//! `llmenv session-log-record` stays for one release, because such a process can still run.
 
 use anyhow::Context as _;
-use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hook_run::checkpoint::{self, JobKind};
-use crate::hook_run::idempotency::{self, Guard};
+use crate::hook_run::checkpoint;
+use crate::hook_run::idempotency::Guard;
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::session_log::Failure;
 use crate::session_log::dispatch;
@@ -42,21 +34,6 @@ pub(crate) struct RecordPayload {
     request_id: String,
 }
 
-/// The id of one transcript record. `run_tag` is new for each event: two events with the same kind
-/// and text inside one second are two records, so the time alone cannot tell them apart. The id
-/// travels in the payload, so a re-spawn or a resume of the same event sends the same id.
-fn record_request_id(session_id: &str, ev: &SessionLogEvent, run_tag: &str) -> String {
-    let kind = format!("{:?}", ev.kind);
-    idempotency::request_id(&[
-        "session-log-record",
-        session_id,
-        &ev.ts,
-        &kind,
-        &ev.content,
-        run_tag,
-    ])
-}
-
 /// `ev` with the request id added to its `fields`, which become the record's `metadata`, so the id
 /// is visible in ICM. An event whose fields are not an object is returned unchanged.
 fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
@@ -69,16 +46,6 @@ fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
     ev
 }
 
-/// The payload of one record job, with its request id. `run_tag` is new for each event, so a
-/// re-spawn or a resume of the same event sends the same id only when the payload is reused.
-pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPayload {
-    RecordPayload {
-        session_id: session_id.to_string(),
-        event: ev.clone(),
-        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
-    }
-}
-
 /// The notice for a record that failed on the ICM call. It names the memory server, because this
 /// job writes to the transcript only and never to the file sink (#4216).
 const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written: the memory \
@@ -87,9 +54,9 @@ const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written
 
 /// The notice for a transcript that ICM no longer holds. Its links are removed, so the records stop
 /// until the next session start creates a new transcript (#4304).
-const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer exists, \
-     so its records stop. A new transcript starts at the next session start. Fix: none is needed. \
-     The cause is in the llmenv log.";
+const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer \
+     exists, so this record is not written. A new transcript starts at the next event. Fix: none \
+     is needed. The cause is in the llmenv log.";
 
 /// The cause of a record that failed because ICM no longer holds the transcript, after the links
 /// to it were removed. The record job reads it to choose the notice (#4304).
@@ -112,110 +79,6 @@ const RECORD_STATE_NOTICE: &str = "llmenv: a session log record was not written.
 const NO_STATE_NOTICE: &str = "llmenv: the session log record job has no state folder, so it \
      skips the duplicate check and an event can be recorded twice. Fix: set HOME, or set \
      LLMENV_STATE_DIR to a valid absolute path. The cause is in the llmenv log.";
-
-/// Tell the agent that one session log record was not written, and why. The hook's stderr never
-/// reaches the agent, so a log line alone is lost (#3398).
-///
-/// `cause` is a fixed text, never an error, because the notice spools to whichever project runs the
-/// next hook (#3507).
-fn record_lost(cause: &str) {
-    // This job only writes to the ICM transcript, so a spawn or serialize failure names the
-    // llmenv installation, not the file sink (#4216).
-    crate::agent_notice::record_logged(format!(
-        "llmenv: a session log record was not written: {cause}. Fix: run `llmenv doctor` to \
-         check the llmenv installation, the config, and the state folder."
-    ));
-}
-
-/// Spawn a detached child that records `ev` into transcript session
-/// `session_id`, then return immediately without waiting on it. The session
-/// id and event are serialized to one JSON object and piped to the child's
-/// stdin. Fail-soft: a spawn or serialization failure is logged and dropped,
-/// mirroring every other session-log sink. The child's stderr goes to the
-/// shared bounded log rather than `/dev/null` so its own failures are
-/// diagnosable (#1133).
-///
-/// Returns the spawned [`Child`] purely so callers such as tests can reap it
-/// (#1095) — production intentionally drops it unwaited, identical to the
-/// previous behavior, since the child is process-group-detached and outlives
-/// this process regardless.
-fn spawn_record(session_id: &str, ev: &SessionLogEvent) -> Option<Child> {
-    spawn_record_in(checkpoint::spawner_state_dir().as_deref(), session_id, ev)
-}
-
-/// [`spawn_record`] with the state dir for the checkpoint given (#2396).
-fn spawn_record_in(
-    state_dir: Option<&std::path::Path>,
-    session_id: &str,
-    ev: &SessionLogEvent,
-) -> Option<Child> {
-    // Spawns this same binary as a detached child. The path is this process's own image, not input.
-    // nosemgrep: rust.lang.security.current-exe.current-exe
-    let Ok(exe) = std::env::current_exe() else {
-        record_lost("llmenv cannot find its own program");
-        return None;
-    };
-    let payload = payload_for(session_id, ev);
-    let Ok(payload_json) = serde_json::to_string(&payload) else {
-        record_lost("the event cannot be serialized");
-        return None;
-    };
-    let checkpoint = checkpoint::begin(
-        state_dir,
-        JobKind::SessionLogRecord,
-        &payload,
-        Some(session_id),
-    );
-    let mut cmd = record_command(exe, checkpoint.as_deref());
-    crate::hook_run::redirect_stderr_to_detached_log(
-        &mut cmd,
-        crate::hook_run::detached_child_log_path(),
-    );
-    crate::mcp::proxy::detach_process_group(&mut cmd);
-    let Ok(mut child) = crate::trace::spawn_counted("session_log_record", &mut cmd) else {
-        record_lost("the record job cannot start");
-        return None;
-    };
-    if let Some(mut stdin) = child.stdin.take()
-        && let Err(e) = stdin.write_all(payload_json.as_bytes())
-    {
-        // The error text stays in the log, because the notice spools to another project (#3507).
-        tracing::error!(error = %e, "cannot send the event to the record job");
-        record_lost("the event cannot be sent to the record job");
-        // The child would read no event and record a second notice of its own, so it is stopped.
-        if let Err(kill) = child.kill() {
-            tracing::error!(error = %kill, "cannot stop the record job that got no event");
-        }
-        return None;
-    }
-    // Not waited on by the caller: the child is process-group-detached and
-    // outlives us.
-    Some(child)
-}
-
-/// The `llmenv session-log-record` child, before its stderr log and process group are set.
-fn record_command(exe: std::path::PathBuf, checkpoint: Option<&std::path::Path>) -> Command {
-    let mut cmd = Command::new(exe);
-    cmd.arg("session-log-record")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null());
-    if let Some(path) = checkpoint {
-        cmd.arg("--checkpoint").arg(path);
-    }
-    crate::hook_run::checkpoint::state_folder::pin(&mut cmd);
-    cmd
-}
-
-/// Send one event to the transcript: through the queue when `queue` is set and the job has a
-/// durable checkpoint, else through one detached child for the event. The queue is the path that
-/// keeps the transcript calls off the turn (#4035).
-pub(crate) fn dispatch(session_id: &str, ev: &SessionLogEvent, queue: bool) {
-    if queue && crate::session_log::queue::enqueue(session_id, ev) {
-        return;
-    }
-    // Not waited on by the caller: the child is process-group-detached and outlives us.
-    let _detached_child = spawn_record(session_id, ev);
-}
 
 /// The `llmenv session-log-drain` child, before its stderr log and process group are set.
 fn drain_command(exe: std::path::PathBuf) -> Command {
@@ -506,6 +369,3 @@ mod tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod outage_tests;
-#[cfg(test)]
-#[expect(clippy::expect_used, reason = "test code")]
-mod state_folder_tests;

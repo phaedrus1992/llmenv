@@ -109,14 +109,16 @@ async fn server_that_lost_the_transcript(session: &str) -> wiremock::MockServer 
 /// other links, and gives the agent a notice of its own.
 #[tokio::test]
 async fn a_record_for_a_gone_transcript_drops_its_links_and_names_the_cause() {
-    use crate::session_log::state::{self, Link};
+    use crate::session_log::state;
     let payload = payload_with_id("abc");
     let server = server_that_lost_the_transcript(&payload.session_id).await;
     let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let map = state::state_path_in(dir.path());
-    state::record_session_at(&map, "c1", &payload.session_id).unwrap();
-    state::record_session_at(&map, "c2", "other-icm-id").unwrap();
+    put(
+        &map,
+        &[("c1", payload.session_id.as_str()), ("c2", "other-icm-id")],
+    );
 
     let error = record_payload(&client, Some(dir.path()), &payload)
         .await
@@ -127,17 +129,17 @@ async fn a_record_for_a_gone_transcript_drops_its_links_and_names_the_cause() {
         "{error:#}"
     );
     assert_eq!(record_failure(error).notice, TRANSCRIPT_GONE_NOTICE);
-    assert_eq!(state::link_at(&map, "c1", 1_000).unwrap(), Link::Missing);
+    assert_eq!(state::linked_id_at(&map, "c1").unwrap(), None);
     assert_eq!(
-        state::link_at(&map, "c2", 1_000).unwrap(),
-        Link::Linked("other-icm-id".to_owned())
+        state::linked_id_at(&map, "c2").unwrap(),
+        Some("other-icm-id".to_owned())
     );
 }
 
 /// Any other record failure keeps the links, because the transcript may still exist.
 #[tokio::test]
 async fn a_record_that_fails_for_another_reason_keeps_the_links() {
-    use crate::session_log::state::{self, Link};
+    use crate::session_log::state;
     use wiremock::matchers::method;
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;
@@ -149,7 +151,10 @@ async fn a_record_that_fails_for_another_reason_keeps_the_links() {
     let payload = payload_with_id("abc");
     let dir = tempfile::tempdir().unwrap();
     let map = state::state_path_in(dir.path());
-    state::record_session_at(&map, "c1", &payload.session_id).unwrap();
+    put(
+        &map,
+        &[("c1", payload.session_id.as_str()), ("c2", "other-icm-id")],
+    );
 
     let error = record_payload(&client, Some(dir.path()), &payload)
         .await
@@ -158,7 +163,12 @@ async fn a_record_that_fails_for_another_reason_keeps_the_links() {
     assert!(error.downcast_ref::<TranscriptGone>().is_none());
     assert_eq!(record_failure(error).notice, RECORD_FAILED_NOTICE);
     assert_eq!(
-        state::link_at(&map, "c1", 1_000).unwrap(),
-        Link::Linked(payload.session_id.clone())
+        state::linked_id_at(&map, "c1").unwrap(),
+        Some(payload.session_id.clone())
     );
+}
+
+fn put(path: &std::path::Path, links: &[(&str, &str)]) {
+    let map: std::collections::BTreeMap<&str, &str> = links.iter().copied().collect();
+    std::fs::write(path, serde_json::to_string(&map).unwrap()).unwrap();
 }

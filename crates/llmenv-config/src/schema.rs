@@ -273,9 +273,7 @@ pub struct TranscriptSinkConfig {
     /// (default) means no reaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
-    /// Queue transcript records in the local state folder and drain them with one
-    /// detached job, instead of one detached job for each event (#4035). Off by
-    /// default until the recall-latency measurement on the issue is recorded.
+    /// No effect since 3.16.0: every record goes through the queue. The key stays valid.
     #[serde(default)]
     pub queue: bool,
 }
@@ -344,12 +342,6 @@ impl SessionLog {
         self.transcript
             .as_ref()
             .is_some_and(|t| t.enabled && level <= t.level)
-    }
-
-    /// Whether transcript records go through the local queue (#4035).
-    #[must_use]
-    pub fn transcript_queue(&self) -> bool {
-        self.transcript.as_ref().is_some_and(|t| t.queue)
     }
 
     #[must_use]

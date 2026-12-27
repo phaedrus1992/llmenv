@@ -313,8 +313,7 @@ recall events also need `adaptive_recall` on):
 - `session_start` — injects the session wake-up pack (`icm_wake_up`); with
   `adaptive_recall` (added in v3.12.0), also injects the scope-tagged memories
   and resets the per-session recall state after a compaction or `/clear`; also
-  creates the correlated ICM transcript session and emits the baseline
-  `lifecycle_start` + scope-header session-log events. Before v3.12.0, Claude
+  emits the baseline `lifecycle_start` + scope-header session-log events. Before v3.12.0, Claude
   Code fetched the wake-up pack but never showed it to the model. (changed in
   v3.12.0) In Claude Code and opencode the block starts with
   `[ICM MEMORY CONTEXT (session start)]`, so it reads as different from the
@@ -387,12 +386,10 @@ Each hook talks to the configured ICM MCP over HTTP. Failures degrade
 gracefully: a missing or unreachable backend logs a warning and exits cleanly
 (exit code 0) so lifecycle hooks never block the agent. The session-log file
 sink is independent of MCP reachability — it still writes even when ICM is
-down. Per-event transcript records dispatch via a short-lived detached child
-(`llmenv session-log-record`, internal plumbing) so `hook-run` itself never
-blocks on the network round trip. With `session_log.transcript.queue: true`
-(added in v3.15.0), a hook writes the record to a local queue instead, and one
-detached drainer (`llmenv session-log-drain`, internal plumbing) records the
-queue in order at a bounded rate.
+down. (changed in v3.16.0) A transcript event goes to the
+[transcript queue](mcp.md#transcript-queue) on disk, and one background sender
+(`llmenv session-log-drain`, internal plumbing) records it, so `hook-run` never
+waits for the server.
 
 ## `memory`
 
@@ -640,9 +637,12 @@ llmenv drain
 ```
 
 Record the queued transcript events into ICM now, and print the progress.
-A hook queues an event only when `session_log.transcript.queue` is `true` (see [`hook-run`](#hook-run)).
-The detached drainer records at most 50 events in one run.
+The background sender works through the queue on its own, and ends a run after 5 minutes.
 `llmenv drain` works through the whole queue in one run.
+It first records the jobs that an older llmenv left, with the lines below.
+(added in v3.16.0) Then it sends the [transcript queue](mcp.md#transcript-queue), and prints
+`Transcript events sent: N. Still waiting: M.`
+It exits with an error when events still wait.
 
 The command records the events in the order that they happened, and waits 200 ms after each record.
 It prints `Queued records: N.` first, then `Recorded X so far.` after every 25 records.

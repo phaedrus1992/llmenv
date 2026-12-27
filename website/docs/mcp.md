@@ -505,9 +505,9 @@ Its `MCP servers:` section prints one line for each managed server: a pass, or a
 
 ### Background work: request ids and checkpoints (added in v3.12.0)
 
-Four jobs run in a detached child so a hook returns at once:
-post-session consolidation, the ICM store of a web fetch, the transcript record of a session event,
-and the `codebase-memory-mcp` index.
+Three jobs run in a detached child so a hook returns at once:
+post-session consolidation, the ICM store of a web fetch, and the `codebase-memory-mcp` index.
+(changed in v3.16.0) Transcript events go to the [transcript queue](#transcript-queue) and have no job file.
 Each job writes a checkpoint file under `<state dir>/checkpoints/` before it starts,
 and deletes the file when it succeeds.
 If the child dies, or ICM is down, the file stays.
@@ -524,7 +524,7 @@ See [Background work](troubleshooting.md#background-work-that-did-not-finish).
 (added in v3.14.0) If llmenv cannot save a checkpoint, it shows a notice at every session start until the state folder is fixed.
 The save is what fails, so llmenv cannot store a count of failed starts toward the 3-attempt cap.
 
-A resumed memory store or transcript record must not store the same thing twice.
+A resumed memory store must not store the same thing twice.
 llmenv derives a request id from the event, so a resume sends the same id.
 The child records each stored id in `<state dir>/idempotency/<session>.json` (the last 1000 ids)
 and skips an id that is already there.
@@ -714,7 +714,25 @@ The value `0` turns the copy off and deletes the copy of the current project.
 
 When the circuit breaker skips the scope recalls of a prompt, a later prompt runs them.
 
+### Transcript queue
+
+(added in v3.16.0)
+
+Each hook appends its event to a file in `<state dir>/transcript-queue/`, one file for each session and memory server.
+The hook does not call the memory server, so a slow or dead server cannot delay or fail it.
+One background sender records the events in order, and starts the transcript of a session when it sends the first one.
+When the server does not answer, the events wait on disk for up to 7 days.
+The queue holds 1 GB at most. When it is full, llmenv drops new tool events and keeps all other events.
+The agent gets one notice at the start of an outage, one each hour while events wait, and one when the queue is empty again.
+`llmenv doctor` shows the number of waiting events, the age of the oldest one, and the server that they wait for.
+A record that the server refuses 3 times, at least 1 hour apart, is skipped with a notice.
+A crash or a timeout can store one record two times. Both copies have the same `request_id`.
+
 ### Write breaker
+
+(changed in v3.16.0) The transcript queue has one breaker for each server, in `write-breaker-<key>.json`.
+There, every failure counts, also an HTTP error such as 401, but not a record that the server refuses.
+The rest of this section covers the other memory writes.
 
 (added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.
 The writes are the transcript records, the stores of web memories, and the rules that a consolidation run stores.

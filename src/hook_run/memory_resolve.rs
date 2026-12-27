@@ -3,6 +3,8 @@
 
 use super::*;
 
+type HostMap = std::collections::BTreeMap<String, crate::config::HostEntry>;
+
 /// The memory and host entries that apply to the active scopes. They come from the top-level
 /// config and the firing bundles, merged the way `build_manifest` merges them. The firing bundles
 /// and their refs stay here, so endpoint classification can explain a miss.
@@ -58,6 +60,54 @@ pub(crate) fn merged_memory<'a>(
         memory,
         host,
     })
+}
+
+/// Each memory entry that an event can wait for, with the host map that resolves it: the
+/// entries that the hooks of this folder resolve, and then the entries of every bundle and of the
+/// top-level config, active or not.
+///
+/// Inactive bundles can disagree with each other, and a merge of them would refuse that. So each
+/// bundle file is read on its own, and a host can come from any of them. A part that cannot be
+/// read is logged and left out.
+pub(crate) fn every_memory_entry(
+    config: &crate::config::Config,
+    config_dir: &std::path::Path,
+    active: &crate::scope::ActiveScopes,
+) -> Vec<(crate::config::Memory, HostMap)> {
+    let mut entries = Vec::new();
+    match merged_memory(config, config_dir, active) {
+        Ok(merged) => {
+            let host = merged.host;
+            entries.extend(merged.memory.into_iter().map(|entry| (entry, host.clone())));
+        }
+        Err(e) => tracing::error!("cannot merge the memory of the active bundles: {e:#}"),
+    }
+    let all: Vec<&crate::config::Bundle> = config.bundle.iter().collect();
+    let parts: Vec<_> = crate::cli::build_bundle_refs(config_dir, active, &all)
+        .iter()
+        .filter_map(|b| match crate::merge::read_bundle_yaml(&b.path, &b.name) {
+            Ok(capabilities) => capabilities,
+            Err(e) => {
+                tracing::error!("cannot read the memory of bundle {}: {e:#}", b.name);
+                None
+            }
+        })
+        .collect();
+    let mut any_host: HostMap = parts.iter().flat_map(|c| c.host.clone()).collect();
+    any_host.extend(config.host.clone());
+    for capabilities in &parts {
+        let mut host = any_host.clone();
+        host.extend(capabilities.host.clone());
+        host.extend(config.host.clone());
+        let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
+        entries.extend(memory.map(|entry| (entry, host.clone())));
+    }
+    let top = config
+        .features
+        .iter()
+        .flat_map(|f| f.memory.iter().cloned());
+    entries.extend(top.map(|entry| (entry, any_host.clone())));
+    entries
 }
 
 /// Find the resolved memory backend's HTTP URL for the active tags, or the
@@ -275,4 +325,53 @@ pub(crate) fn suppressed_memory_bundles(
         })
         .map(|(name, _)| name)
         .collect()
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inactive_bundles_that_disagree_give_every_memory_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, addr) in [("one", "10.0.0.1"), ("two", "10.0.0.2")] {
+            let folder = dir.path().join("bundles").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let body = format!(
+                "host:\n  icm:\n    addr: {addr}\nfeatures:\n  memory:\n    - server_host: icm\n      \
+                 port: 9092\n      when: [{name}]\n"
+            );
+            std::fs::write(folder.join("bundle.yaml"), body).unwrap();
+        }
+        let bare = dir.path().join("bundles").join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let body = "features:\n  memory:\n    - server_host: far\n      port: 9092\n      \
+                    when: [bare]\n";
+        std::fs::write(bare.join("bundle.yaml"), body).unwrap();
+        let far = dir.path().join("bundles").join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::write(
+            far.join("bundle.yaml"),
+            "host:\n  far:\n    addr: 10.0.0.3\n",
+        )
+        .unwrap();
+        let config = crate::config::Config {
+            bundle: ["one", "two", "bare", "far"]
+                .iter()
+                .map(|name| crate::config::Bundle {
+                    name: (*name).to_string(),
+                    when: vec![(*name).to_string()],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let entries = every_memory_entry(&config, dir.path(), &active);
+        let addrs: Vec<&str> = entries
+            .iter()
+            .map(|(entry, host)| host[&entry.server_host].addr.as_str())
+            .collect();
+        assert_eq!(addrs, ["10.0.0.1", "10.0.0.2", "10.0.0.3"]);
+    }
 }
