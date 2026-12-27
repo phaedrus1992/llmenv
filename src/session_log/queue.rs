@@ -103,6 +103,7 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
     let queue = crate::session_log::transcript_queue::drain::run(
         state_dir,
         crate::session_log::transcript_queue::drain::BUDGET,
+        crate::session_log::transcript_queue::drain::GROUP_AGE,
     )
     .map_err(state_failure);
     let result = old_jobs.and_then(|recorded| queue.map(|_sent| recorded));

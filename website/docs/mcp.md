@@ -721,6 +721,11 @@ When the circuit breaker skips the scope recalls of a prompt, a later prompt run
 Each hook appends its event to a file in `<state dir>/transcript-queue/`, one file for each session and memory server.
 The hook does not call the memory server, so a slow or dead server cannot delay or fail it.
 One background sender records the events in order, and starts the transcript of a session when it sends the first one.
+Tool events that follow each other become one record with the role `tool`, 16 KB at most.
+Such a group is ready when the next event does not fit, when a prompt or a reply follows, or after 60 seconds.
+A ready group goes out the next time the sender runs.
+An event of any session, or `llmenv drain`, starts the sender.
+The text names the time, tool, and kind of each event.
 When the server does not answer, the events wait on disk for up to 7 days.
 The queue holds 1 GB at most. When it is full, llmenv drops new tool events and keeps all other events.
 The agent gets one notice at the start of an outage, one each hour while events wait, and one when the queue is empty again.

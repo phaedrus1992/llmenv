@@ -87,11 +87,11 @@ fn send_queue(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
         .context("cannot write the drain report")?;
         return Ok(());
     };
-    let sent = drain::run(state_dir, Duration::MAX)?;
+    let sent = drain::run(state_dir, Duration::MAX, Duration::ZERO)?;
     let waiting = Backlog::read(state_dir).total();
     writeln!(
         out,
-        "Transcript events sent: {sent}. Still waiting: {waiting}."
+        "Transcript records sent: {sent}. Still waiting: {waiting}."
     )
     .context("cannot write the drain report")?;
     anyhow::ensure!(waiting == 0, "{waiting} transcript events stay queued");

@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Tool events that follow each other become one transcript record of 16 KB at most, so llmenv writes far fewer records to the memory server. ([#4183](https://github.com/phaedrus1992/llmenv/issues/4183))
 - Transcript records now go through a queue on disk, with one background sender, so a slow or dead memory server no longer delays or fails a hook, and events wait on disk for up to 7 days, 1 GB at most, through an outage. The agent gets one notice each hour while they wait, and `llmenv doctor` shows them. `session_log.transcript.queue` has no effect. See [Transcript queue](https://phaedrus1992.github.io/llmenv/docs/mcp#transcript-queue). ([#4493](https://github.com/phaedrus1992/llmenv/issues/4493), [#4341](https://github.com/phaedrus1992/llmenv/issues/4341), [#4469](https://github.com/phaedrus1992/llmenv/issues/4469))
 - The memory recall of a prompt or a new subagent sends a query of 200 characters at most, so it takes about half the time. ([#4412](https://github.com/phaedrus1992/llmenv/issues/4412), [#4195](https://github.com/phaedrus1992/llmenv/issues/4195))
 - A task that you add while another task of the session is in progress is now its sub-task, so a nested skill step does not wait behind its parent. A refused `task session finish` names the open sub-tasks of done tasks. ([#2902](https://github.com/phaedrus1992/llmenv/issues/2902))
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A background job that cannot write its notices is no longer silent: the next hook tells the agent. ([#3634](https://github.com/phaedrus1992/llmenv/issues/3634))
 - A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
 - The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))

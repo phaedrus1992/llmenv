@@ -38,7 +38,8 @@ pub(crate) fn run(state_dir: &Path) {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        if name.starts_with("transcript-queue-") && name.ends_with(".notice") && is_old(&path) {
+        let ours = name.starts_with("transcript-queue-") || name.starts_with("spool-unwritable-");
+        if ours && name.ends_with(".notice") && is_old(&path) {
             delete(&path);
         }
     }

@@ -667,7 +667,7 @@ pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
         );
     }
     // Read after `run_inner`, so every output path below carries it to the agent (#2658).
-    let notice = crate::agent_notice::current_with_children();
+    let notice = crate::agent_notice::current_with_children(claude_session_id);
     match result {
         Ok(text) => {
             // #318: deny envelope detected — write a proper deny JSON envelope

@@ -11,6 +11,7 @@ pub(crate) mod append;
 pub(crate) mod backlog;
 pub(crate) mod cursor;
 pub(crate) mod drain;
+pub(crate) mod group;
 pub(crate) mod line;
 pub(crate) mod links;
 pub(crate) mod outage;

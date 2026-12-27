@@ -91,7 +91,7 @@ fn drain_command(exe: std::path::PathBuf) -> Command {
 }
 
 /// Start the detached drainer of the transcript queue. It records every pending job, paced, and
-/// exits when the queue is empty. The drainer keeps the queue's lock, so a second drainer exits at
+/// exits when nothing more can go out now. The drainer keeps the queue's lock, so a second drainer exits at
 /// once.
 ///
 /// # Errors
