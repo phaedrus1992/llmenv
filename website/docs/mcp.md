@@ -733,6 +733,13 @@ The agent gets one notice at the start of an outage, one each hour while events 
 A record that the server refuses 3 times, at least 1 hour apart, is skipped with a notice.
 A crash or a timeout can store one record two times. Both copies have the same `request_id`.
 
+When an `icm_memory_store` call of the agent does not reach the server, llmenv saves it (added in v3.16.0).
+A session start stores it, and with the transcript on, the sender does also after it reaches the server.
+The sender starts a failed job again one time each hour at most.
+This needs `adaptive_recall`, which registers the hook for a failed tool call.
+A call that ICM refused is not saved.
+A call that timed out or lost its connection can be in ICM already, so ICM can get one memory two times.
+
 ### Write breaker
 
 (changed in v3.16.0) The transcript queue has one breaker for each server, in `write-breaker-<key>.json`.

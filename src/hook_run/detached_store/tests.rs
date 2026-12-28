@@ -285,3 +285,65 @@ fn run_icm_store_rejects_malformed_payload_json_with_a_notice() {
         "the failure must reach the agent as a notice: {notices}"
     );
 }
+
+fn failed_call(tool: &str, error: &str) -> serde_json::Value {
+    serde_json::json!({
+        "tool_name": tool,
+        "error": error,
+        "tool_input": {"content": "note", "topic": "t"},
+        "session_id": "s1",
+    })
+}
+
+#[test]
+fn only_a_store_that_did_not_reach_the_server_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = "mcp__icm__icm_memory_store";
+    for refused in [
+        failed_call(store, "missing required field: content"),
+        failed_call("mcp__icm__icm_memory_recall", "ECONNRESET: closed"),
+        failed_call("mcp__work__icm_memory_store", "ECONNRESET: closed"),
+    ] {
+        save_failed_store(&refused, || Some(dir.path().into()));
+    }
+    assert!(checkpoint::list(dir.path()).is_empty());
+    // The text that Claude Code gives for a server that is down.
+    let down = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+    save_failed_store(&failed_call(store, down), || Some(dir.path().into()));
+    assert_eq!(checkpoint::list(dir.path()).len(), 1);
+    let later = checkpoint::now_secs() + 3600;
+    assert_eq!(
+        checkpoint::resume_saved_stores(dir.path(), later, |_, _| Ok(())),
+        1
+    );
+}
+
+#[test]
+fn the_sender_runs_a_job_that_failed_one_time_an_hour_at_most() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = serde_json::json!({ RAW_ARGS_FIELD: {"content": "note"} });
+    let job = checkpoint::Checkpoint::new(checkpoint::JobKind::IcmStore, args, None);
+    checkpoint::write(dir.path(), &job).unwrap();
+    let run = |after: u64| {
+        let now = checkpoint::now_secs() + after;
+        checkpoint::resume_saved_stores(dir.path(), now, |_, _| Ok(()))
+    };
+    assert_eq!(run(600), 0);
+    assert_eq!(run(7200), 1);
+}
+
+#[tokio::test]
+async fn a_saved_store_goes_to_icm_with_the_arguments_of_the_agent() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+        .mount(&server)
+        .await;
+    let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).unwrap();
+    let args = serde_json::json!({"content": "note", "topic": "t"});
+    let job = serde_json::json!({ RAW_ARGS_FIELD: args });
+    store_once(&client, None, job).await.unwrap();
+    let sent = calls(&server).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["arguments"], args);
+}

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A memory store of the agent that cannot reach the server is saved, and llmenv stores it later. ([#2804](https://github.com/phaedrus1992/llmenv/issues/2804))
 - When the memory server gives no answer at session start, llmenv now sends a saved copy of the last good memories and says how old it is. `recall_cache_max_age_hours` sets the age limit, 24 by default. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - `features.memory[].session_start_budget_secs` and `turn_start_budget_secs` set the time budgets of the memory recalls, for a slow memory server. ([#4038](https://github.com/phaedrus1992/llmenv/issues/4038))
 - A `plugin-collection` entry can pin one plugin to a major version, an exact version, or a commit, such as `applied-ai:nbl-dev@5`. See [Pin a plugin version](https://phaedrus1992.github.io/llmenv/docs/plugins#pin-a-plugin-version). [#4483]
