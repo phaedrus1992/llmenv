@@ -94,11 +94,7 @@ pub(crate) fn codebase_memory_entries(
 }
 
 fn root_entries(config: &crate::config::Config) -> Vec<crate::config::CodebaseMemory> {
-    config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.clone())
-        .unwrap_or_default()
+    config.own_codebase_memory()
 }
 
 /// Tool name this guard fires on. Callers register a `PreToolUse` matcher for
@@ -362,5 +358,15 @@ mod tests {
                 prop_assert!(out.starts_with("__DENY__:"));
             }
         }
+    }
+
+    #[test]
+    fn an_entry_of_the_capabilities_table_is_a_root_entry() {
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str("features:\n  codebase_memory:\n    - when: [t]\n")
+                .unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(root_entries(&config).len(), 1);
     }
 }

@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A `capabilities.features.memory` entry in `config.yaml` now works when no bundle is active. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781))
+- `capabilities.features` in `config.yaml` now works when no bundle is active. The hooks, the statusline, and `doctor` also read its `memory` and `codebase_memory` entries. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781))
 - Hooks, `mcp-ls`, the statusline, and `doctor` also know the hosts of `capabilities.host`. ([#4776](https://github.com/phaedrus1992/llmenv/issues/4776))
 
 - A memory entry can name a host of `capabilities.host` or of the top-level `host:` table on every path. ([#4773](https://github.com/phaedrus1992/llmenv/issues/4773))

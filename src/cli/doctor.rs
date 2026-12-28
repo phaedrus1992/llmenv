@@ -1210,7 +1210,7 @@ pub(super) fn run_doctor(
         let doctor_bundle_caps = {
             let refs = super::build_bundle_refs(&config_dir, &active, &doctor_firing);
             if refs.is_empty() {
-                crate::config::Capabilities::default()
+                config.top_capabilities()
             } else {
                 crate::merge::merge(&config.top_capabilities(), &config.native, &refs)
                     .context("failed to merge bundle capabilities for orphan check")?

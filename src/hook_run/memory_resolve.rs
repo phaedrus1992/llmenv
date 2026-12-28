@@ -25,11 +25,7 @@ pub(crate) fn merged_memory<'a>(
     config_dir: &std::path::Path,
     active: &crate::scope::ActiveScopes,
 ) -> anyhow::Result<MergedMemory<'a>> {
-    let top_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let top_memory = config.own_memory();
 
     // Collect bundle-contributed memory and host entries. Bundle selection goes
     // through `cli::firing_bundles` — the same selector `build_manifest` uses —
@@ -40,12 +36,7 @@ pub(crate) fn merged_memory<'a>(
     let firing = crate::cli::firing_bundles(&config.bundle, active, None);
 
     let bundle_refs = crate::cli::build_bundle_refs(config_dir, active, &firing);
-    let (mut bundle_memory, bundle_host) = resolve_bundle_memory_host(config, &bundle_refs)?;
-    // With no bundle, no merge runs, so the entries of `capabilities.features` come from here.
-    if bundle_refs.is_empty() {
-        let own = config.capabilities.features.iter();
-        bundle_memory.extend(own.flat_map(|f| f.memory.clone()));
-    }
+    let (bundle_memory, bundle_host) = resolve_bundle_memory_host(config, &bundle_refs)?;
 
     let mut memory: Vec<crate::config::Memory> = top_memory
         .iter()
@@ -108,10 +99,7 @@ pub(crate) fn every_memory_entry(
         let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
         entries.extend(memory.map(|entry| (entry, host.clone())));
     }
-    let top = config
-        .features
-        .iter()
-        .flat_map(|f| f.memory.iter().cloned());
+    let top = config.own_memory().into_iter();
     entries.extend(top.map(|entry| (entry, any_host.clone())));
     entries
 }

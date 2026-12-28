@@ -72,8 +72,8 @@ fn a_bad_address_in_the_capabilities_table_is_refused() {
     assert!(!out.status.success(), "{stderr}");
 }
 
-/// Run `mcp-ls` on a config that has one active tag, no bundle, and `tail`.
-fn mcp_ls_with_no_bundle(tail: &str) -> String {
+/// Run `command` on a config that has one active tag, no bundle, and `tail`.
+fn run_with_no_bundle(command: &str, tail: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let user = std::env::var("USER").unwrap_or_else(|_| "unknown".into());
     fs::write(
@@ -87,7 +87,7 @@ fn mcp_ls_with_no_bundle(tail: &str) -> String {
     let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
     cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
         .current_dir(dir.path())
-        .args(["mcp-ls"])
+        .args(command.split(' '))
         .timeout(std::time::Duration::from_secs(60));
     let out = cmd.output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
@@ -97,7 +97,8 @@ fn mcp_ls_with_no_bundle(tail: &str) -> String {
 
 #[test]
 fn mcp_ls_knows_a_host_of_the_capabilities_table_with_no_bundle() {
-    let text = mcp_ls_with_no_bundle(
+    let text = run_with_no_bundle(
+        "mcp-ls",
         "capabilities:\n  host:\n    inner:\n      addr: inner.invalid\n\
          features:\n  memory:\n    - server_host: inner\n      port: 9092\n      when: [test]\n",
     );
@@ -106,10 +107,25 @@ fn mcp_ls_knows_a_host_of_the_capabilities_table_with_no_bundle() {
 
 #[test]
 fn mcp_ls_lists_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
-    let text = mcp_ls_with_no_bundle(
+    let text = run_with_no_bundle(
+        "mcp-ls",
         "capabilities:\n  host:\n    inner:\n      addr: inner.invalid\n  \
          features:\n    memory:\n      - server_host: inner\n        port: 9092\n        \
          when: [test]\n",
     );
     assert!(text.contains("icm (inner) (http client)"), "{text}");
+}
+
+#[test]
+fn doctor_checks_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
+    let text = run_with_no_bundle(
+        "doctor --all",
+        "capabilities:\n  host:\n    inner:\n      addr: inner.invalid\n  \
+         features:\n    memory:\n      - server_host: inner\n        port: 9092\n        \
+         when: [nobody]\n",
+    );
+    assert!(
+        text.contains("memory (server_host 'inner'): no scope emits"),
+        "{text}"
+    );
 }
