@@ -53,3 +53,21 @@ fn a_top_level_memory_entry_can_use_a_host_of_the_capabilities_table() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
 }
+
+#[test]
+fn a_bad_address_in_the_capabilities_table_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("config.yaml"),
+        "capabilities:\n  host:\n    inner:\n      addr: \"not a host!\"\n",
+    )
+    .unwrap();
+    let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
+    cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
+        .current_dir(dir.path())
+        .arg("export")
+        .timeout(std::time::Duration::from_secs(60));
+    let out = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+}
