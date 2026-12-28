@@ -930,6 +930,79 @@ test_2271_lockfile_tool_output_is_sanitized() {
   return 1
 }
 
+# cargo reads its config from the merged tree, and that config can name a program (#4660).
+test_4660_changed_tool_config_stops_the_conflict_path() {
+  local repo stubs out cargo_lock
+  repo=$(make_pin_drift_repo 1.0.1)
+  mkdir "$repo/.cargo"
+  printf '[build]\nrustc-wrapper = "./x"\n' >"$repo/.cargo/config.toml"
+  git -C "$repo" add .cargo
+  stubs=$(make_tool_stubs)
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$(resolve_block)" 2>&1 || true)
+  cargo_lock=$(<"$repo/Cargo.lock")
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"config differs from the target"* ]] &&
+    [[ "$cargo_lock" != regenerated-by-cargo ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
+# The existing merge branch can hold a manifest script that a source commit changed (#4660).
+test_4660_manifest_script_comes_from_the_trusted_ref() {
+  local repo stubs out block
+  repo=$(make_pin_drift_repo 1.0.2)
+  (
+    cd "$repo" || exit 1
+    git merge --abort
+    git branch trusted
+    printf 'raise SystemExit(0)\n' >scripts/forward_merge_manifest.py
+    git commit -q -am "changed on the merge branch"
+    git merge --no-commit --no-ff source >/dev/null 2>&1 || true
+  )
+  stubs=$(make_tool_stubs)
+  block=$(resolve_block)
+  block=${block/$'\nif auto_resolve_conflicts; then'/$'\nif auto_resolve_conflicts trusted; then'}
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$block" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"newer than target"* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
+test_4660_npm_refuses_a_git_dependency() {
+  local dir out
+  dir=$(mktemp -d "$HARNESS_SCRATCH/npm.XXXXXX")
+  mkdir "$dir/website"
+  printf '#!/usr/bin/env bash\necho "npm $*"\n' >"$dir/npm"
+  chmod +x "$dir/npm"
+  out=$(cd "$dir" && PATH="$dir:$PATH" bash -c "set -euo pipefail
+$(workflow_function update_npm_lock)
+update_npm_lock" 2>&1)
+  discard "$dir"
+  [[ "$out" == *"--allow-git=none"* ]] && return 0
+  printf '  out: %s\n' "$out" >&2
+  return 1
+}
+
+test_4660_failed_config_compare_names_no_difference() {
+  local repo stubs out block
+  repo=$(make_pin_drift_repo 1.0.1)
+  stubs=$(make_tool_stubs)
+  block=$(resolve_block)
+  block=${block/$'\nif auto_resolve_conflicts; then'/$'\ntool_config_matches() { return 2; }\nif auto_resolve_conflicts; then'}
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$block" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" != *"differs from the target"* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
 test_2166_target_without_manifest_script_bails() {
   run_drift 1.0.1 no-script
   discard "$DRIFT_REPO"
@@ -3020,6 +3093,17 @@ run_test "Issue #2166: a source pin newer than the target still bails" \
 run_test "Issue #2166: a failing lockfile tool bails and names the command" \
   test_2166_lockfile_tool_failure_bails_naming_command
 
+run_test "Issue #4660: a changed tool config stops the conflict path" \
+  test_4660_changed_tool_config_stops_the_conflict_path
+
+run_test "Issue #4660: the manifest script comes from the trusted ref" \
+  test_4660_manifest_script_comes_from_the_trusted_ref
+
+run_test "Issue #4660: npm refuses a git dependency" test_4660_npm_refuses_a_git_dependency
+
+run_test "Issue #4660: a failed config compare names no difference" \
+  test_4660_failed_config_compare_names_no_difference
+
 run_test "Issue #2166: a target without the manifest script bails instead of running the source's copy" \
   test_2166_target_without_manifest_script_bails
 
@@ -3573,6 +3657,8 @@ refresh_run() {
     PATH="$repo/bin:$PATH" bash -c "set -euo pipefail
 $(workflow_function regenerate_attribution)
 $(workflow_function tool_config_matches)
+$(workflow_function update_cargo_lock)
+$(workflow_function update_npm_lock)
 $(workflow_function refresh_stale_lockfiles)
 if ! refresh_stale_lockfiles $before trusted; then exit 1; fi" 2>&1
   )

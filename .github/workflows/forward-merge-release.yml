@@ -571,7 +571,7 @@ jobs:
           # apart: it would call a newer source pin "version-only" and drop it.
           # Rules: docs/design/issue-2166-forward-merge-drift.md
           #
-          # Runs the target's own copy (HEAD, before this merge) — never the
+          # Runs the target's own copy, from the ref in $2 — never the
           # source's or the merged tree's. This job holds the App token, so
           # it never runs a script from the merged tree or the source (#1532,
           # #2171, #2177). A target without the script has no rule to apply,
@@ -584,11 +584,11 @@ jobs:
           #       distinct from 1 so the caller names the real cause instead
           #       of claiming a change was found when none was ever checked
           manifest_keeps_target() {
-            local file="$1" base dir rc=0 missing=""
+            local file="$1" trusted="${2:-HEAD}" base dir rc=0 missing=""
             local file_display="${file//::/  }"
             base=$(git merge-base HEAD "$SOURCE_REF") || return 3
             dir=$(mktemp -d) || return 3
-            git show "HEAD:scripts/forward_merge_manifest.py" > "$dir/check.py" 2>/dev/null \
+            git show "$trusted:scripts/forward_merge_manifest.py" > "$dir/check.py" 2>/dev/null \
               || missing="the manifest-check script ($TARGET has no scripts/forward_merge_manifest.py yet)"
             [[ -n "$missing" ]] || git show "$base:$file" > "$dir/base.toml" 2>/dev/null \
               || missing="$file_display at the merge-base"
@@ -619,6 +619,21 @@ jobs:
             return "$rc"
           }
 
+          update_cargo_lock() {
+            if ! cargo update --workspace 2>&1 | sed -e 's/::/  /g'; then
+              echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
+              return 1
+            fi
+          }
+
+          update_npm_lock() {
+            if ! (cd website && npm install --package-lock-only --ignore-scripts --allow-git=none) 2>&1 \
+                | sed -e 's/::/  /g'; then
+              echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
+              return 1
+            fi
+          }
+
           # Rebuild the lockfiles from the target's copy and the merged manifests.
           # A hand merge of a lockfile is never right. A lockfile-only change on the
           # source is not carried over; the target keeps its own. `--ignore-scripts`
@@ -633,10 +648,7 @@ jobs:
                 echo "::error::Cargo.lock: git checkout --ours failed" >&2
                 return 1
               }
-              if ! cargo update --workspace 2>&1 | sed -e 's/::/  /g'; then
-                echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
-                return 1
-              fi
+              update_cargo_lock || return 1
               git add -- Cargo.lock || {
                 echo "::error::Cargo.lock: git add failed" >&2
                 return 1
@@ -648,11 +660,7 @@ jobs:
                 echo "::error::website/package-lock.json: git checkout --ours failed" >&2
                 return 1
               }
-              if ! (cd website && npm install --package-lock-only --ignore-scripts) 2>&1 \
-                  | sed -e 's/::/  /g'; then
-                echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
-                return 1
-              fi
+              update_npm_lock || return 1
               git add -- website/package-lock.json || {
                 echo "::error::website/package-lock.json: git add failed" >&2
                 return 1
@@ -704,10 +712,10 @@ jobs:
           }
 
           # cargo and npm read config from the tree, and that config can name a program to run.
-          # True when each such file in HEAD equals the copy of $1, the target ref.
+          # True when each such file in the work tree equals the copy of $1, the target ref.
           tool_config_matches() {
             local changed
-            changed="$(git diff --name-only "$1" HEAD -- .cargo rust-toolchain rust-toolchain.toml \
+            changed="$(git diff --name-only "$1" -- .cargo rust-toolchain rust-toolchain.toml \
               .npmrc website/.npmrc)" || {
               echo "::error::cannot compare the tool config with the target" >&2
               return 2
@@ -746,10 +754,7 @@ jobs:
                 && ! why="$(cargo metadata --locked --format-version 1 2>&1 >/dev/null)"; then
               why="${why//$'\n'/ }"
               echo "  Cargo.lock: the locked check failed, regenerating: ${why//::/  }"
-              if ! cargo update --workspace 2>&1 | sed -e 's/::/  /g'; then
-                echo "::error::Cargo.lock: 'cargo update --workspace' failed" >&2
-                return 1
-              fi
+              update_cargo_lock || return 1
               if ! cargo metadata --locked --format-version 1 2>&1 >/dev/null | sed -e 's/::/  /g'; then
                 echo "::error::Cargo.lock: the locked check still fails after the update" >&2
                 return 1
@@ -761,11 +766,7 @@ jobs:
               regenerate_attribution 1 "$trusted" || return 1
             fi
             if [[ "$npm_touched" -eq 1 ]]; then
-              if ! (cd website && npm install --package-lock-only --ignore-scripts) 2>&1 \
-                  | sed -e 's/::/  /g'; then
-                echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
-                return 1
-              fi
+              update_npm_lock || return 1
               git add -- website/package-lock.json || {
                 echo "::error::website/package-lock.json: git add failed" >&2
                 return 1
@@ -796,7 +797,10 @@ jobs:
           #     the source's side holds nothing else.
           #   * Cargo.lock and website/package-lock.json are regenerated once every
           #     other conflict is resolved, never merged by hand.
+          # $1 is the ref that holds the trusted tool config and scripts. The default is HEAD,
+          # which is the target during a trial merge.
           auto_resolve_conflicts() {
+            local trusted="${1:-HEAD}"
             local file conflicted_files remaining lock_cargo=0 lock_npm=0 lock_attrib=0 mkt_rc
             # Captured to a variable, with an explicit `|| { ...; return 1; }`
             # handler — not streamed via `< <(git diff ...)`, and not relying
@@ -856,7 +860,7 @@ jobs:
                   # this release and must be forward-merged and reconciled by
                   # a human, not auto-run blind.
                   local script_path="scripts/sync-changelog-doc.sh" target_script source_script tmp_script
-                  target_script=$(git show "HEAD:$script_path" 2>/dev/null) || {
+                  target_script=$(git show "$trusted:$script_path" 2>/dev/null) || {
                     echo "::error::$file: failed to read $TARGET's copy of $script_path" >&2
                     return 1
                   }
@@ -907,7 +911,7 @@ jobs:
                   # bare `manifest_keeps_target; mkt_rc=$?`) -- same set -e hazard noted
                   # elsewhere in this job: a bare command's exit status would kill the
                   # script under set -e before mkt_rc=$? ever ran.
-                  if manifest_keeps_target "$file"; then
+                  if manifest_keeps_target "$file" "$trusted"; then
                     mkt_rc=0
                   else
                     mkt_rc=$?
@@ -935,8 +939,16 @@ jobs:
                   ;;
               esac
             done <<< "$conflicted_files"
+            if [[ "$lock_cargo$lock_npm$lock_attrib" != 000 ]]; then
+              local config_rc=0
+              tool_config_matches "$trusted" || config_rc=$?
+              if [[ "$config_rc" -eq 1 ]]; then
+                echo "::error::the cargo or npm config differs from the target, so nothing is regenerated. A person must merge it" >&2
+              fi
+              [[ "$config_rc" -eq 0 ]] || return 1
+            fi
             regenerate_lockfiles "$lock_cargo" "$lock_npm" || return 1
-            regenerate_attribution "$lock_attrib" || return 1
+            regenerate_attribution "$lock_attrib" "$trusted" || return 1
             # Same explicit-handler reasoning as above: this re-check must
             # not silently read as "nothing left" just because `git diff`
             # failed — `set -e` can't catch that here either.
@@ -1126,7 +1138,7 @@ jobs:
                 break
               fi
               echo "Conflicts; attempting auto-resolution:"
-              if auto_resolve_conflicts; then
+              if auto_resolve_conflicts "origin/$TARGET"; then
                 git commit --no-edit
               else
                 if ! git merge --abort; then
@@ -1296,7 +1308,7 @@ jobs:
                     break
                   fi
                   echo "Conflicts merging $SOURCE_DESC into existing $MERGE_BRANCH; attempting auto-resolution:"
-                  if auto_resolve_conflicts; then
+                  if auto_resolve_conflicts "origin/$TARGET"; then
                     git commit --no-edit
                   else
                     if ! git merge --abort; then
