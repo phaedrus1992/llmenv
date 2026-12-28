@@ -2195,10 +2195,12 @@ post_materialize:
 | `timeout_secs` | no       | 1 to 300. The default is 30                                              |
 
 The program comes from `PATH`.
-In a bundle, a program path with a `/` is relative to the bundle folder.
+A program path with a `/` is relative to the folder of the file that declares it: the bundle folder, or the llmenv config folder.
+The command also runs in that folder, not in the folder of your shell.
 
 The commands run one at a time: first those of `config.yaml`, then those of the bundles in merge order.
-They run after each build of the folder, after llmenv wrote its files, so a command MUST be safe to run again.
+They run after each build of the folder, after llmenv wrote its files.
+Each `llmenv export` writes the folder, so each export runs the commands: a command MUST be safe to run again, and SHOULD be fast.
 The config folder variable of the engine, such as `CLAUDE_CONFIG_DIR`, names the folder.
 `LLMENV_ENGINE` and `LLMENV_PROJECT` are set too.
 Command output goes to stderr.
@@ -2209,6 +2211,8 @@ The folder keeps the files of llmenv, and the next build runs the commands again
 
 A command runs with your rights.
 A project `.llmenv.yaml` cannot set this list.
+Its tags and `enable_bundles` can turn on an entry or a bundle that you declare.
+Ctrl-C stops the running command with llmenv.
 
 ## Project markers
 

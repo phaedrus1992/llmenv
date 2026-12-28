@@ -98,6 +98,7 @@ url = { workspace = true }
 ipnet = { workspace = true }
 if-addrs = { workspace = true }
 rustix = { workspace = true }
+signal-hook = { version = "=0.4.7", default-features = false }
 tempfile = "=3.27.0"
 pulldown-cmark = { workspace = true }
 dialoguer = "=0.12.1"

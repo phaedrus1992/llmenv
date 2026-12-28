@@ -1526,8 +1526,6 @@ fn filter_manifest_capabilities(
     manifest: &mut MergedManifest,
     tags: &BTreeSet<String>,
 ) -> HashSet<String> {
-    let commands = &mut manifest.capabilities.post_materialize;
-    commands.retain(|e| tag_active(&e.when, tags));
     // Empty `when` means always active; a non-empty one must intersect the active tags.
     manifest
         .capabilities
@@ -1618,7 +1616,10 @@ fn booted_hash(
     cache_path: &Path,
 ) -> Option<String> {
     match previous {
-        Ok(manifest) => manifest.as_ref().map(|m| m.content_hash.clone()),
+        Ok(manifest) => manifest
+            .as_ref()
+            .map(|m| m.content_hash.clone())
+            .filter(|h| !h.is_empty()),
         Err(e) => {
             tracing::warn!(
                 "could not read cache manifest at {}: {e}",

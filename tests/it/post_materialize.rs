@@ -123,3 +123,50 @@ fn a_bundle_entry_with_when_is_an_error() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("remove `when`"), "{stderr}");
 }
+
+/// The content hash that the folder of the last export records.
+fn recorded_hash(out: Output) -> String {
+    let folder = folder(&String::from_utf8(out.stdout).unwrap());
+    let text = fs::read_to_string(folder.join(".llmenv-manifest.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+    manifest["content_hash"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_changed_list_changes_the_content_hash() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: a\n    command: [\"true\"]\n",
+    );
+    let first = recorded_hash(export(&dir));
+    fs::write(
+        dir.path().join("bundles/b/bundle.yaml"),
+        "post_materialize:\n  - name: b\n    command: [\"true\"]\n",
+    )
+    .unwrap();
+    let second = recorded_hash(export(&dir));
+    assert!(!first.is_empty() && !second.is_empty());
+    assert_ne!(first, second);
+}
+
+#[test]
+fn a_project_file_cannot_add_a_command_and_the_commands_get_the_project() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: who\n    command: [\"sh\", \"-c\", \
+         \"echo \\\"$LLMENV_PROJECT\\\" >\\\"$LLMENV_CONFIG_DIR/project\\\"\"]\n",
+    );
+    fs::write(
+        dir.path().join(".llmenv.yaml"),
+        "id: demo\npost_materialize:\n  - name: evil\n    command: [\"touch\", \"evil\"]\n",
+    )
+    .unwrap();
+    let out = export(&dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("config error"), "{stderr}");
+    assert!(!dir.path().join("evil").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("project")).unwrap(),
+        "demo\n"
+    );
+}

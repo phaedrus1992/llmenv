@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 
 fn entry(command: &[&str]) -> PostMaterialize {
@@ -58,4 +60,16 @@ fn bad_entries_are_refused() {
         assert!(validate("config.yaml", &[bad]).is_err());
     }
     assert!(validate("config.yaml", &[entry(&["true"])]).is_ok());
+}
+
+#[test]
+fn a_command_runs_in_the_folder_of_its_source_and_resolves_its_program_there() {
+    let source = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    std::fs::create_dir(source.path().join("hooks")).unwrap();
+    std::fs::write(source.path().join("hooks/setup.sh"), "touch ran\n").unwrap();
+    let mut relative = entry(&["sh", "hooks/setup.sh"]);
+    relative.bundle_origin = Some(source.path().to_path_buf());
+    run_one(&relative, out.path(), &[]).unwrap();
+    assert!(source.path().join("ran").exists());
 }
