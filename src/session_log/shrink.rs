@@ -13,7 +13,9 @@ pub(crate) fn to_max(content: String, max: usize) -> String {
         return content;
     }
     match serde_json::from_str::<Value>(&content) {
-        Ok(value @ (Value::Object(_) | Value::Array(_))) => shrink_json(&value, &content, max),
+        Ok(value @ (Value::Object(_) | Value::Array(_) | Value::String(_))) => {
+            shrink_json(&value, &content, max)
+        }
         _ => head(&content, max).to_string(),
     }
 }
@@ -28,26 +30,36 @@ fn head(text: &str, max: usize) -> &str {
 }
 
 fn shrink_json(value: &Value, content: &str, max: usize) -> String {
-    let mut limit = max / 2;
-    while limit >= MIN_STRING {
+    let cut = |limit: usize| {
         let mut smaller = value.clone();
         cut_strings(&mut smaller, limit);
-        let text = smaller.to_string();
-        if text.len() <= max {
-            return text;
-        }
-        limit /= 2;
+        smaller.to_string()
+    };
+    // With many fields, short strings do not make the record fit.
+    largest(MIN_STRING, max, max, cut).unwrap_or_else(|| {
+        let start = |length| json!({"truncated": true, "head": head(content, length)}).to_string();
+        largest(0, max, max, start).unwrap_or_else(|| head("{}", max).to_string())
+    })
+}
+
+/// The text that `make` gives for the largest length from `low` to `high` that has `max` bytes at
+/// most, or `None` when the text for `low` is longer.
+fn largest(low: usize, high: usize, max: usize, make: impl Fn(usize) -> String) -> Option<String> {
+    let mut best = make(low);
+    if best.len() > max {
+        return None;
     }
-    // Too many fields to fit, so the record keeps the start of the text in one string.
-    let mut length = max;
-    while length > 0 {
-        let text = json!({"truncated": true, "head": head(content, length)}).to_string();
+    let (mut low, mut high) = (low, high);
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        let text = make(middle);
         if text.len() <= max {
-            return text;
+            (low, best) = (middle, text);
+        } else {
+            high = middle - 1;
         }
-        length /= 2;
     }
-    head("{}", max).to_string()
+    Some(best)
 }
 
 fn cut_strings(value: &mut Value, limit: usize) {
@@ -74,6 +86,14 @@ mod tests {
         let cut: Value = serde_json::from_str(&to_max(content, 100)).unwrap();
         assert_eq!(cut["code"], 1);
         assert!(cut["stdout"].as_str().unwrap().ends_with(CUT_MARK));
+    }
+
+    #[test]
+    fn a_long_plain_string_result_stays_json_and_uses_the_limit() {
+        let content = Value::String("y".repeat(20_000)).to_string();
+        let cut = to_max(content, 16_384);
+        assert!(serde_json::from_str::<Value>(&cut).is_ok());
+        assert!((16_000..=16_384).contains(&cut.len()), "{}", cut.len());
     }
 
     #[test]

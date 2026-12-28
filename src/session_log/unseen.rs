@@ -6,13 +6,16 @@ use serde_json::{Map, Value};
 /// The tools whose result repeats the input of the call.
 const EDIT_TOOLS: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 /// The result fields of an edit tool that the input of the call holds, or that show the file.
-const EDIT_ECHO: [&str; 6] = [
+const EDIT_ECHO: [&str; 9] = [
     "content",
     "edits",
     "newString",
+    "new_source",
     "oldString",
     "originalFile",
+    "original_file",
     "structuredPatch",
+    "updated_file",
 ];
 const IMAGE: &str = "[image data]";
 
@@ -84,6 +87,17 @@ mod tests {
             strip("Read", &json!({"content": "c"})),
             json!({"content": "c"})
         );
+    }
+
+    #[test]
+    fn a_notebook_edit_result_drops_both_copies_of_the_notebook() {
+        let response = json!({
+            "cell_id": "c1",
+            "new_source": "s",
+            "original_file": "before",
+            "updated_file": "after",
+        });
+        assert_eq!(strip("NotebookEdit", &response), json!({"cell_id": "c1"}));
     }
 
     #[test]
