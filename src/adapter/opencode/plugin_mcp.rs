@@ -1,0 +1,140 @@
+//! The MCP servers of a plugin, in the form that opencode reads (#4758).
+//!
+//! A plugin declares them in `.mcp.json` or in `.claude-plugin/plugin.json`, in the Claude Code
+//! form. opencode needs a `type`, one `command` array, and `{env:NAME}` in place of `${NAME}`.
+
+use std::path::Path;
+
+use anyhow::Context as _;
+use serde_json::{Map, Value, json};
+
+const ROOT_REFERENCE: &str = "${CLAUDE_PLUGIN_ROOT}";
+
+/// The opencode `mcp` entries of the plugin in `payload`, by server name. A server that opencode
+/// cannot read is left out with a warning.
+///
+/// # Errors
+/// A declaration file exists but cannot be read or is not a JSON object of servers.
+pub(super) fn plugin_mcp_entries(
+    payload: &Path,
+    plugin: &str,
+) -> anyhow::Result<Map<String, Value>> {
+    let mut entries = Map::new();
+    for (name, server) in declared_servers(payload)? {
+        match translate(&server, &payload.to_string_lossy()) {
+            Ok(entry) => {
+                entries.insert(name, entry);
+            }
+            Err(reason) => eprintln!(
+                "warning: plugin '{plugin}': MCP server '{name}' is left out for opencode, \
+                 because {reason}. Fix: declare this server in `mcp:` of config.yaml."
+            ),
+        }
+    }
+    Ok(entries)
+}
+
+/// The servers of both declaration files. `plugin.json` wins for a name that both hold.
+fn declared_servers(payload: &Path) -> anyhow::Result<Map<String, Value>> {
+    let mut servers = Map::new();
+    if let Some(mut file) = read_object(&payload.join(".mcp.json"))? {
+        // The file holds the map itself, or holds it under `mcpServers`.
+        match file.remove("mcpServers") {
+            Some(Value::Object(inner)) => servers.extend(inner),
+            _ => servers.extend(file),
+        }
+    }
+    let manifest = read_object(&payload.join(".claude-plugin/plugin.json"))?;
+    match manifest.and_then(|mut m| m.remove("mcpServers")) {
+        Some(Value::Object(inner)) => servers.extend(inner),
+        // A path names a file of the same form as `.mcp.json`.
+        Some(Value::String(rel)) if !crate::paths::is_unsafe_join_target(&rel) => {
+            if let Some(mut file) = read_object(&payload.join(&rel))? {
+                match file.remove("mcpServers") {
+                    Some(Value::Object(inner)) => servers.extend(inner),
+                    _ => servers.extend(file),
+                }
+            }
+        }
+        Some(_) => anyhow::bail!("`mcpServers` of plugin.json is not a map or a path"),
+        None => {}
+    }
+    Ok(servers)
+}
+
+fn read_object(path: &Path) -> anyhow::Result<Option<Map<String, Value>>> {
+    let limit = crate::paths::bounded::MAX_ASSET_BYTES;
+    let Some(text) = llmenv_paths::read_text_bounded(path, limit)
+        .with_context(|| format!("cannot read {}", path.display()))?
+    else {
+        return Ok(None);
+    };
+    serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a JSON object", path.display()))
+        .map(Some)
+}
+
+/// One server in the opencode form, or the reason that there is none.
+fn translate(server: &Value, root: &str) -> Result<Value, String> {
+    if let Some(command) = server.get("command").and_then(Value::as_str) {
+        let mut argv = vec![expand(command, root)?];
+        match server.get("args") {
+            None => {}
+            Some(Value::Array(args)) => {
+                for arg in args {
+                    let arg = arg.as_str().ok_or("an entry of `args` is not a string")?;
+                    argv.push(expand(arg, root)?);
+                }
+            }
+            Some(_) => return Err("`args` is not a list".into()),
+        }
+        let environment = string_map(server, "env", root)?;
+        return Ok(json!({"type": "local", "command": argv, "environment": environment}));
+    }
+    let url = server
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or("it has no `command` and no `url`")?;
+    let headers = string_map(server, "headers", root)?;
+    Ok(json!({"type": "remote", "url": expand(url, root)?, "headers": headers}))
+}
+
+fn string_map(server: &Value, key: &str, root: &str) -> Result<Map<String, Value>, String> {
+    let Some(value) = server.get(key) else {
+        return Ok(Map::new());
+    };
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("`{key}` is not a map"))?;
+    map.iter()
+        .map(|(name, v)| {
+            let text = v
+                .as_str()
+                .ok_or_else(|| format!("`{key}.{name}` is not a string"))?;
+            Ok((name.clone(), Value::String(expand(text, root)?)))
+        })
+        .collect()
+}
+
+/// `text` with the plugin folder in place, and each `${NAME}` as `{env:NAME}`.
+fn expand(text: &str, root: &str) -> Result<String, String> {
+    let text = text.replace(ROOT_REFERENCE, root);
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some((before, after)) = rest.split_once("${") {
+        let (name, tail) = after.split_once('}').ok_or("a `${` reference has no end")?;
+        let plain = !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
+        if !plain {
+            return Err(format!("opencode has no form for `${{{name}}}`"));
+        }
+        out.push_str(before);
+        out.push_str(&format!("{{env:{name}}}"));
+        rest = tail;
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests;

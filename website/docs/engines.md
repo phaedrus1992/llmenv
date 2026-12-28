@@ -460,6 +460,11 @@ The llmenv plugin uses the opencode 2.0 plugin API, which opencode 1.x cannot lo
 `llmenv doctor` reports an installed opencode older than 2.0 as unsupported, with `opencode upgrade` as the fix.
 context-mode has no opencode 2.x plugin yet, so opencode gets its MCP server and its hooks, and not its native plugin.
 
+(changed in v3.16.0) opencode gets the MCP servers that a plugin declares in `.mcp.json` or in `.claude-plugin/plugin.json`.
+llmenv translates them to the opencode form, and writes `${NAME}` as `{env:NAME}`.
+A server that opencode cannot read is left out with a warning that names the plugin.
+A server of yours in `mcp:` wins over a plugin server of the same name.
+
 The plugin gives every hook the payload that Claude Code sends: a Claude Code tool name (`shell` arrives as `Bash`, `read` as `Read`), Claude Code argument keys (`path` arrives as `file_path`), the session id of the call, and the project folder as `cwd`.
 An MCP tool arrives as `mcp__<server>__<tool>`.
 A hook runs only for the tools that its `matcher` names.

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::SUPPORTED_HOOK_EVENTS;
-use super::plugin_parse::{parse_plugin_hooks, parse_plugin_mcp_entries};
+use super::plugin_mcp::plugin_mcp_entries;
+use super::plugin_parse::parse_plugin_hooks;
 use super::translate::{translate_agent_md, translate_command_md};
 use crate::config::{Hook, SkillSource};
 use crate::plugins::resolve::ResolvedPlugin;
@@ -83,11 +84,11 @@ fn warn_context_mode(plugin: &str) {
 /// A missing file gives no server. A file that cannot be read or parsed gives a warning, and the
 /// other plugins go on (#915).
 fn add_plugin_mcp(payload: &Path, plugin: &str, mcp: &mut BTreeMap<String, serde_json::Value>) {
-    match parse_plugin_mcp_entries(&payload.join("LLM_PROVIDER_MCP_JSON"), plugin) {
+    match plugin_mcp_entries(payload, plugin) {
         Ok(entries) => mcp.extend(entries),
         Err(e) => eprintln!(
-            "warning: {e} — skipping this plugin's MCP servers, other plugins \
-             are unaffected."
+            "warning: plugin '{plugin}': {e:#} — skipping this plugin's MCP servers, other \
+             plugins are unaffected."
         ),
     }
 }
