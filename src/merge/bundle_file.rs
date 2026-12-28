@@ -51,6 +51,7 @@ pub(super) const BUNDLE_YAML_KNOWN_KEYS: &[&str] = &[
     // exercising the documented claim.
     "model_providers",
     "default_models",
+    "post_materialize",
 ];
 
 /// Read an optional `bundle.yaml` capability fragment from a bundle directory.
@@ -101,6 +102,16 @@ pub(crate) fn read_bundle_yaml(
     for hook in &mut caps.hooks {
         hook.bundle_origin = Some(bundle_root.to_path_buf());
     }
+    for entry in &mut caps.post_materialize {
+        anyhow::ensure!(
+            entry.when.is_empty(),
+            "bundle '{name}': post_materialize '{}' has `when`. A bundle already has its tags, so \
+             remove `when`.",
+            entry.name
+        );
+        entry.bundle_origin = Some(bundle_root.to_path_buf());
+    }
+    crate::post_materialize::validate(&format!("bundle '{name}'"), &caps.post_materialize)?;
 
     let context = format!("bundle '{name}'");
     for key in caps.env.keys() {

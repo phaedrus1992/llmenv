@@ -37,6 +37,7 @@ pub mod panic_hook;
 pub(crate) mod path_lookup;
 pub mod paths;
 pub mod plugins;
+pub(crate) mod post_materialize;
 pub(crate) mod process;
 pub(crate) mod proxy_note;
 pub mod scope;

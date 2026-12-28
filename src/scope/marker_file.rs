@@ -109,6 +109,14 @@ pub(crate) fn discover_project(env: &Env) -> Option<ResolvedProject> {
                 .and_then(|n| n.to_str())
                 .unwrap_or("llmenv")
                 .to_string();
+            // A project file is not a trusted source of commands (#4502).
+            if pf.extra.contains_key("post_materialize") {
+                crate::agent_notice::record_logged(format!(
+                    "llmenv: config error: {} sets post_materialize, and llmenv does not run it. \
+                     Fix: move the list to config.yaml or to a bundle.",
+                    marker_path.display()
+                ));
+            }
             let id = pf.id.unwrap_or_else(|| basename.clone());
             let name = pf.name.unwrap_or_else(|| basename.clone());
             let unknown_fields: Vec<String> = pf
