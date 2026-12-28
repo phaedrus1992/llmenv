@@ -3,8 +3,8 @@
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -25,31 +25,56 @@ enum End {
 }
 
 /// The signals that stop llmenv. A command has its own process group, so they do not reach it.
-/// While it runs, llmenv records them and stops the group.
+/// While it runs, llmenv records the signal, stops the group, and then ends as the signal asks.
 struct Signals {
-    hit: Arc<AtomicBool>,
+    /// The number of the signal that arrived during a command, or 0.
+    hit: Arc<AtomicUsize>,
+    /// No command runs, so a signal has its default action.
     idle: Arc<AtomicBool>,
 }
 
+/// The handlers are registered one time for a process, because a second registration would run
+/// after the first and could not take the signal from it.
+static SIGNALS: OnceLock<Result<Signals, String>> = OnceLock::new();
+
 impl Signals {
-    fn watch() -> anyhow::Result<Self> {
-        let (hit, idle) = (Arc::default(), Arc::new(AtomicBool::new(false)));
+    fn register() -> std::io::Result<Self> {
+        let signals = Self {
+            hit: Arc::default(),
+            idle: Arc::default(),
+        };
         for signal in [SIGINT, SIGTERM, SIGHUP] {
-            // This handler runs first. It does the default action after the command ended.
-            signal_hook::flag::register_conditional_default(signal, Arc::clone(&idle))?;
-            signal_hook::flag::register(signal, Arc::clone(&hit))?;
+            signal_hook::flag::register_conditional_default(signal, Arc::clone(&signals.idle))?;
+            let number = usize::try_from(signal).unwrap_or_default();
+            signal_hook::flag::register_usize(signal, Arc::clone(&signals.hit), number)?;
         }
-        Ok(Self { hit, idle })
+        Ok(signals)
+    }
+
+    /// Record signals from now on, until [`Self::release`].
+    fn hold() -> anyhow::Result<&'static Self> {
+        let signals = SIGNALS
+            .get_or_init(|| Self::register().map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("cannot watch for signals: {e}"))?;
+        signals.hit.store(0, Ordering::SeqCst);
+        signals.idle.store(false, Ordering::SeqCst);
+        Ok(signals)
     }
 
     fn hit(&self) -> bool {
-        self.hit.load(Ordering::Relaxed)
+        self.hit.load(Ordering::SeqCst) != 0
     }
-}
 
-impl Drop for Signals {
-    fn drop(&mut self) {
-        self.idle.store(true, Ordering::Relaxed);
+    /// Give the signals their default action again. A signal that arrived ends llmenv here.
+    fn release(&self) {
+        self.idle.store(true, Ordering::SeqCst);
+        let signal = i32::try_from(self.hit.swap(0, Ordering::SeqCst)).unwrap_or_default();
+        if signal != 0
+            && let Err(e) = signal_hook::low_level::emulate_default_handler(signal)
+        {
+            tracing::error!("cannot stop for signal {signal}: {e}");
+        }
     }
 }
 
@@ -92,13 +117,16 @@ pub(super) fn run_one(
         .stderr(Stdio::from(output.try_clone()?));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let signals = Signals::watch().context("cannot watch for signals")?;
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("{context}: cannot start '{first}'"))?;
     let limit = entry.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
-    let end = wait(&mut child, Duration::from_secs(limit.into()), &signals)?;
+    let signals = Signals::hold()?;
+    let spawned = command
+        .spawn()
+        .with_context(|| format!("{context}: cannot start '{first}'"));
+    let ended =
+        spawned.and_then(|mut child| wait(&mut child, Duration::from_secs(limit.into()), signals));
     let tail = show_output(&mut output);
+    signals.release();
+    let end = ended?;
     match end {
         End::Exit(status) if status.success() => Ok(()),
         End::Exit(status) => anyhow::bail!("{context}: the command failed ({status})\n{tail}"),

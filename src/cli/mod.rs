@@ -1485,13 +1485,13 @@ fn materialize_from_manifest(
         previous_manifest,
         adapter_owned: &adapter_owned,
     })?;
-    crate::post_materialize::run_after_build(
+    let built = crate::post_materialize::Built {
         adapter,
-        manifest,
-        active,
-        &adapter_root,
-        &cache_path,
-    )?;
+        adapter_root: &adapter_root,
+        folder: &cache_path,
+        hash: &rendered.hash,
+    };
+    crate::post_materialize::run_after_build(&built, manifest, active)?;
 
     let env_vars = collect_env_vars(adapter, manifest, config, &adapter_root, &cache_path)?;
     Ok(Some((cache_path, env_vars)))
@@ -2206,6 +2206,8 @@ fn booted_content_hash() -> anyhow::Result<Option<String>> {
                 .ok()
                 .flatten()
                 .map(|m| m.content_hash)
+                // Empty while commands run, and after a failed one: no baseline.
+                .filter(|h| !h.is_empty())
         }))
 }
 

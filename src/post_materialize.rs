@@ -86,18 +86,31 @@ pub(crate) fn add_from_config(
     Ok(())
 }
 
-/// Run the commands of `manifest` for the folder that `adapter` wrote. The folder records its
+/// One engine config folder that llmenv wrote.
+pub(crate) struct Built<'a> {
+    pub(crate) adapter: &'a dyn AgentAdapter,
+    pub(crate) adapter_root: &'a Path,
+    pub(crate) folder: &'a Path,
+    /// The content hash of what llmenv wrote.
+    pub(crate) hash: &'a str,
+}
+
+/// Run the commands of `manifest` for the folder `built`. The folder records its
 /// content hash only after each command passed, so an interrupted run does not count as current.
 ///
 /// # Errors
 /// A command cannot start, fails, or passes its time limit.
 pub(crate) fn run_after_build(
-    adapter: &dyn AgentAdapter,
+    built: &Built<'_>,
     manifest: &MergedManifest,
     active: &ActiveScopes,
-    adapter_root: &Path,
-    folder: &Path,
 ) -> anyhow::Result<()> {
+    let Built {
+        adapter,
+        adapter_root,
+        folder,
+        hash,
+    } = *built;
     let engine = adapter.name().replace('-', "_");
     // `when` is read here, not before the content hash, so each hash covers the same list.
     let mut entries = manifest
@@ -118,12 +131,10 @@ pub(crate) fn run_after_build(
         .collect();
     env.push(("LLMENV_ENGINE".to_string(), engine.clone()));
     env.push(("LLMENV_PROJECT".to_string(), project(active)));
-    let hash = replace_hash(folder, String::new())?;
+    record_hash(folder, "")?;
     entries.try_for_each(|entry| run_one(entry, folder, &env))?;
-    if let Some(hash) = hash {
-        replace_hash(folder, hash)?;
-    }
-    Ok(())
+    // The hash of this build, not the one that was read: a second export can clear it meanwhile.
+    record_hash(folder, hash)
 }
 
 /// The id of the deepest active project scope, or an empty string.
@@ -138,14 +149,13 @@ fn project(active: &ActiveScopes) -> String {
         .unwrap_or_default()
 }
 
-/// Write `hash` into the cache manifest of `folder`, and return the hash that it replaced.
-fn replace_hash(folder: &Path, hash: String) -> anyhow::Result<Option<String>> {
+/// Write `hash` into the cache manifest of `folder`.
+fn record_hash(folder: &Path, hash: &str) -> anyhow::Result<()> {
     let Some(mut recorded) = CacheManifest::read(folder)? else {
-        return Ok(None);
+        return Ok(());
     };
-    let old = std::mem::replace(&mut recorded.content_hash, hash);
-    recorded.write(folder)?;
-    Ok(Some(old))
+    recorded.content_hash = hash.to_string();
+    recorded.write(folder)
 }
 
 #[cfg(test)]

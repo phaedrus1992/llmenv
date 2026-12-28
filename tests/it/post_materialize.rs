@@ -170,3 +170,44 @@ fn a_project_file_cannot_add_a_command_and_the_commands_get_the_project() {
         "demo\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_signal_in_a_later_command_stops_that_command_and_llmenv() {
+    use std::os::unix::process::ExitStatusExt as _;
+
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: first\n    command: [\"true\"]\n  - name: second\n    \
+         command: [\"sh\", \"-c\", \"kill -INT $PPID; sleep 2; touch \\\"$LLMENV_CONFIG_DIR/late\\\"\"]\n  \
+         - name: third\n    command: [\"sh\", \"-c\", \"touch \\\"$LLMENV_CONFIG_DIR/third\\\"\"]\n",
+    );
+    let out = export(&dir);
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(!dir.path().join("late").exists());
+    assert!(!dir.path().join("third").exists());
+}
+
+#[test]
+fn check_stale_reads_no_change_after_a_failed_command() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: x\n    command: [\"false\"]\n",
+    );
+    let folder = dir.path().join("booted");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join(".llmenv-manifest.json"),
+        r#"{"content_hash": "", "owned": []}"#,
+    )
+    .unwrap();
+    let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
+    cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
+        .env("CLAUDE_CONFIG_DIR", &folder)
+        .current_dir(dir.path())
+        .arg("check-stale");
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+    assert!(!text.contains("changed"), "{out:?}");
+}
