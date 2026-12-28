@@ -4,14 +4,17 @@
 //! adapters, and emit environment variables. The `run_export` entry point in
 //! `src/cli/mod.rs` handles CLI setup and delegates here.
 
+mod adapters;
+
 use super::env_vars::{validate_var_name, validate_var_value};
 use super::{
-    build_manifest, ensure_local_memory_proxy, firing_bundles, installed_adapters,
-    marker_disabled_bundle_names, warn_dead_config,
+    build_manifest, ensure_local_memory_proxy, firing_bundles, marker_disabled_bundle_names,
+    warn_dead_config,
 };
 use crate::config::{Bundle, Config};
 use crate::scope::ActiveScopes;
 use crate::scope::matcher::Env;
+use adapters::materialize_adapters;
 use anyhow::Context;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -69,7 +72,7 @@ pub(crate) fn run_export_core(
     // Merge + materialize the agent config directory for each installed adapter
     // and collect env vars. PATH-gating skips adapters whose binary is absent so
     // a machine without a given tool sees zero behavior change. (#502)
-    let cache_dir_root = PathBuf::from(crate::paths::expand_tilde(&config.cache.cache_dir)?);
+    let cache_dir_root = cache_root(&config)?;
 
     // Build the merged manifest once before the adapter loop — the manifest
     // is adapter-independent, so re-building it per adapter is wasted work (#708).
@@ -84,69 +87,52 @@ pub(crate) fn run_export_core(
         "warning:",
     );
 
-    let mut failed_adapters: Vec<&str> = Vec::new();
-    let mut any_adapter_eligible = false;
-    for adapter in installed_adapters(&config) {
-        any_adapter_eligible = true;
-
-        let result = match &shared_manifest {
-            Some((m, cache_root)) => {
-                let mut cloned = m.clone();
-                crate::cli::materialize_from_manifest(
-                    adapter.as_ref(),
-                    &mut cloned,
-                    cache_root,
-                    &use_active,
-                    &config,
-                    compress,
-                )
-            }
-            None => {
-                crate::throttle::store_active_throttle(None)?;
-                Ok(None)
-            }
-        };
-
-        match result {
-            Ok(Some((ref cache_path, ref extra_vars))) => {
-                tracing::debug!(
-                    adapter = adapter.name(),
-                    "materialized agent config at {}",
-                    cache_path.display()
-                );
-                for (k, v) in extra_vars {
-                    vars.insert(k.clone(), v.clone());
-                }
-                // Auth sync: detect in-session login changes and refresh the
-                // stable cache. Non-fatal — export must not fail on auth errors.
-                sync_adapter_auth(cache_path, &cache_dir_root.join(adapter.name()));
-            }
-            Ok(None) => {
-                tracing::debug!(
-                    adapter = adapter.name(),
-                    "no bundle content directories — skipping materialize"
-                );
-            }
-            // Non-fatal (#543): one adapter's materialize failure (e.g. Crush
-            // rejecting an unsupported hook event) must not take down every
-            // other adapter's env vars. A machine with `crush` on PATH but an
-            // incompatible bundle would otherwise lose Claude Code output too,
-            // breaking the PATH-gating promise that unrelated setups see zero
-            // change.
-            Err(e) => {
-                failed_adapters.push(adapter.name());
-                eprintln!(
-                    "warning: {} adapter materialization failed (skipping): {e:#}",
-                    adapter.name()
-                );
-            }
-        }
-    }
+    materialize_adapters(&config, &use_active, &shared_manifest, compress, &mut vars)?;
 
     let t_adapters = Instant::now();
 
-    report_adapter_outcome(vars.is_empty(), &failed_adapters, any_adapter_eligible)?;
+    add_active_vars(&mut vars, &use_active, &firing);
 
+    record_tag_memory(&mut vars, &config, &config_dir, &use_active, &firing);
+
+    let shared_tmp = add_temp_dir_var(&mut vars)?;
+
+    let bundle_list = firing
+        .iter()
+        .map(|b| b.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    print_exports(&vars, explain.then_some(bundle_list.as_str()))?;
+    unset_stale_vars(&vars, &shared_tmp, &cache_dir_root);
+
+    crate::export_trace::emit_phase_trace(
+        "export",
+        t0,
+        &[
+            ("config_load_us", Some(t_config)),
+            ("detect_env_us", Some(t_env)),
+            ("evaluate_active_us", Some(t_active)),
+            ("build_manifest_us", Some(t_manifest)),
+            ("materialize_adapters_us", Some(t_adapters)),
+            ("render_vars_us", Some(Instant::now())),
+        ],
+    );
+
+    Ok(())
+}
+
+fn cache_root(config: &Config) -> anyhow::Result<PathBuf> {
+    Ok(PathBuf::from(crate::paths::expand_tilde(
+        &config.cache.cache_dir,
+    )?))
+}
+
+/// The variables that name the active scopes, tags, bundles, and project.
+fn add_active_vars(
+    vars: &mut BTreeMap<String, String>,
+    use_active: &ActiveScopes,
+    firing: &[&Bundle],
+) {
     // Introspection env: comma-separated, deterministic order. Scopes get
     // a `<kind>:<id>` prefix so the kind is visible without re-running
     // `llmenv scope ls`. Tags come from a BTreeSet (already sorted); bundles
@@ -188,27 +174,39 @@ pub(crate) fn run_export_core(
             root.to_string_lossy().into_owned(),
         );
     }
+}
 
+/// The memory context of the tags and bundles, and the retention pass.
+fn record_tag_memory(
+    vars: &mut BTreeMap<String, String>,
+    config: &Config,
+    config_dir: &Path,
+    use_active: &ActiveScopes,
+    firing: &[&Bundle],
+) {
     // ICM context chunk: encode active tags/bundles for tag-scoped memory
     // retrieval across projects. Agents can store memory under keyword
     // "llmenv-tag:<tag>" and it will be retrieved in any scope with that tag.
     let bundles_for_icm = firing.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
-    let icm_chunk = crate::icm::generate_context_chunk(&use_active, &bundles_for_icm);
+    let icm_chunk = crate::icm::generate_context_chunk(use_active, &bundles_for_icm);
     vars.insert("LLMENV_ICM_CONTEXT".into(), icm_chunk);
 
     // Store tag/bundle mappings for SessionStart hook retrieval
-    if let Err(e) = crate::icm::store_tag_memory(&use_active, &bundles_for_icm) {
+    if let Err(e) = crate::icm::store_tag_memory(use_active, &bundles_for_icm) {
         tracing::warn!(
             "failed to store ICM tag memory, so bundle recall may miss this tag: {e}. Fix: check the ICM backend with `llmenv doctor`."
         );
     }
 
     // Auto-prune: TTL-based memory retention pass after materialization (#270)
-    crate::memory::auto_prune::auto_prune_if_enabled(&config, &config_dir, &use_active);
+    crate::memory::auto_prune::auto_prune_if_enabled(config, config_dir, use_active);
+}
 
+/// Add `LLMENV_TMPDIR`, and return the folder that it names when the folder is usable.
+fn add_temp_dir_var(vars: &mut BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
     // #4260: one folder for every engine. It does not depend on an installed engine.
     let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
-    crate::adapter::temp_dir::record_root(&mut vars);
+    crate::adapter::temp_dir::record_root(vars);
     // A folder problem must not cost the shell every other variable.
     match crate::adapter::temp_dir::create(&shared_tmp) {
         Ok(dir) => {
@@ -227,13 +225,11 @@ pub(crate) fn run_export_core(
             ));
         }
     }
+    Ok(shared_tmp)
+}
 
-    let bundle_list = firing
-        .iter()
-        .map(|b| b.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    print_exports(&vars, explain.then_some(bundle_list.as_str()))?;
+/// Print an `unset` line for each value that an earlier llmenv exported.
+fn unset_stale_vars(vars: &BTreeMap<String, String>, shared_tmp: &Path, cache_dir_root: &Path) {
     // #4260: unset the values that an earlier llmenv exported. A shell of an engine has them on
     // purpose, so it keeps them.
     let in_engine = [
@@ -248,28 +244,13 @@ pub(crate) fn run_export_core(
     } else {
         crate::adapter::temp_dir::stale_shell_vars(
             |name| std::env::var_os(name),
-            &shared_tmp,
-            &cache_dir_root,
+            shared_tmp,
+            cache_dir_root,
         )
     };
     for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
         println!("unset {name}");
     }
-
-    crate::export_trace::emit_phase_trace(
-        "export",
-        t0,
-        &[
-            ("config_load_us", Some(t_config)),
-            ("detect_env_us", Some(t_env)),
-            ("evaluate_active_us", Some(t_active)),
-            ("build_manifest_us", Some(t_manifest)),
-            ("materialize_adapters_us", Some(t_adapters)),
-            ("render_vars_us", Some(Instant::now())),
-        ],
-    );
-
-    Ok(())
 }
 
 /// The bundles that fire, and the scopes that the materialize step uses. With `--scope`, only that
