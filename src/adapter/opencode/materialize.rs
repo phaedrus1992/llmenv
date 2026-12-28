@@ -225,7 +225,7 @@ fn mcp_config(
     plugin_mcp: &BTreeMap<String, serde_json::Value>,
 ) -> anyhow::Result<Option<serde_json::Value>> {
     let native = manifest.capabilities.native_mcp.get("opencode");
-    if manifest.mcps.is_empty() && native.is_none() {
+    if manifest.mcps.is_empty() && plugin_mcp.is_empty() && native.is_none() {
         return Ok(None);
     }
     let mut servers = serde_json::Map::new();
@@ -373,3 +373,7 @@ fn write_bundle_files(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests;

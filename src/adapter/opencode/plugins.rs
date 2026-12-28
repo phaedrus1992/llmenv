@@ -69,13 +69,13 @@ pub(super) fn translate_plugins(
 }
 
 /// context-mode's native opencode plugin exports the 1.x shape, which opencode 2.0 refuses to
-/// load (#2840), so only its MCP server and its hooks go through the llmenv bridge.
+/// load (#2840), so llmenv translates its files and bridges its MCP server and hooks.
 fn warn_context_mode(plugin: &str) {
     if plugin == crate::config::CONTEXT_MODE_PLUGIN {
         eprintln!(
-            "warning: context-mode has no opencode 2.x plugin yet, so opencode gets its \
-             MCP server and hooks only. Fix: none needed; this changes when context-mode \
-             ships a 2.x build"
+            "warning: context-mode has no opencode 2.x plugin yet, so llmenv translates its \
+             files and bridges its MCP server and hooks. Fix: none needed; this changes when \
+             context-mode ships a 2.x build"
         );
     }
 }
@@ -174,6 +174,6 @@ pub(super) fn write_translated(out: &Path, rel: &Path, translated: &str) -> anyh
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    crate::paths::write_owner_only(&dest, translated.as_bytes())
-        .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", dest.display()))
+    crate::paths::write_owner_only(&dest, translated.as_bytes())?;
+    Ok(())
 }

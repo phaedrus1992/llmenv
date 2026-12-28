@@ -202,7 +202,7 @@ fn record_tag_memory(
     crate::memory::auto_prune::auto_prune_if_enabled(config, config_dir, use_active);
 }
 
-/// Add `LLMENV_TMPDIR`, and return the folder that it names when the folder is usable.
+/// Add `LLMENV_TMPDIR`, and return the shared folder path, usable or not.
 fn add_temp_dir_var(vars: &mut BTreeMap<String, String>) -> anyhow::Result<PathBuf> {
     // #4260: one folder for every engine. It does not depend on an installed engine.
     let shared_tmp = crate::adapter::temp_dir::shared_dir()?;
