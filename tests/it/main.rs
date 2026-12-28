@@ -49,6 +49,7 @@ mod plugin_config;
 mod plugin_sync_missing_path;
 mod plugin_sync_unselected;
 mod plugin_versions;
+mod post_materialize;
 mod readme_links;
 mod release_metadata;
 mod release_reflow_markdown;

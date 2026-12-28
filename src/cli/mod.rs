@@ -10,7 +10,9 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod checkpoint_arg;
+mod env_collect;
 use checkpoint_arg::{checked_checkpoint, read_job_payload};
+use env_collect::collect_env_vars;
 mod clean;
 mod config_keys;
 use config_keys::warn_unknown_config_keys;
@@ -1483,44 +1485,16 @@ fn materialize_from_manifest(
         previous_manifest,
         adapter_owned: &adapter_owned,
     })?;
+    crate::post_materialize::run_after_build(
+        adapter,
+        manifest,
+        active,
+        &adapter_root,
+        &cache_path,
+    )?;
 
     let env_vars = collect_env_vars(adapter, manifest, config, &adapter_root, &cache_path)?;
     Ok(Some((cache_path, env_vars)))
-}
-
-/// The env vars that the adapter wants exported: the adapter's own, the Claude Code version, the
-/// bundle `env` map, and the durable state folders of Claude Code.
-fn collect_env_vars(
-    adapter: &dyn AgentAdapter,
-    manifest: &MergedManifest,
-    config: &Config,
-    adapter_root: &Path,
-    cache_path: &Path,
-) -> anyhow::Result<Vec<(String, String)>> {
-    // The state dir is a stable sibling of the hashed config dir, so the adapter can set
-    // per-hash temp vars (#630) and durable plugin/env-var relocation vars (#632 / #175 / #490).
-    let state_dir = crate::materialize::state::state_dir(adapter_root);
-    let mut env_vars = adapter.env_vars(cache_path, &state_dir)?;
-    // Claude Code does not export its version to the hooks, so llmenv passes it (#2898).
-    if adapter.name() == "claude-code" {
-        env_vars.extend(crate::adapter::claude_code::version::env_vars());
-    }
-    // A later contributor overrides an earlier one (enforced by merge_capabilities precedence).
-    for (key, value) in &manifest.capabilities.env {
-        env_vars.push((key.clone(), value.clone()));
-    }
-    if adapter.name() == ClaudeCodeAdapter.name() {
-        env_vars.extend(claude_state_env(
-            config,
-            adapter_root,
-            &state_dir,
-            cache_path,
-        )?);
-    }
-    // Defense-in-depth (#67): validate var names at the source, not only at the final emission
-    // loop, so no path can smuggle a name that breaks the `export NAME=...` shell contract.
-    reject_invalid_var_names(&env_vars)?;
-    Ok(env_vars)
 }
 
 /// The durable state env vars of Claude Code, which are emitted for that engine only: emitting
@@ -1552,6 +1526,8 @@ fn filter_manifest_capabilities(
     manifest: &mut MergedManifest,
     tags: &BTreeSet<String>,
 ) -> HashSet<String> {
+    let commands = &mut manifest.capabilities.post_materialize;
+    commands.retain(|e| tag_active(&e.when, tags));
     // Empty `when` means always active; a non-empty one must intersect the active tags.
     manifest
         .capabilities
@@ -1919,6 +1895,7 @@ fn manifest_from_refs(
 ) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
         crate::merge::merge(&config.capabilities, &config.native, refs)?;
+    crate::post_materialize::add_from_config(config, &mut manifest)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
         .capabilities

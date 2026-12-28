@@ -22,8 +22,10 @@ use crate::config::{
 use crate::merge::precedence::{highest_precedence, merge_native_feature, resolve_per_key};
 use crate::util::dedup;
 
+mod expand;
 mod permission_scalars;
 mod preset_rules;
+use expand::expand_codebase_memory;
 use permission_scalars::merge_permission_scalars;
 use preset_rules::{safe_readonly_allow_rules_for, safe_readonly_deny_rules_for};
 
@@ -34,16 +36,6 @@ pub struct CapabilityContributor {
     pub name: String,
     pub precedence: u8,
     pub capabilities: Capabilities,
-}
-
-/// Expand a leading `~` in a `codebase_memory` `index_path` once, at merge time.
-///
-/// A raw `~` reaches the indexer and the server as a relative directory name,
-/// so every consumer needs the expanded form (#2651).
-fn expand_codebase_memory(cm: &CodebaseMemory) -> anyhow::Result<CodebaseMemory> {
-    let mut out = cm.clone();
-    out.expand_index_path()?;
-    Ok(out)
 }
 
 /// Merge capability fragments from all contributors by value shape.
@@ -63,6 +55,7 @@ pub fn merge_capabilities(contributors: &[CapabilityContributor]) -> anyhow::Res
     let mut skills = Vec::new();
     let mut output_styles = Vec::new();
     let mut model_providers = Vec::new();
+    let mut post_materialize = Vec::new();
     let mut allow = Vec::new();
     let mut ask = Vec::new();
     let mut deny = Vec::new();
@@ -81,6 +74,7 @@ pub fn merge_capabilities(contributors: &[CapabilityContributor]) -> anyhow::Res
         skills.extend(caps.skills.iter().cloned());
         output_styles.extend(caps.output_styles.iter().cloned());
         model_providers.extend(caps.model_providers.iter().cloned());
+        post_materialize.extend(caps.post_materialize.iter().cloned());
         allow.extend(caps.permissions.allow.iter().cloned());
         ask.extend(caps.permissions.ask.iter().cloned());
         deny.extend(caps.permissions.deny.iter().cloned());
@@ -230,6 +224,7 @@ pub fn merge_capabilities(contributors: &[CapabilityContributor]) -> anyhow::Res
         features,
         host,
         model_providers,
+        post_materialize: crate::post_materialize::config_first(post_materialize),
         default_models,
     })
 }

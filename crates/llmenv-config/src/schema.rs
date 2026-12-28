@@ -1,6 +1,9 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 mod cache;
+mod features_empty;
+mod post_materialize;
+pub use post_materialize::PostMaterialize;
 mod hooks;
 mod memory_defaults;
 mod permissions;
@@ -203,6 +206,10 @@ pub struct Config {
     /// Status line widget configuration (`statusline:` section).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statusline: Option<StatuslineConfig>,
+    /// Commands that run after llmenv writes an engine config folder, before the commands of the
+    /// bundles (#4502).
+    #[serde(default)]
+    pub post_materialize: Vec<PostMaterialize>,
 }
 
 /// Per-sink log level for session-log events. Each level includes all events
@@ -576,6 +583,9 @@ pub struct Capabilities {
     /// tag-intersected like a list — there is only one default per role.
     #[serde(default)]
     pub default_models: std::collections::BTreeMap<String, ModelRef>,
+    /// Commands that run after llmenv writes an engine config folder (#4502).
+    #[serde(default)]
+    pub post_materialize: Vec<PostMaterialize>,
 }
 
 /// Effort settings for one model (#2144). Values are validated in `validate.rs`.
@@ -616,26 +626,7 @@ impl Capabilities {
             && self.host.is_empty()
             && self.model_providers.is_empty()
             && self.default_models.is_empty()
-    }
-}
-
-impl Features {
-    /// True when no feature flag is set — the single source of truth for
-    /// which fields count, shared by `Capabilities::is_empty()` and
-    /// `merge_capabilities`'s features-gate so the two can't drift out of
-    /// sync (#1025 — this bug class had already bitten three times:
-    /// `throttle`, `task_tracker`, `codebase_memory`).
-    pub fn is_empty(&self) -> bool {
-        self.memory.is_empty()
-            && self.throttle.is_empty()
-            && self.codebase_memory.is_empty()
-            && self.read_once.is_none()
-            && self.repeat_detect.is_none()
-            && self.slippage.is_none()
-            && self.context_mode.is_none()
-            && self.upgrade.is_none()
-            && self.task_tracker.is_none()
-            && self.cd_guard.is_none()
+            && self.post_materialize.is_empty()
     }
 }
 

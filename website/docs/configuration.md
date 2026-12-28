@@ -2170,6 +2170,46 @@ skill name, or a skill projected from an installed plugin is rejected at
 materialize time, instead of silently overwriting or being shadowed by that
 skill.
 
+## `post_materialize:`
+
+(added in v3.16.0)
+
+Commands that llmenv runs after it writes an engine config folder, so a tool can add its own hooks or settings.
+Put the list in `config.yaml` or in a `bundle.yaml`.
+
+```yaml
+post_materialize:
+  - name: herdr
+    when: [user-ranger]
+    engines: [claude_code]
+    command: ["herdr", "integration", "install", "claude"]
+    timeout_secs: 30
+```
+
+| Field          | Required | Notes                                                                    |
+|----------------|----------|--------------------------------------------------------------------------|
+| `name`         | yes      | The name that errors show                                                |
+| `command`      | yes      | The program and its arguments. No shell reads them                       |
+| `when`         | no       | Tags, in `config.yaml` only. A bundle entry already has the bundle tags  |
+| `engines`      | no       | `claude_code`, `crush`, or `opencode`. Empty means every engine          |
+| `timeout_secs` | no       | 1 to 300. The default is 30                                              |
+
+The program comes from `PATH`.
+In a bundle, a program path with a `/` is relative to the bundle folder.
+
+The commands run one at a time: first those of `config.yaml`, then those of the bundles in merge order.
+They run after each build of the folder, after llmenv wrote its files, so a command MUST be safe to run again.
+The config folder variable of the engine, such as `CLAUDE_CONFIG_DIR`, names the folder.
+`LLMENV_ENGINE` and `LLMENV_PROJECT` are set too.
+Command output goes to stderr.
+
+A command that fails, is missing, or passes its time limit stops the build of that engine.
+The error names the command, the folder, the exit status, and the last 20 lines of output.
+The folder keeps the files of llmenv, and the next build runs the commands again.
+
+A command runs with your rights.
+A project `.llmenv.yaml` cannot set this list.
+
 ## Project markers
 
 Per-project configuration lives in a `.llmenv.yaml` file at the project root —

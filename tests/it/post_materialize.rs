@@ -1,0 +1,125 @@
+//! `post_materialize` commands run from the CLI (#4502).
+#![expect(clippy::unwrap_used, reason = "test scaffolding")]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use tempfile::TempDir;
+
+fn script(path: &Path, body: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// One bundle and one stub engine. `top` is added to config.yaml, and `bundle` to bundle.yaml.
+fn setup(top: &str, bundle: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let user = std::env::var("USER").unwrap_or_else(|_| "unknown".into());
+    let config = format!(
+        "scope:\n  user:\n    - id: me\n      match:\n        user: {user}\n      tags: [test]\n\
+         tag:\n  test: \"\"\nbundle:\n  - name: b\n    when: [test]\n\
+         cache:\n  cache_dir: \"{}\"\nadapter:\n  engine: claude-code\n{top}",
+        dir.path().join("cache").display()
+    );
+    fs::write(dir.path().join("config.yaml"), config).unwrap();
+    let bundle_dir = dir.path().join("bundles/b");
+    fs::create_dir_all(&bundle_dir).unwrap();
+    fs::write(bundle_dir.join("AGENTS.md"), "rules\n").unwrap();
+    fs::write(bundle_dir.join("bundle.yaml"), bundle).unwrap();
+    script(&dir.path().join("bin/claude"), "exit 0");
+    dir
+}
+
+fn export(dir: &TempDir) -> Output {
+    let path = format!("{}:/usr/bin:/bin", dir.path().join("bin").display());
+    let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
+    cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
+        .env("PATH", path)
+        .current_dir(dir.path())
+        .arg("export")
+        .timeout(std::time::Duration::from_secs(60));
+    cmd.output().unwrap()
+}
+
+fn folder(stdout: &str) -> PathBuf {
+    let line = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("export CLAUDE_CONFIG_DIR="))
+        .unwrap();
+    PathBuf::from(line.trim_matches('\''))
+}
+
+#[test]
+fn the_commands_run_in_order_in_the_folder_and_keep_stdout_clean() {
+    let dir = setup(
+        "post_materialize:\n  - name: first\n    when: [test]\n    command: [\"sh\", \"-c\", \
+         \"echo \\\"config $LLMENV_ENGINE\\\" >>\\\"$CLAUDE_CONFIG_DIR/order\\\"; echo NOISE\"]\n\
+         \x20 - name: off\n    when: [other]\n    command: [\"false\"]\n",
+        "post_materialize:\n  - name: second\n    command: [\"./add.sh\"]\n",
+    );
+    script(
+        &dir.path().join("bundles/b/add.sh"),
+        "echo bundle >>\"$CLAUDE_CONFIG_DIR/order\"",
+    );
+    let out = export(&dir);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(!stdout.contains("NOISE"), "{stdout}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("NOISE"));
+    let order = fs::read_to_string(folder(&stdout).join("order")).unwrap();
+    assert_eq!(order, "config claude_code\nbundle\n");
+}
+
+#[test]
+fn a_failed_command_is_named_and_the_next_export_runs_it_again() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: broken\n    command: [\"sh\", \"-c\", \
+         \"echo run >>\\\"$LLMENV_CONFIG_DIR/runs\\\"; echo cause; exit 3\"]\n",
+    );
+    for _ in 0..2 {
+        let out = export(&dir);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("post_materialize 'broken'"), "{stderr}");
+        assert!(stderr.contains("cause"), "{stderr}");
+    }
+    let runs = fs::read_to_string(dir.path().join("runs")).unwrap();
+    assert_eq!(runs.lines().count(), 2);
+}
+
+#[test]
+fn a_setting_that_a_command_adds_is_there_one_time_after_two_builds() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: add\n    command: [\"./add.sh\"]\n",
+    );
+    // The command adds its key only when the key is not there, as an installer does.
+    script(
+        &dir.path().join("bundles/b/add.sh"),
+        "f=\"$CLAUDE_CONFIG_DIR/settings.json\"\n\
+         grep -q mine-hook \"$f\" || \
+         sed -i.bak '1s/^{/{\"mineHook\":\"mine-hook\",/' \"$f\"",
+    );
+    export(&dir);
+    let out = export(&dir);
+    let path = folder(&String::from_utf8(out.stdout).unwrap()).join("settings.json");
+    let settings = fs::read_to_string(path).unwrap();
+    assert_eq!(settings.matches("mine-hook").count(), 1, "{settings}");
+}
+
+#[test]
+fn a_bundle_entry_with_when_is_an_error() {
+    let dir = setup(
+        "",
+        "post_materialize:\n  - name: x\n    when: [test]\n    command: [\"true\"]\n",
+    );
+    let out = export(&dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("remove `when`"), "{stderr}");
+}
