@@ -3214,14 +3214,7 @@ fn all_consumed_tags(config: &Config) -> HashSet<String> {
         .iter()
         .flat_map(|b| b.when.iter().cloned())
         .chain(config.mcp.iter().flat_map(|m| m.when.iter().cloned()))
-        .chain(
-            config
-                .features
-                .as_ref()
-                .iter()
-                .flat_map(|f| f.memory.iter())
-                .flat_map(|m| m.when.iter().cloned()),
-        )
+        .chain(config.own_memory().into_iter().flat_map(|m| m.when))
         .collect()
 }
 
@@ -3366,11 +3359,7 @@ fn export_local_memory_entry(
                  entries can start the local mcp-proxy: {e:#}. Fix or remove the failing \
                  bundle.yaml, then run `llmenv doctor`."
             );
-            config
-                .features
-                .as_ref()
-                .map(|f| f.memory.clone())
-                .unwrap_or_default()
+            config.own_memory()
         }
     };
     find_local_memory_entry(&memory, active).cloned()
@@ -5245,6 +5234,15 @@ mod tests {
         let mem = export_local_memory_entry(&config, root.path(), &active_as_server())
             .expect("top-level entry still starts");
         assert_eq!(mem.port, 7878);
+    }
+
+    #[test]
+    fn export_uses_a_capabilities_memory_entry_when_a_bundle_cannot_be_read() {
+        let (root, mut config) = bundle_memory_server_fixture(Some("features: ["));
+        let yaml = "features:\n  memory:\n    - {server_host: srv, port: 7878, when: [mem]}\n";
+        config.capabilities = serde_yaml::from_str(yaml).unwrap();
+        let mem = export_local_memory_entry(&config, root.path(), &active_as_server());
+        assert_eq!(mem.map(|m| m.port), Some(7878));
     }
 
     #[test]

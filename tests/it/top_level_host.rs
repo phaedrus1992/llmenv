@@ -125,7 +125,19 @@ fn doctor_checks_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
          when: [nobody]\n",
     );
     assert!(
-        text.contains("memory (server_host 'inner'): no scope emits"),
+        text.contains("orphan memory (server_host 'inner'): no scope emits"),
         "{text}"
     );
+    assert!(!text.contains("bundle memory"), "{text}");
+}
+
+#[test]
+fn doctor_counts_the_tag_of_a_capabilities_memory_entry_as_used() {
+    let text = run_with_no_bundle(
+        "doctor --all",
+        "capabilities:\n  host:\n    inner:\n      addr: inner.invalid\n  \
+         features:\n    memory:\n      - server_host: inner\n        port: 9092\n        \
+         when: [test]\n",
+    );
+    assert!(!text.contains("orphan tag test"), "{text}");
 }

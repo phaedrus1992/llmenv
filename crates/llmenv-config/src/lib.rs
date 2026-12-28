@@ -97,11 +97,14 @@ impl Config {
         let s = read_config_text(path)?;
         let mut cfg: Self = serde_yaml::from_str(&s)
             .with_context(|| format!("failed to parse config file: {}", path.display()))?;
-        if let Some(features) = cfg.features.as_mut() {
-            for cm in &mut features.codebase_memory {
-                cm.expand_index_path()
-                    .with_context(|| format!("config file: {}", path.display()))?;
-            }
+        let tables = [cfg.features.as_mut(), cfg.capabilities.features.as_mut()];
+        for cm in tables
+            .into_iter()
+            .flatten()
+            .flat_map(|f| &mut f.codebase_memory)
+        {
+            cm.expand_index_path()
+                .with_context(|| format!("config file: {}", path.display()))?;
         }
         cfg.validate()
             .with_context(|| format!("config validation failed: {}", path.display()))?;
@@ -298,6 +301,17 @@ mod tests {
             index_path.ends_with("/cache/cbm"),
             "suffix kept: {index_path}"
         );
+    }
+
+    #[test]
+    fn load_expands_tilde_in_an_index_path_of_the_capabilities_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.yaml");
+        let yaml = "capabilities:\n  features:\n    codebase_memory:\n      - when: [proj]\n        \
+                    index_path: ~/cache/cbm\n";
+        std::fs::write(&p, yaml).unwrap();
+        let entry = Config::load(&p).unwrap().own_codebase_memory().remove(0);
+        assert!(!entry.index_path.unwrap().starts_with('~'));
     }
 
     // macOS (APFS/HFS+) rejects invalid-UTF-8 filenames at the syscall level, so this

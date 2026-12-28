@@ -1227,30 +1227,29 @@ pub(super) fn run_doctor(
             merged_host_for_doctor.insert(k.clone(), v.clone());
         }
 
-        // Check top-level memory entries
-        if let Some(features) = &config.features {
-            for mem in &features.memory {
-                let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
-                if !has_emitted_tag {
-                    eprintln!(
-                        "{warn} orphan memory (server_host '{}'): no scope emits its tags",
-                        mem.server_host
-                    );
-                    orphan_count += 1;
-                }
-                if !merged_host_for_doctor.contains_key(&mem.server_host) {
-                    eprintln!(
-                        "{warn} memory: server_host '{}' has no entry in the host: table",
-                        mem.server_host
-                    );
-                    orphan_count += 1;
-                }
+        // Check the memory entries of config.yaml
+        let own_memory = config.own_memory();
+        for mem in &own_memory {
+            let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
+            if !has_emitted_tag {
+                eprintln!(
+                    "{warn} orphan memory (server_host '{}'): no scope emits its tags",
+                    mem.server_host
+                );
+                orphan_count += 1;
+            }
+            if !merged_host_for_doctor.contains_key(&mem.server_host) {
+                eprintln!(
+                    "{warn} memory: server_host '{}' has no entry in the host: table",
+                    mem.server_host
+                );
+                orphan_count += 1;
             }
         }
 
         // Check bundle-contributed memory entries
         if let Some(features) = &doctor_bundle_caps.features {
-            for mem in &features.memory {
+            for mem in features.memory.iter().filter(|m| !own_memory.contains(m)) {
                 let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
                 if !has_emitted_tag {
                     eprintln!(
