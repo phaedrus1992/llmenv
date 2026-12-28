@@ -629,7 +629,7 @@ jobs:
           update_npm_lock() {
             if ! (cd website && npm install --package-lock-only --ignore-scripts --allow-git=none) 2>&1 \
                 | sed -e 's/::/  /g'; then
-              echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
+              echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts --allow-git=none' failed" >&2
               return 1
             fi
           }
@@ -712,11 +712,12 @@ jobs:
           }
 
           # cargo and npm read config from the tree, and that config can name a program to run.
+          # Neither reads .cargo/mutants.toml.
           # True when each such file in the work tree equals the copy of $1, the target ref.
           tool_config_matches() {
             local changed
             changed="$(git diff --name-only "$1" -- .cargo rust-toolchain rust-toolchain.toml \
-              .npmrc website/.npmrc)" || {
+              .npmrc website/.npmrc ':(exclude).cargo/mutants.toml')" || {
               echo "::error::cannot compare the tool config with the target" >&2
               return 2
             }
@@ -853,8 +854,8 @@ jobs:
                   # conflicted (only changelog.md is), so a source-branch
                   # commit that edits the script would merge in silently and
                   # then execute here with GH_TOKEN in env.
-                  # Diff the source's copy against the target's own (HEAD,
-                  # i.e. before this merge) instead: identical means it's
+                  # Diff the source's copy against the target's own (the trusted
+                  # ref) instead: identical means it's
                   # safe to run the target's already-reviewed copy; any
                   # difference means the script's logic changed as part of
                   # this release and must be forward-merged and reconciled by

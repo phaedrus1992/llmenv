@@ -949,6 +949,22 @@ test_4660_changed_tool_config_stops_the_conflict_path() {
   return 1
 }
 
+test_4785_mutants_config_does_not_stop_the_conflict_path() {
+  local repo stubs out
+  repo=$(make_pin_drift_repo 1.0.1)
+  mkdir "$repo/.cargo"
+  printf 'timeout_multiplier = 2\n' >"$repo/.cargo/mutants.toml"
+  git -C "$repo" add .cargo
+  stubs=$(make_tool_stubs)
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$(resolve_block)" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *RESOLVED* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
 # The existing merge branch can hold a manifest script that a source commit changed (#4660).
 test_4660_manifest_script_comes_from_the_trusted_ref() {
   local repo stubs out block
@@ -3098,6 +3114,9 @@ run_test "Issue #4660: a changed tool config stops the conflict path" \
 
 run_test "Issue #4660: the manifest script comes from the trusted ref" \
   test_4660_manifest_script_comes_from_the_trusted_ref
+
+run_test "Issue #4785: a changed mutants.toml does not stop the conflict path" \
+  test_4785_mutants_config_does_not_stop_the_conflict_path
 
 run_test "Issue #4660: npm refuses a git dependency" test_4660_npm_refuses_a_git_dependency
 
