@@ -51,7 +51,7 @@ pub(crate) fn merged_memory<'a>(
 
     // Merged host: bundle contributions first, top-level overwrites (same as build_manifest).
     let mut host = bundle_host;
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         host.insert(k.clone(), v.clone());
     }
     Ok(MergedMemory {
@@ -397,5 +397,17 @@ mod tests {
         let entries = every_memory_entry(&config, dir.path(), &active);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].1.contains_key("inner"));
+    }
+
+    #[test]
+    fn the_hook_merge_knows_a_host_of_the_capabilities_table_with_no_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str("host:\n  inner:\n    addr: 10.0.0.9\n").unwrap(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let merged = merged_memory(&config, dir.path(), &active).unwrap();
+        assert!(merged.host.contains_key("inner"));
     }
 }

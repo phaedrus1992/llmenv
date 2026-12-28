@@ -168,8 +168,12 @@ fn collect_mcps(
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    let top_level =
-        crate::mcp::resolve::resolve_mcps(&config.mcp, memory, &config.host, active_tags);
+    let top_level = crate::mcp::resolve::resolve_mcps(
+        &config.mcp,
+        memory,
+        &config.top_capabilities().host,
+        active_tags,
+    );
     let bundle = crate::mcp::resolve::resolve_bundle_mcps(bundle_mcp, active_tags);
     let codebase_memory_entries: &[_] = config
         .features

@@ -1223,7 +1223,7 @@ pub(super) fn run_doctor(
         }
 
         let mut merged_host_for_doctor = doctor_bundle_caps.host.clone();
-        for (k, v) in &config.host {
+        for (k, v) in &config.top_capabilities().host {
             merged_host_for_doctor.insert(k.clone(), v.clone());
         }
 

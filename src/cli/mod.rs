@@ -1929,7 +1929,7 @@ fn resolve_manifest_mcps(
 
     // Bundle host contributions first; a top-level entry wins on collision.
     let mut all_host = manifest.capabilities.host.clone();
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         all_host.insert(k.clone(), v.clone());
     }
 

@@ -71,3 +71,29 @@ fn a_bad_address_in_the_capabilities_table_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
 }
+
+/// With no bundle that fires, `mcp-ls` still knows a host of `capabilities.host`.
+#[test]
+fn mcp_ls_knows_a_host_of_the_capabilities_table_with_no_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = std::env::var("USER").unwrap_or_else(|_| "unknown".into());
+    fs::write(
+        dir.path().join("config.yaml"),
+        format!(
+            "scope:\n  user:\n    - id: me\n      match:\n        user: {user}\n      \
+             tags: [test]\ntag:\n  test: \"\"\ncapabilities:\n  host:\n    inner:\n      \
+             addr: inner.invalid\nfeatures:\n  memory:\n    - server_host: inner\n      \
+             port: 9092\n      when: [test]\n"
+        ),
+    )
+    .unwrap();
+    let mut cmd = crate::support::isolated_llmenv_cmd(dir.path());
+    cmd.env("LLMENV_CONFIG", dir.path().join("config.yaml"))
+        .current_dir(dir.path())
+        .args(["mcp-ls"])
+        .timeout(std::time::Duration::from_secs(60));
+    let out = cmd.output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("icm (inner) (http client)"), "{text}");
+}
