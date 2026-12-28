@@ -172,7 +172,7 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
     let firing: Vec<&Bundle> = super::firing_bundles(&config.bundle, &active, None);
     let bundle_refs = super::build_bundle_refs(config_dir, &active, &firing);
     let bundle_caps = if !bundle_refs.is_empty() {
-        crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)
+        crate::merge::merge(&config.top_capabilities(), &config.native, &bundle_refs)
             .context("merging bundles for mcp-ls")?
             .capabilities
     } else {

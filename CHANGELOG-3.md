@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A memory entry of a bundle can name a host of the top-level `host:` table of `config.yaml`. ([#4746](https://github.com/phaedrus1992/llmenv/issues/4746))
 - opencode gets the MCP servers of a plugin also when your own config declares no server. ([#4672](https://github.com/phaedrus1992/llmenv/issues/4672))
 - A background job that cannot write its notices is no longer silent: the next hook tells the agent. ([#3634](https://github.com/phaedrus1992/llmenv/issues/3634))
 - A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))

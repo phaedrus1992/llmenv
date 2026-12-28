@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 mod cache;
 mod features_empty;
 mod post_materialize;
+mod top_capabilities;
 pub use post_materialize::PostMaterialize;
 mod hooks;
 mod memory_defaults;

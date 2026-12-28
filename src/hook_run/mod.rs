@@ -1986,33 +1986,34 @@ fn resolve_bundle_memory_host(
         return Ok((Vec::new(), std::collections::BTreeMap::new()));
     }
 
-    let disk_hit = crate::merge::merge_signature(&config.capabilities, &config.native, bundle_refs)
-        .inspect_err(|e| {
-            // `error!`, not `warn!` (#1139): the process's own `EnvFilter` is
-            // ERROR-only by default, same as the three detached children this
-            // diff fixes for the identical reason — a `warn!` here would be
-            // silently dropped, same as theirs was.
-            tracing::error!("failed to compute merge signature for cache lookup: {e}");
-        })
-        .ok()
-        .and_then(|key| {
-            let cache_dir = match crate::paths::expand_tilde(&config.cache.cache_dir) {
-                Ok(dir) => dir,
-                Err(e) => {
-                    // `error!`, not `warn!`: the default filter hides `warn!` (#1139). A skipped
-                    // lookup is a cache miss, and the merge runs without the cache.
-                    tracing::error!("merge cache lookup skipped: {e:#}");
-                    return None;
-                }
-            };
-            let cache_root = std::path::PathBuf::from(cache_dir);
-            crate::materialize::merge_cache::read_if_matching(&cache_root, &key)
-        });
+    let disk_hit =
+        crate::merge::merge_signature(&config.top_capabilities(), &config.native, bundle_refs)
+            .inspect_err(|e| {
+                // `error!`, not `warn!` (#1139): the process's own `EnvFilter` is
+                // ERROR-only by default, same as the three detached children this
+                // diff fixes for the identical reason — a `warn!` here would be
+                // silently dropped, same as theirs was.
+                tracing::error!("failed to compute merge signature for cache lookup: {e}");
+            })
+            .ok()
+            .and_then(|key| {
+                let cache_dir = match crate::paths::expand_tilde(&config.cache.cache_dir) {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        // `error!`, not `warn!`: the default filter hides `warn!` (#1139). A skipped
+                        // lookup is a cache miss, and the merge runs without the cache.
+                        tracing::error!("merge cache lookup skipped: {e:#}");
+                        return None;
+                    }
+                };
+                let cache_root = std::path::PathBuf::from(cache_dir);
+                crate::materialize::merge_cache::read_if_matching(&cache_root, &key)
+            });
     if let Some(hit) = disk_hit {
         return Ok(hit);
     }
 
-    let merged = crate::merge::merge(&config.capabilities, &config.native, bundle_refs)
+    let merged = crate::merge::merge(&config.top_capabilities(), &config.native, bundle_refs)
         .context("failed to merge bundle capabilities for memory-backend resolution")?;
     let mem = merged
         .capabilities
