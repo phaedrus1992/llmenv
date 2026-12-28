@@ -94,11 +94,12 @@ pub(crate) fn every_memory_entry(
         })
         .collect();
     let mut any_host: HostMap = parts.iter().flat_map(|c| c.host.clone()).collect();
-    any_host.extend(config.host.clone());
+    let top_hosts = config.top_capabilities().host;
+    any_host.extend(top_hosts.clone());
     for capabilities in &parts {
         let mut host = any_host.clone();
         host.extend(capabilities.host.clone());
-        host.extend(config.host.clone());
+        host.extend(top_hosts.clone());
         let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
         entries.extend(memory.map(|entry| (entry, host.clone())));
     }

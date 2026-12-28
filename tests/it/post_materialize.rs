@@ -208,6 +208,6 @@ fn check_stale_reads_no_change_after_a_failed_command() {
         .current_dir(dir.path())
         .arg("check-stale");
     let out = cmd.output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
-    assert!(!text.contains("changed"), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(!text.contains("config changed"), "{out:?}");
 }

@@ -66,7 +66,7 @@ fn cut_strings(value: &mut Value, limit: usize) {
     match value {
         Value::Object(fields) => fields.values_mut().for_each(|v| cut_strings(v, limit)),
         Value::Array(items) => items.iter_mut().for_each(|v| cut_strings(v, limit)),
-        Value::String(text) if text.len() > limit => {
+        Value::String(text) if text.len() > limit + CUT_MARK.len() => {
             *text = format!("{}{CUT_MARK}", head(text, limit));
         }
         _ => {}
@@ -94,6 +94,14 @@ mod tests {
         let cut = to_max(content, 16_384);
         assert!(serde_json::from_str::<Value>(&cut).is_ok());
         assert!((16_000..=16_384).contains(&cut.len()), "{}", cut.len());
+    }
+
+    #[test]
+    fn many_strings_just_over_a_small_limit_keep_the_record_structure() {
+        let mut fields: Vec<String> = vec!["s".repeat(17); 700];
+        fields.push("x".repeat(20_000));
+        let cut: Value = serde_json::from_str(&to_max(json!(fields).to_string(), 16_384)).unwrap();
+        assert_eq!(cut.as_array().map(Vec::len), Some(701));
     }
 
     #[test]
