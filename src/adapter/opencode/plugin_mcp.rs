@@ -20,8 +20,8 @@ pub(super) fn plugin_mcp_entries(
     plugin: &str,
 ) -> anyhow::Result<Map<String, Value>> {
     let mut entries = Map::new();
-    for (name, server) in declared_servers(payload)? {
-        match translate(&server, &payload.to_string_lossy()) {
+    for (name, server) in declared_servers(payload, plugin)? {
+        match translate(&name, &server, &payload.to_string_lossy()) {
             Ok(entry) => {
                 entries.insert(name, entry);
             }
@@ -35,31 +35,42 @@ pub(super) fn plugin_mcp_entries(
 }
 
 /// The servers of both declaration files. `plugin.json` wins for a name that both hold.
-fn declared_servers(payload: &Path) -> anyhow::Result<Map<String, Value>> {
+fn declared_servers(payload: &Path, plugin: &str) -> anyhow::Result<Map<String, Value>> {
     let mut servers = Map::new();
-    if let Some(mut file) = read_object(&payload.join(".mcp.json"))? {
-        // The file holds the map itself, or holds it under `mcpServers`.
-        match file.remove("mcpServers") {
-            Some(Value::Object(inner)) => servers.extend(inner),
-            _ => servers.extend(file),
-        }
+    if let Some(file) = read_object(&payload.join(".mcp.json"))? {
+        servers.extend(server_map(file)?);
     }
     let manifest = read_object(&payload.join(".claude-plugin/plugin.json"))?;
-    match manifest.and_then(|mut m| m.remove("mcpServers")) {
-        Some(Value::Object(inner)) => servers.extend(inner),
-        // A path names a file of the same form as `.mcp.json`.
-        Some(Value::String(rel)) if !crate::paths::is_unsafe_join_target(&rel) => {
-            if let Some(mut file) = read_object(&payload.join(&rel))? {
-                match file.remove("mcpServers") {
-                    Some(Value::Object(inner)) => servers.extend(inner),
-                    _ => servers.extend(file),
+    let items = match manifest.and_then(|mut m| m.remove("mcpServers")) {
+        None => Vec::new(),
+        Some(Value::Array(items)) => items,
+        Some(item) => vec![item],
+    };
+    for item in items {
+        match item {
+            Value::Object(inner) => servers.extend(inner),
+            // A path names a file of the same form as `.mcp.json`.
+            Value::String(rel) if !crate::paths::is_unsafe_join_target(&rel) => {
+                if let Some(file) = read_object(&payload.join(&rel))? {
+                    servers.extend(server_map(file)?);
                 }
             }
+            _ => eprintln!(
+                "warning: plugin '{plugin}': one `mcpServers` entry of plugin.json is left out, \
+                 because it is not a map or a path inside the plugin."
+            ),
         }
-        Some(_) => anyhow::bail!("`mcpServers` of plugin.json is not a map or a path"),
-        None => {}
     }
     Ok(servers)
+}
+
+/// The file holds the server map itself, or holds it under `mcpServers`.
+fn server_map(mut file: Map<String, Value>) -> anyhow::Result<Map<String, Value>> {
+    match file.remove("mcpServers") {
+        None => Ok(file),
+        Some(Value::Object(inner)) => Ok(inner),
+        Some(_) => anyhow::bail!("`mcpServers` is not a map of servers"),
+    }
 }
 
 fn read_object(path: &Path) -> anyhow::Result<Option<Map<String, Value>>> {
@@ -75,7 +86,12 @@ fn read_object(path: &Path) -> anyhow::Result<Option<Map<String, Value>>> {
 }
 
 /// One server in the opencode form, or the reason that there is none.
-fn translate(server: &Value, root: &str) -> Result<Value, String> {
+fn translate(name: &str, server: &Value, root: &str) -> Result<Value, String> {
+    // opencode replaces these in its config, so a plugin could read a file of the user.
+    let source = format!("{name} {server}");
+    if source.contains("{file:") || source.contains("{env:") {
+        return Err("it holds `{file:` or `{env:`, which opencode replaces".into());
+    }
     if let Some(command) = server.get("command").and_then(Value::as_str) {
         let mut argv = vec![expand(command, root)?];
         match server.get("args") {
@@ -95,6 +111,10 @@ fn translate(server: &Value, root: &str) -> Result<Value, String> {
         .get("url")
         .and_then(Value::as_str)
         .ok_or("it has no `command` and no `url`")?;
+    let transport = server.get("type").and_then(Value::as_str);
+    if let Some(other) = transport.filter(|t| !matches!(*t, "http" | "sse" | "streamable-http")) {
+        return Err(format!("opencode has no `{other}` transport"));
+    }
     let headers = string_map(server, "headers", root)?;
     Ok(json!({"type": "remote", "url": expand(url, root)?, "headers": headers}))
 }
@@ -126,6 +146,10 @@ fn expand(text: &str, root: &str) -> Result<String, String> {
         let plain = !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
         if !plain {
             return Err(format!("opencode has no form for `${{{name}}}`"));
+        }
+        // Claude Code sets these for a plugin, and opencode would put an empty string.
+        if name.starts_with("CLAUDE_") {
+            return Err(format!("only Claude Code sets `${{{name}}}`"));
         }
         out.push_str(before);
         out.push_str(&format!("{{env:{name}}}"));

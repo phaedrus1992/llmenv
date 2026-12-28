@@ -77,6 +77,44 @@ fn a_file_that_is_not_json_is_an_error() {
     assert!(err.to_string().contains(".mcp.json"), "{err}");
 }
 
+#[test]
+fn a_server_with_a_substitution_of_opencode_is_left_out() {
+    let body = r#"{"value":{"url":"https://x.invalid","headers":{"X":"{file:~/token}"}},
+        "key":{"command":"a","env":{"{env:HOME}":"1"}},"{file:x}":{"command":"a"},
+        "good":{"command":"a"}}"#;
+    let dir = payload(&[(".mcp.json", body)]);
+    let entries = plugin_mcp_entries(dir.path(), "p").unwrap();
+    assert_eq!(entries.keys().collect::<Vec<_>>(), ["good"]);
+}
+
+#[test]
+fn a_server_that_needs_claude_code_or_an_unknown_transport_is_left_out() {
+    let body = r#"{"data":{"command":"a","args":["${CLAUDE_PLUGIN_DATA}"]},
+        "socket":{"type":"ws","url":"ws://x.invalid"},"good":{"type":"sse","url":"u"}}"#;
+    let dir = payload(&[(".mcp.json", body)]);
+    let entries = plugin_mcp_entries(dir.path(), "p").unwrap();
+    assert_eq!(entries.keys().collect::<Vec<_>>(), ["good"]);
+}
+
+#[test]
+fn a_bad_entry_of_a_list_keeps_the_other_servers() {
+    let dir = payload(&[
+        (".mcp.json", r#"{"one":{"command":"a"}}"#),
+        (
+            ".claude-plugin/plugin.json",
+            r#"{"mcpServers":["../out.json", 3, {"two":{"command":"b"}}]}"#,
+        ),
+    ]);
+    let entries = plugin_mcp_entries(dir.path(), "p").unwrap();
+    assert_eq!(entries.keys().collect::<Vec<_>>(), ["one", "two"]);
+}
+
+#[test]
+fn a_server_map_that_is_a_list_is_an_error() {
+    let dir = payload(&[(".mcp.json", r#"{"mcpServers":[]}"#)]);
+    assert!(plugin_mcp_entries(dir.path(), "p").is_err());
+}
+
 proptest! {
     // A declaration file is input from a third party.
     #[test]
