@@ -726,6 +726,9 @@ Such a group is ready when the next event does not fit, when a prompt or a reply
 A ready group goes out the next time the sender runs.
 An event of any session, or `llmenv drain`, starts the sender.
 The text names the time, tool, and kind of each event.
+(changed in v3.16.0) A record of a tool result holds no image data and no content that the model never saw.
+The result of an edit tool does not repeat the input of the call or the old file.
+A record over the size limit keeps valid JSON: llmenv cuts its long strings.
 When the server does not answer, the events wait on disk for up to 7 days.
 The queue holds 1 GB at most. When it is full, llmenv drops new tool events and keeps all other events.
 The agent gets one notice at the start of an outage, one each hour while events wait, and one when the queue is empty again.

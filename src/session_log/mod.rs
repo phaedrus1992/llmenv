@@ -25,10 +25,12 @@ pub(crate) mod reaper;
 pub(crate) mod redact;
 pub(crate) mod rotation;
 pub mod scope_header;
+mod shrink;
 pub(crate) mod state;
 pub mod tracing_layer;
 pub(crate) mod transcript;
 pub(crate) mod transcript_queue;
+pub(crate) mod unseen;
 
 pub(crate) use file_sink::default_file_path;
 pub(crate) mod sink_path;

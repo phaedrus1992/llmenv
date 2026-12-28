@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The session log no longer records the old file of an edit or image data, and a long record stays valid JSON. ([#2908](https://github.com/phaedrus1992/llmenv/issues/2908))
 - Tool events that follow each other become one transcript record of 16 KB at most, so llmenv writes far fewer records to the memory server. ([#4183](https://github.com/phaedrus1992/llmenv/issues/4183))
 - Transcript records now go through a queue on disk, with one background sender, so a slow or dead memory server no longer delays or fails a hook, and events wait on disk for up to 7 days, 1 GB at most, through an outage. The agent gets one notice each hour while they wait, and `llmenv doctor` shows them. `session_log.transcript.queue` has no effect. See [Transcript queue](https://phaedrus1992.github.io/llmenv/docs/mcp#transcript-queue). ([#4493](https://github.com/phaedrus1992/llmenv/issues/4493), [#4341](https://github.com/phaedrus1992/llmenv/issues/4341), [#4469](https://github.com/phaedrus1992/llmenv/issues/4469))
 - The memory recall of a prompt or a new subagent sends a query of 200 characters at most, so it takes about half the time. ([#4412](https://github.com/phaedrus1992/llmenv/issues/4412), [#4195](https://github.com/phaedrus1992/llmenv/issues/4195))
