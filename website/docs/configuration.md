@@ -637,6 +637,12 @@ native:
 Putting a modeled-feature key (`permissions`, `hooks`) here is a hard error — use
 the `native_<feature>` siblings under `capabilities:` instead.
 
+llmenv removes a key from `settings.json` when you drop it from `native.claude_code`.
+This also removes a value that another tool wrote to that key later, such as `/statusline`,
+because llmenv records the names of its keys and not their values.
+A dropped `modelSettings` field goes only while it still holds the value that llmenv wrote,
+so a value from `/effort` stays. (added in v3.16.0)
+
 ### Deleting a key with `null`
 
 Setting a key to `null` removes it from the generated config entirely, so the

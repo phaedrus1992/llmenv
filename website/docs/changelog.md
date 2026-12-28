@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A `modelSettings` entry that you drop from `native.claude_code` now leaves `settings.json`. ([#4774](https://github.com/phaedrus1992/llmenv/issues/4774))
 - `capabilities.features.context_mode` in `config.yaml` now adds the context-mode plugin. ([#4782](https://github.com/phaedrus1992/llmenv/issues/4782))
 - `doctor` reports an orphan `codebase_memory` entry one time, and counts its tags as used. ([#4784](https://github.com/phaedrus1992/llmenv/issues/4784))
 - The `memory` and `codebase_memory` entries of `capabilities.features` in `config.yaml` now work when no bundle is active, and the hooks, the statusline, and `doctor` read them. The `read_once`, `repeat_detect`, `slippage`, `task_tracker`, and `cd_guard` settings there also apply with no bundle. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781), [#4783](https://github.com/phaedrus1992/llmenv/issues/4783))
