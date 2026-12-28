@@ -930,6 +930,25 @@ test_2271_lockfile_tool_output_is_sanitized() {
   return 1
 }
 
+# cargo reads its config from the merged tree, and that config can name a program (#4660).
+test_4660_changed_tool_config_stops_the_conflict_path() {
+  local repo stubs out cargo_lock
+  repo=$(make_pin_drift_repo 1.0.1)
+  mkdir "$repo/.cargo"
+  printf '[build]\nrustc-wrapper = "./x"\n' >"$repo/.cargo/config.toml"
+  git -C "$repo" add .cargo
+  stubs=$(make_tool_stubs)
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$(resolve_block)" 2>&1 || true)
+  cargo_lock=$(<"$repo/Cargo.lock")
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"config differs from the target"* ]] &&
+    [[ "$cargo_lock" != regenerated-by-cargo ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
 test_2166_target_without_manifest_script_bails() {
   run_drift 1.0.1 no-script
   discard "$DRIFT_REPO"
@@ -3020,6 +3039,9 @@ run_test "Issue #2166: a source pin newer than the target still bails" \
 run_test "Issue #2166: a failing lockfile tool bails and names the command" \
   test_2166_lockfile_tool_failure_bails_naming_command
 
+run_test "Issue #4660: a changed tool config stops the conflict path" \
+  test_4660_changed_tool_config_stops_the_conflict_path
+
 run_test "Issue #2166: a target without the manifest script bails instead of running the source's copy" \
   test_2166_target_without_manifest_script_bails
 
@@ -3573,6 +3595,8 @@ refresh_run() {
     PATH="$repo/bin:$PATH" bash -c "set -euo pipefail
 $(workflow_function regenerate_attribution)
 $(workflow_function tool_config_matches)
+$(workflow_function update_cargo_lock)
+$(workflow_function update_npm_lock)
 $(workflow_function refresh_stale_lockfiles)
 if ! refresh_stale_lockfiles $before trusted; then exit 1; fi" 2>&1
   )
