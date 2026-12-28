@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- opencode now gets the MCP servers of your plugins, and hook matchers match their tools. llmenv read a file that no plugin ships. ([#4758](https://github.com/phaedrus1992/llmenv/issues/4758))
 - A `modelSettings` entry that you drop from `native.claude_code` now leaves `settings.json`. ([#4774](https://github.com/phaedrus1992/llmenv/issues/4774))
 - `capabilities.features.context_mode` in `config.yaml` now adds the context-mode plugin. ([#4782](https://github.com/phaedrus1992/llmenv/issues/4782))
 - `doctor` reports an orphan `codebase_memory` entry one time, and counts its tags as used. ([#4784](https://github.com/phaedrus1992/llmenv/issues/4784))

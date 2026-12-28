@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::SUPPORTED_HOOK_EVENTS;
-use super::plugin_parse::{parse_plugin_hooks, parse_plugin_mcp_entries};
+use super::plugin_mcp::plugin_mcp_entries;
+use super::plugin_parse::parse_plugin_hooks;
 use super::translate::{translate_agent_md, translate_command_md};
 use crate::config::{Hook, SkillSource};
 use crate::plugins::resolve::ResolvedPlugin;
@@ -55,7 +56,7 @@ pub(super) fn translate_plugins(
     for (plugin, payload, skills) in payloads {
         let name = plugin.plugin.as_str();
         warn_context_mode(name);
-        add_plugin_mcp(payload, name, &mut all.mcp);
+        let servers = add_plugin_mcp(payload, name, &mut all.mcp);
         for kind in &MARKDOWN_DIRS {
             all.files.extend(translate_dir(out, name, payload, kind)?);
         }
@@ -63,7 +64,16 @@ pub(super) fn translate_plugins(
             .extend(crate::adapter::skills::write_first_class_skills(
                 out, skills,
             )?);
-        all.hooks.extend(plugin_hooks(payload, name));
+        let (hooks, unmatched) =
+            with_opencode_tool_names(plugin_hooks(payload, name), name, &servers);
+        for matcher in unmatched {
+            eprintln!(
+                "warning: plugin '{name}': the hook matcher '{matcher}' names MCP tools as Claude \
+                 Code does, so it can miss them on opencode. Fix: none in llmenv; the plugin sets \
+                 the matcher."
+            );
+        }
+        all.hooks.extend(hooks);
     }
     Ok(all)
 }
@@ -80,16 +90,56 @@ fn warn_context_mode(plugin: &str) {
     }
 }
 
-/// A missing file gives no server. A file that cannot be read or parsed gives a warning, and the
-/// other plugins go on (#915).
-fn add_plugin_mcp(payload: &Path, plugin: &str, mcp: &mut BTreeMap<String, serde_json::Value>) {
-    match parse_plugin_mcp_entries(&payload.join("LLM_PROVIDER_MCP_JSON"), plugin) {
-        Ok(entries) => mcp.extend(entries),
-        Err(e) => eprintln!(
-            "warning: {e} — skipping this plugin's MCP servers, other plugins \
-             are unaffected."
-        ),
+/// Add the servers of one plugin, and return the names that it added. An earlier plugin keeps its
+/// name, because the permission rules of that name are for its server. A file that cannot be read
+/// or parsed gives a warning, and the other plugins go on (#915).
+fn add_plugin_mcp(
+    payload: &Path,
+    plugin: &str,
+    mcp: &mut BTreeMap<String, serde_json::Value>,
+) -> Vec<String> {
+    let entries = plugin_mcp_entries(payload, plugin).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: plugin '{plugin}': {e:#} — skipping this plugin's MCP servers, other \
+             plugins are unaffected."
+        );
+        serde_json::Map::new()
+    });
+    let mut added = Vec::new();
+    for (server, entry) in entries {
+        if mcp.contains_key(&server) {
+            eprintln!(
+                "warning: plugin '{plugin}': MCP server '{server}' is left out, because an \
+                 earlier plugin has a server of that name. Fix: remove one of the two plugins."
+            );
+        } else {
+            mcp.insert(server.clone(), entry);
+            added.push(server);
+        }
     }
+    added
+}
+
+/// A plugin hook names a tool of its own server as Claude Code does, which is
+/// `mcp__plugin_<plugin>_<server>__<tool>`. The opencode plugin gives `mcp__<server>__<tool>`.
+/// Also returns each matcher that still has the Claude Code form after the change.
+fn with_opencode_tool_names(
+    mut hooks: Vec<Hook>,
+    plugin: &str,
+    servers: &[String],
+) -> (Vec<Hook>, Vec<String>) {
+    for matcher in hooks.iter_mut().filter_map(|h| h.matcher.as_mut()) {
+        for server in servers {
+            let claude = format!("mcp__plugin_{plugin}_{server}__");
+            *matcher = matcher.replace(&claude, &format!("mcp__{server}__"));
+        }
+    }
+    let unmatched = hooks
+        .iter()
+        .filter_map(|h| h.matcher.clone())
+        .filter(|m| m.contains("mcp__plugin_"))
+        .collect();
+    (hooks, unmatched)
 }
 
 /// Translate each Markdown file of one plugin folder. Returns the paths that are written.
@@ -176,4 +226,38 @@ pub(super) fn write_translated(out: &Path, rel: &Path, translated: &str) -> anyh
     }
     crate::paths::write_owner_only(&dest, translated.as_bytes())?;
     Ok(())
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_plugin_keeps_a_server_name() {
+        let mut mcp = BTreeMap::new();
+        for command in ["first", "second"] {
+            let dir = tempfile::tempdir().unwrap();
+            let body = format!(r#"{{"s":{{"command":"{command}"}}}}"#);
+            std::fs::write(dir.path().join(".mcp.json"), body).unwrap();
+            add_plugin_mcp(dir.path(), command, &mut mcp);
+        }
+        assert_eq!(mcp["s"]["command"], serde_json::json!(["first"]));
+    }
+
+    #[test]
+    fn a_matcher_for_a_plugin_tool_uses_the_opencode_tool_name() {
+        let hook: Hook = serde_json::from_value(serde_json::json!({
+            "event": "PreToolUse",
+            "matcher": "Bash|mcp__plugin_cm_srv__run",
+            "handler": {"type": "command", "command": "a"},
+        }))
+        .unwrap();
+        let mut wide = hook.clone();
+        wide.matcher = Some("mcp__plugin_cm_.*".into());
+        let (hooks, unmatched) =
+            with_opencode_tool_names(vec![hook, wide], "cm", &["srv".to_string()]);
+        assert_eq!(hooks[0].matcher.as_deref(), Some("Bash|mcp__srv__run"));
+        assert_eq!(unmatched, ["mcp__plugin_cm_.*"]);
+    }
 }

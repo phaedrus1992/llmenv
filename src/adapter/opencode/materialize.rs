@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::models::{render_opencode_default_models, render_opencode_providers};
-use super::plugins::{PluginPayload, translate_plugins, write_translated};
+use super::plugins::{FromPlugins, PluginPayload, translate_plugins, write_translated};
 use super::translate::{translate_agent_md, translate_command_md};
 use super::{
     LspServerEntry, McpEntry, OPENCODE_JSON_FILE, OPENCODE_SCHEMA_FILE, OPENCODE_SERVICE_FILE,
@@ -28,10 +28,10 @@ pub(super) fn write_all(manifest: &MergedManifest, out: &Path) -> anyhow::Result
     let payloads = plugin_payloads(manifest)?;
     write_skills(manifest, out, &payloads, &mut owned)?;
     let plugins = translate_plugins(out, &payloads)?;
-    owned.extend(plugins.files);
+    owned.extend(plugins.files.iter().cloned());
     crate::adapter::skills::validate_written_skills(out, &owned)?;
     write_config(manifest, out, instructions, &plugins.mcp, &mut owned)?;
-    write_hooks(manifest, out, plugins.hooks, &mut owned)?;
+    write_hooks(manifest, out, plugins, &mut owned)?;
     write_bundle_files(manifest, out, &mut owned)?;
     Ok(owned)
 }
@@ -219,7 +219,8 @@ fn mcp_entry(mcp: &ResolvedMcp) -> McpEntry {
     }
 }
 
-/// The `mcp` key: the manifest servers, the plugin servers, then `native_mcp.opencode`.
+/// The `mcp` key: the manifest servers, the plugin servers with a free name, then
+/// `native_mcp.opencode`.
 fn mcp_config(
     manifest: &MergedManifest,
     plugin_mcp: &BTreeMap<String, serde_json::Value>,
@@ -239,8 +240,13 @@ fn mcp_config(
         servers.insert(mcp.name.clone(), value);
     }
     for (k, v) in plugin_mcp {
-        if servers.insert(k.clone(), v.clone()).is_some() {
-            eprintln!("warning: duplicate MCP server '{k}' from plugin — last definition wins");
+        if servers.contains_key(k) {
+            eprintln!(
+                "warning: a plugin has an MCP server '{k}' that llmenv already renders, so the \
+                 plugin server is left out"
+            );
+        } else {
+            servers.insert(k.clone(), v.clone());
         }
     }
     let mut value = serde_json::Value::Object(servers);
@@ -307,7 +313,7 @@ fn provider_config(manifest: &MergedManifest) -> anyhow::Result<Option<serde_jso
 fn write_hooks(
     manifest: &MergedManifest,
     out: &Path,
-    plugin_hooks: Vec<Hook>,
+    plugins: FromPlugins,
     owned: &mut Vec<PathBuf>,
 ) -> anyhow::Result<()> {
     let mut all: Vec<Hook> = manifest
@@ -323,8 +329,13 @@ fn write_hooks(
         })
         .cloned()
         .collect();
-    all.extend(plugin_hooks);
-    let mcp_servers: Vec<&str> = manifest.mcps.iter().map(|m| m.name.as_str()).collect();
+    all.extend(plugins.hooks);
+    let mcp_servers: Vec<&str> = manifest
+        .mcps
+        .iter()
+        .map(|m| m.name.as_str())
+        .chain(plugins.mcp.keys().map(String::as_str))
+        .collect();
     owned.extend(hook_bridge::write(
         out,
         &all,
