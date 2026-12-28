@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- opencode gets the MCP servers of a plugin also when your own config declares no server. ([#4672](https://github.com/phaedrus1992/llmenv/issues/4672))
 - A background job that cannot write its notices is no longer silent: the next hook tells the agent. ([#3634](https://github.com/phaedrus1992/llmenv/issues/3634))
 - A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
 - The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
