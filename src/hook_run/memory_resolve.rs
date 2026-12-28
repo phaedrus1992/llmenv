@@ -25,11 +25,7 @@ pub(crate) fn merged_memory<'a>(
     config_dir: &std::path::Path,
     active: &crate::scope::ActiveScopes,
 ) -> anyhow::Result<MergedMemory<'a>> {
-    let top_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let top_memory = config.own_memory();
 
     // Collect bundle-contributed memory and host entries. Bundle selection goes
     // through `cli::firing_bundles` — the same selector `build_manifest` uses —
@@ -103,10 +99,7 @@ pub(crate) fn every_memory_entry(
         let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
         entries.extend(memory.map(|entry| (entry, host.clone())));
     }
-    let top = config
-        .features
-        .iter()
-        .flat_map(|f| f.memory.iter().cloned());
+    let top = config.own_memory().into_iter();
     entries.extend(top.map(|entry| (entry, any_host.clone())));
     entries
 }
@@ -409,5 +402,19 @@ mod tests {
         let active = crate::scope::ActiveScopes::default();
         let merged = merged_memory(&config, dir.path(), &active).unwrap();
         assert!(merged.host.contains_key("inner"));
+    }
+
+    #[test]
+    fn the_hook_merge_reads_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "features:\n  memory:\n    - server_host: inner\n      port: 9092\n      \
+                    when: [test]\n";
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str(body).unwrap(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let merged = merged_memory(&config, dir.path(), &active).unwrap();
+        assert_eq!(merged.memory.len(), 1);
     }
 }

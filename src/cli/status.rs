@@ -176,14 +176,10 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
             .context("merging bundles for mcp-ls")?
             .capabilities
     } else {
-        crate::config::Capabilities::default()
+        config.top_capabilities()
     };
 
-    let top_memory_ls = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let top_memory_ls = config.own_memory();
     let bundle_memory_ls = bundle_caps
         .features
         .as_ref()
@@ -200,11 +196,7 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
         all_host_ls.insert(k.clone(), v.clone());
     }
 
-    let top_codebase_memory_ls = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
+    let top_codebase_memory_ls = config.own_codebase_memory();
     let bundle_codebase_memory_ls = bundle_caps
         .features
         .as_ref()

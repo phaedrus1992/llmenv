@@ -163,23 +163,15 @@ fn collect_mcps(
     bundle_mcp: &[McpServer],
     active_tags: &BTreeSet<String>,
 ) -> Option<CountData> {
-    let memory: &[_] = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let memory = config.own_memory();
     let top_level = crate::mcp::resolve::resolve_mcps(
         &config.mcp,
-        memory,
+        &memory,
         &config.top_capabilities().host,
         active_tags,
     );
     let bundle = crate::mcp::resolve::resolve_bundle_mcps(bundle_mcp, active_tags);
-    let codebase_memory_entries: &[_] = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
+    let codebase_memory_entries = config.own_codebase_memory();
     let codebase_memory = if codebase_memory_entries.is_empty() {
         Ok(Vec::new())
     } else {
@@ -190,7 +182,7 @@ fn collect_mcps(
             .map_err(|_| ())
             .and_then(|(project_root, state_dir)| {
                 crate::mcp::resolve::resolve_codebase_memory_entries(
-                    codebase_memory_entries,
+                    &codebase_memory_entries,
                     active_tags,
                     &project_root,
                     &state_dir,

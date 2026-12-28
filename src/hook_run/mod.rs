@@ -1304,11 +1304,8 @@ fn run_inner(
         let mut roots_notice: Option<String> = None;
         let mut cbm_roots_took: Option<std::time::Duration> = None;
         if event == HookEvent::SessionStart {
-            let active_codebase_memory: Vec<&crate::config::CodebaseMemory> = config
-                .features
-                .as_ref()
-                .map(|f| f.codebase_memory.as_slice())
-                .unwrap_or_default()
+            let own = config.own_codebase_memory();
+            let active_codebase_memory: Vec<&crate::config::CodebaseMemory> = own
                 .iter()
                 .filter(|cm| cm.when.iter().any(|t| active.tags.contains(t)))
                 .collect();

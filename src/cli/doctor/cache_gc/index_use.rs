@@ -66,6 +66,7 @@ fn configured_index_paths(config: &Config, bundles_dir: &Path) -> Result<Vec<Str
             .collect()
     };
     let mut raws = index_paths(config.features.as_ref());
+    raws.extend(index_paths(config.capabilities.features.as_ref()));
     for bundle in &config.bundle {
         let caps = crate::merge::read_bundle_yaml(&bundles_dir.join(&bundle.name), &bundle.name)
             .map_err(|e| format!("cannot read the index_path of a bundle: {e:#}"))?;

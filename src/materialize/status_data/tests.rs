@@ -619,3 +619,16 @@ fn collect_session_log_reports_when_the_path_cannot_resolve() {
     );
     assert!(logs.contains("Fix:"), "{logs}");
 }
+
+#[test]
+fn the_mcp_count_has_a_memory_entry_of_the_capabilities_table() {
+    let yaml = "host:\n  inner:\n    addr: 10.0.0.9\nfeatures:\n  memory:\n    \
+                - server_host: inner\n      port: 9092\n      when: [t]\n";
+    let config = crate::config::Config {
+        capabilities: serde_yaml::from_str(yaml).unwrap(),
+        ..Default::default()
+    };
+    let tags = std::collections::BTreeSet::from(["t".to_string()]);
+    let count = super::collect_mcps(&config, &[], &tags).unwrap();
+    assert_eq!((count.total, count.errors), (1, 0));
+}
