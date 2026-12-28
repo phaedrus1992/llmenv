@@ -94,11 +94,12 @@ pub(crate) fn every_memory_entry(
         })
         .collect();
     let mut any_host: HostMap = parts.iter().flat_map(|c| c.host.clone()).collect();
-    any_host.extend(config.host.clone());
+    let top_hosts = config.top_capabilities().host;
+    any_host.extend(top_hosts.clone());
     for capabilities in &parts {
         let mut host = any_host.clone();
         host.extend(capabilities.host.clone());
-        host.extend(config.host.clone());
+        host.extend(top_hosts.clone());
         let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
         entries.extend(memory.map(|entry| (entry, host.clone())));
     }
@@ -373,5 +374,28 @@ mod tests {
             .map(|(entry, host)| host[&entry.server_host].addr.as_str())
             .collect();
         assert_eq!(addrs, ["10.0.0.1", "10.0.0.2", "10.0.0.3"]);
+    }
+
+    #[test]
+    fn a_host_of_the_capabilities_table_serves_an_entry_of_an_inactive_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bundles").join("off");
+        std::fs::create_dir_all(&folder).unwrap();
+        let body = "features:\n  memory:\n    - server_host: inner\n      port: 9092\n      \
+                    when: [off]\n";
+        std::fs::write(folder.join("bundle.yaml"), body).unwrap();
+        let mut config = crate::config::Config {
+            bundle: vec![crate::config::Bundle {
+                name: "off".to_string(),
+                when: vec!["off".to_string()],
+            }],
+            ..Default::default()
+        };
+        config.capabilities =
+            serde_yaml::from_str("host:\n  inner:\n    addr: 10.0.0.9\n").unwrap();
+        let active = crate::scope::ActiveScopes::default();
+        let entries = every_memory_entry(&config, dir.path(), &active);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].1.contains_key("inner"));
     }
 }

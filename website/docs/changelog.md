@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A memory entry can name a host of `capabilities.host` or of the top-level `host:` table on every path. ([#4773](https://github.com/phaedrus1992/llmenv/issues/4773))
 - A key that you remove from `native.claude_code` now also leaves an existing `settings.json`, so a weaker sandbox setting does not stay in force. A key from before this release must be removed by hand one time, and llmenv names a `sandbox` key in that state. ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700))
 - A memory entry of a bundle can name a host of the top-level `host:` table of `config.yaml`. ([#4746](https://github.com/phaedrus1992/llmenv/issues/4746))
 - opencode gets the MCP servers of a plugin also when your own config declares no server. ([#4672](https://github.com/phaedrus1992/llmenv/issues/4672))

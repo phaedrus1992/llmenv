@@ -95,7 +95,7 @@ fn read_config(path: &Path) -> anyhow::Result<String> {
 /// A plan host must be new: a host of the same name in config.yaml or in a bundle would point
 /// an existing memory server somewhere else.
 fn check_hosts(plan: &Plan, config: &Config, config_dir: &Path) -> anyhow::Result<()> {
-    let mut known: BTreeSet<String> = config.host.keys().cloned().collect();
+    let mut known: BTreeSet<String> = config.top_capabilities().host.into_keys().collect();
     for bundle in &config.bundle {
         let root = config_dir.join("bundles").join(&bundle.name);
         if let Some(caps) = crate::merge::read_bundle_yaml(&root, &bundle.name)? {
