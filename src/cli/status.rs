@@ -176,7 +176,7 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
             .context("merging bundles for mcp-ls")?
             .capabilities
     } else {
-        crate::config::Capabilities::default()
+        config.top_capabilities()
     };
 
     let top_memory_ls = config

@@ -40,7 +40,12 @@ pub(crate) fn merged_memory<'a>(
     let firing = crate::cli::firing_bundles(&config.bundle, active, None);
 
     let bundle_refs = crate::cli::build_bundle_refs(config_dir, active, &firing);
-    let (bundle_memory, bundle_host) = resolve_bundle_memory_host(config, &bundle_refs)?;
+    let (mut bundle_memory, bundle_host) = resolve_bundle_memory_host(config, &bundle_refs)?;
+    // With no bundle, no merge runs, so the entries of `capabilities.features` come from here.
+    if bundle_refs.is_empty() {
+        let own = config.capabilities.features.iter();
+        bundle_memory.extend(own.flat_map(|f| f.memory.clone()));
+    }
 
     let mut memory: Vec<crate::config::Memory> = top_memory
         .iter()
@@ -409,5 +414,19 @@ mod tests {
         let active = crate::scope::ActiveScopes::default();
         let merged = merged_memory(&config, dir.path(), &active).unwrap();
         assert!(merged.host.contains_key("inner"));
+    }
+
+    #[test]
+    fn the_hook_merge_reads_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "features:\n  memory:\n    - server_host: inner\n      port: 9092\n      \
+                    when: [test]\n";
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str(body).unwrap(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let merged = merged_memory(&config, dir.path(), &active).unwrap();
+        assert_eq!(merged.memory.len(), 1);
     }
 }
