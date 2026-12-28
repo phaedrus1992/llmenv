@@ -148,12 +148,7 @@ fn inject_context_mode(
     // plugin when enabled, unless the user already declared it (user wins on
     // source). context-mode is a *plugin* (its hooks need ${CLAUDE_PLUGIN_ROOT}),
     // so it rides the normal plugin path — not ICM's remote-MCP mechanism.
-    let cm_enabled = config
-        .features
-        .as_ref()
-        .and_then(|f| f.context_mode.as_ref())
-        .is_some_and(|c| c.enabled);
-    if !cm_enabled {
+    if !config.context_mode_enabled() {
         return false;
     }
     let key = (
