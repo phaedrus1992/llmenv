@@ -64,9 +64,16 @@ pub(super) fn translate_plugins(
             .extend(crate::adapter::skills::write_first_class_skills(
                 out, skills,
             )?);
-        let hooks = plugin_hooks(payload, name);
-        all.hooks
-            .extend(with_opencode_tool_names(hooks, name, &servers));
+        let (hooks, unmatched) =
+            with_opencode_tool_names(plugin_hooks(payload, name), name, &servers);
+        for matcher in unmatched {
+            eprintln!(
+                "warning: plugin '{name}': the hook matcher '{matcher}' names MCP tools as Claude \
+                 Code does, so it can miss them on opencode. Fix: none in llmenv; the plugin sets \
+                 the matcher."
+            );
+        }
+        all.hooks.extend(hooks);
     }
     Ok(all)
 }
@@ -115,14 +122,24 @@ fn add_plugin_mcp(
 
 /// A plugin hook names a tool of its own server as Claude Code does, which is
 /// `mcp__plugin_<plugin>_<server>__<tool>`. The opencode plugin gives `mcp__<server>__<tool>`.
-fn with_opencode_tool_names(mut hooks: Vec<Hook>, plugin: &str, servers: &[String]) -> Vec<Hook> {
+/// Also returns each matcher that still has the Claude Code form after the change.
+fn with_opencode_tool_names(
+    mut hooks: Vec<Hook>,
+    plugin: &str,
+    servers: &[String],
+) -> (Vec<Hook>, Vec<String>) {
     for matcher in hooks.iter_mut().filter_map(|h| h.matcher.as_mut()) {
         for server in servers {
             let claude = format!("mcp__plugin_{plugin}_{server}__");
             *matcher = matcher.replace(&claude, &format!("mcp__{server}__"));
         }
     }
-    hooks
+    let unmatched = hooks
+        .iter()
+        .filter_map(|h| h.matcher.clone())
+        .filter(|m| m.contains("mcp__plugin_"))
+        .collect();
+    (hooks, unmatched)
 }
 
 /// Translate each Markdown file of one plugin folder. Returns the paths that are written.
@@ -236,7 +253,11 @@ mod tests {
             "handler": {"type": "command", "command": "a"},
         }))
         .unwrap();
-        let hooks = with_opencode_tool_names(vec![hook], "cm", &["srv".to_string()]);
+        let mut wide = hook.clone();
+        wide.matcher = Some("mcp__plugin_cm_.*".into());
+        let (hooks, unmatched) =
+            with_opencode_tool_names(vec![hook, wide], "cm", &["srv".to_string()]);
         assert_eq!(hooks[0].matcher.as_deref(), Some("Bash|mcp__srv__run"));
+        assert_eq!(unmatched, ["mcp__plugin_cm_.*"]);
     }
 }

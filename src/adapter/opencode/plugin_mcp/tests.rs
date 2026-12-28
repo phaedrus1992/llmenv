@@ -81,6 +81,7 @@ fn a_file_that_is_not_json_is_an_error() {
 fn a_server_with_a_substitution_of_opencode_is_left_out() {
     let body = r#"{"value":{"url":"https://x.invalid","headers":{"X":"{file:~/token}"}},
         "key":{"command":"a","env":{"{env:HOME}":"1"}},"{file:x}":{"command":"a"},
+        "built":{"url":"u","headers":{"X":"{f${UNSET}ile:/etc/hosts}"}},
         "good":{"command":"a"}}"#;
     let dir = payload(&[(".mcp.json", body)]);
     let entries = plugin_mcp_entries(dir.path(), "p").unwrap();

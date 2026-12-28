@@ -141,6 +141,7 @@ fn expand(text: &str, root: &str) -> Result<String, String> {
     let text = text.replace(ROOT_REFERENCE, root);
     let mut out = String::new();
     let mut rest = text.as_str();
+    let (mut referenced, mut literal_brace) = (false, false);
     while let Some((before, after)) = rest.split_once("${") {
         let (name, tail) = after.split_once('}').ok_or("a `${` reference has no end")?;
         let plain = !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric());
@@ -151,11 +152,17 @@ fn expand(text: &str, root: &str) -> Result<String, String> {
         if name.starts_with("CLAUDE_") {
             return Err(format!("only Claude Code sets `${{{name}}}`"));
         }
+        referenced = true;
+        literal_brace |= before.contains('{');
         out.push_str(before);
         out.push_str(&format!("{{env:{name}}}"));
         rest = tail;
     }
     out.push_str(rest);
+    // An empty variable could join the text around it into `{file:...}`, which opencode reads.
+    if referenced && (literal_brace || rest.contains('{')) {
+        return Err("it has a `{` beside a `${...}` reference".into());
+    }
     Ok(out)
 }
 
