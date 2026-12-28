@@ -1895,7 +1895,7 @@ fn manifest_from_refs(
     refs: &[crate::merge::BundleRef],
 ) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
-        crate::merge::merge(&config.capabilities, &config.native, refs)?;
+        crate::merge::merge(&config.top_capabilities(), &config.native, refs)?;
     crate::post_materialize::add_from_config(config, &mut manifest)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
@@ -2012,7 +2012,8 @@ fn write_bundle_merge_cache(
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    let key = match crate::merge::merge_signature(&config.capabilities, &config.native, refs) {
+    let key = match crate::merge::merge_signature(&config.top_capabilities(), &config.native, refs)
+    {
         Ok(key) => key,
         Err(e) => {
             tracing::error!("failed to compute merge signature for cache: {e}");
@@ -2982,7 +2983,7 @@ fn run_context(bundle_filter: Option<&str>, why: bool, use_color: bool) -> anyho
     print_bundles(&bundles_to_show, &firing_names, &active, why, use_color);
 
     let bundle_refs = build_bundle_refs(&config_dir, &active, &firing);
-    let manifest = crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)?;
+    let manifest = crate::merge::merge(&config.top_capabilities(), &config.native, &bundle_refs)?;
     print_manifest_hooks(&manifest);
     Ok(())
 }

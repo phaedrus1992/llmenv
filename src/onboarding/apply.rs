@@ -145,7 +145,7 @@ fn check(plan: &Plan, old: &str, config_dir: &Path) -> anyhow::Result<()> {
         })
         .filter(|r| r.path.is_dir())
         .collect();
-    crate::merge::merge(&config.capabilities, &config.native, &refs)
+    crate::merge::merge(&config.top_capabilities(), &config.native, &refs)
         .context("the bundles do not merge with the plan added")?;
     Ok(())
 }

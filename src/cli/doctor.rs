@@ -1212,7 +1212,7 @@ pub(super) fn run_doctor(
             if refs.is_empty() {
                 crate::config::Capabilities::default()
             } else {
-                crate::merge::merge(&config.capabilities, &config.native, &refs)
+                crate::merge::merge(&config.top_capabilities(), &config.native, &refs)
                     .context("failed to merge bundle capabilities for orphan check")?
                     .capabilities
             }
