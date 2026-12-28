@@ -36,6 +36,7 @@ mod guard_hooks;
 mod hook_events;
 mod hook_json;
 mod lsp_plugin;
+mod passthrough;
 mod settings_hooks;
 mod settings_managed;
 mod settings_permissions;
@@ -1145,6 +1146,8 @@ fn persist_settings(
         &manifest.capabilities,
     )?;
 
+    let native = passthrough::Passthrough::prepare(out, &settings_value);
+
     // #991: the hooks llmenv is rendering this round, captured before reconcile
     // consumes `settings_value`. Persisted to a sidecar so the *next* reconcile
     // can tell an llmenv-owned hook that was dropped from config (must be purged)
@@ -1175,10 +1178,12 @@ fn persist_settings(
         prev_owned_hooks.as_ref(),
         prev_plugin_paths.as_ref(),
     )?;
+    native.apply(&mut reconciled);
     env.apply(&mut reconciled);
     model_effort.apply(&mut reconciled)?;
     let json_str = serde_json::to_string_pretty(&reconciled)?;
 
+    native.persist_union(out);
     crate::paths::write_user_file_atomic(&settings_path, json_str.as_bytes()).with_context(
         || {
             format!(
@@ -1190,6 +1195,7 @@ fn persist_settings(
 
     model_effort.persist(out)?;
     env.persist(out);
+    native.persist(out);
 
     write_hooks_sidecar(&hooks_sidecar, rendered_hooks);
     write_plugin_paths_sidecar(&plugin_paths_sidecar, &rendered_plugin_paths);
@@ -1372,7 +1378,7 @@ fn reconcile_settings(
         tracing::info!("removed stale advisorSize from settings.json; llmenv renders advisorModel");
     }
 
-    passthrough_native_keys(merged_obj, fresh_obj);
+    passthrough::write_through(merged_obj, fresh_obj);
 
     Ok(merged)
 }
@@ -1450,18 +1456,6 @@ fn merge_hooks_value(
     // merge_json only dedups byte-identical entries; the strip-then-dedup pass converges entries
     // that differ by null-vs-absent keys across render generations (#977).
     dedup_hooks_doc(existing);
-}
-
-/// Write through the keys that llmenv computed but does not model, such as a `native` fragment.
-fn passthrough_native_keys(
-    merged_obj: &mut serde_json::Map<String, serde_json::Value>,
-    fresh_obj: &serde_json::Map<String, serde_json::Value>,
-) {
-    for (key, val) in fresh_obj {
-        if !LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
-            merged_obj.insert(key.clone(), val.clone());
-        }
-    }
 }
 
 /// Normalize a hook entry for equality comparison — a clone with null-valued
