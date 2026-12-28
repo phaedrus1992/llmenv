@@ -196,7 +196,7 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
         .collect();
     crate::util::dedup(&mut all_memory_ls);
     let mut all_host_ls = bundle_caps.host.clone();
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         all_host_ls.insert(k.clone(), v.clone());
     }
 

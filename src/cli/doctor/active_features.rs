@@ -43,7 +43,7 @@ impl ActiveFeatures {
         let features = config.features.clone().unwrap_or_default();
         Self::active_only(
             features.memory,
-            config.host.clone(),
+            config.top_capabilities().host,
             features.codebase_memory,
             active,
         )

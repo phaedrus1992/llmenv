@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Hooks, `mcp-ls`, the statusline, and `doctor` also know the hosts of `capabilities.host`. ([#4776](https://github.com/phaedrus1992/llmenv/issues/4776))
+
 - A memory entry can name a host of `capabilities.host` or of the top-level `host:` table on every path. ([#4773](https://github.com/phaedrus1992/llmenv/issues/4773))
 - A key that you remove from `native.claude_code` now also leaves an existing `settings.json`, so a weaker sandbox setting does not stay in force. A key from before this release must be removed by hand one time, and llmenv names a `sandbox` key in that state. ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700))
 - A memory entry of a bundle can name a host of the top-level `host:` table of `config.yaml`. ([#4746](https://github.com/phaedrus1992/llmenv/issues/4746))
