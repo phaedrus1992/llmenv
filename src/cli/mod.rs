@@ -6,10 +6,12 @@ use crate::paths;
 use crate::scope::ActiveScopes;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use consumed_tags::all_consumed_tags;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod checkpoint_arg;
+mod consumed_tags;
 mod env_collect;
 use checkpoint_arg::{checked_checkpoint, read_job_payload};
 use env_collect::collect_env_vars;
@@ -3204,18 +3206,6 @@ fn all_emitted_tags(config: &Config) -> HashSet<String> {
         out.extend(s.tags.iter().cloned());
     }
     out
-}
-
-/// Tags consumed by any configured bundle, MCP server, or the memory backend.
-/// A scope whose tags are consumed by any of these is reachable, not an orphan.
-fn all_consumed_tags(config: &Config) -> HashSet<String> {
-    config
-        .bundle
-        .iter()
-        .flat_map(|b| b.when.iter().cloned())
-        .chain(config.mcp.iter().flat_map(|m| m.when.iter().cloned()))
-        .chain(config.own_memory().into_iter().flat_map(|m| m.when))
-        .collect()
 }
 
 /// Bundle names referenced via marker `enable_bundles` in the currently

@@ -61,11 +61,14 @@ use anyhow::Context;
 use std::path::Path;
 
 impl Config {
-    /// Returns `true` when `features.context_mode.enabled` is set.
+    /// Returns `true` when `context_mode.enabled` is set in `features:` or in
+    /// `capabilities.features:`. The root block wins.
     pub fn context_mode_enabled(&self) -> bool {
-        self.features
-            .as_ref()
-            .and_then(|f| f.context_mode.as_ref())
+        let tables = [self.features.as_ref(), self.capabilities.features.as_ref()];
+        tables
+            .into_iter()
+            .flatten()
+            .find_map(|f| f.context_mode.as_ref())
             .is_some_and(|c| c.enabled)
     }
 
@@ -410,6 +413,16 @@ mod tests {
         assert_eq!(perms.read_only, Some(McpPermissionAction::Allow));
         assert_eq!(perms.mutation, Some(McpPermissionAction::Allow));
         assert_eq!(perms.destructive, Some(McpPermissionAction::Deny));
+    }
+
+    #[test]
+    fn context_mode_of_the_capabilities_table_is_enabled_unless_the_root_block_says_no() {
+        let on = "capabilities:\n  features:\n    context_mode:\n      enabled: true\n";
+        let config: Config = serde_yaml::from_str(on).unwrap();
+        assert!(config.context_mode_enabled());
+        let off = format!("features:\n  context_mode:\n    enabled: false\n{on}");
+        let config: Config = serde_yaml::from_str(&off).unwrap();
+        assert!(!config.context_mode_enabled());
     }
 
     use proptest::prelude::*;
