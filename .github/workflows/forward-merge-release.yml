@@ -571,7 +571,7 @@ jobs:
           # apart: it would call a newer source pin "version-only" and drop it.
           # Rules: docs/design/issue-2166-forward-merge-drift.md
           #
-          # Runs the target's own copy (HEAD, before this merge) — never the
+          # Runs the target's own copy, from the ref in $2 — never the
           # source's or the merged tree's. This job holds the App token, so
           # it never runs a script from the merged tree or the source (#1532,
           # #2171, #2177). A target without the script has no rule to apply,
@@ -584,11 +584,11 @@ jobs:
           #       distinct from 1 so the caller names the real cause instead
           #       of claiming a change was found when none was ever checked
           manifest_keeps_target() {
-            local file="$1" base dir rc=0 missing=""
+            local file="$1" trusted="${2:-HEAD}" base dir rc=0 missing=""
             local file_display="${file//::/  }"
             base=$(git merge-base HEAD "$SOURCE_REF") || return 3
             dir=$(mktemp -d) || return 3
-            git show "HEAD:scripts/forward_merge_manifest.py" > "$dir/check.py" 2>/dev/null \
+            git show "$trusted:scripts/forward_merge_manifest.py" > "$dir/check.py" 2>/dev/null \
               || missing="the manifest-check script ($TARGET has no scripts/forward_merge_manifest.py yet)"
             [[ -n "$missing" ]] || git show "$base:$file" > "$dir/base.toml" 2>/dev/null \
               || missing="$file_display at the merge-base"
@@ -627,7 +627,7 @@ jobs:
           }
 
           update_npm_lock() {
-            if ! (cd website && npm install --package-lock-only --ignore-scripts) 2>&1 \
+            if ! (cd website && npm install --package-lock-only --ignore-scripts --allow-git=none) 2>&1 \
                 | sed -e 's/::/  /g'; then
               echo "::error::website/package-lock.json: 'npm install --package-lock-only --ignore-scripts' failed" >&2
               return 1
@@ -860,7 +860,7 @@ jobs:
                   # this release and must be forward-merged and reconciled by
                   # a human, not auto-run blind.
                   local script_path="scripts/sync-changelog-doc.sh" target_script source_script tmp_script
-                  target_script=$(git show "HEAD:$script_path" 2>/dev/null) || {
+                  target_script=$(git show "$trusted:$script_path" 2>/dev/null) || {
                     echo "::error::$file: failed to read $TARGET's copy of $script_path" >&2
                     return 1
                   }
@@ -911,7 +911,7 @@ jobs:
                   # bare `manifest_keeps_target; mkt_rc=$?`) -- same set -e hazard noted
                   # elsewhere in this job: a bare command's exit status would kill the
                   # script under set -e before mkt_rc=$? ever ran.
-                  if manifest_keeps_target "$file"; then
+                  if manifest_keeps_target "$file" "$trusted"; then
                     mkt_rc=0
                   else
                     mkt_rc=$?
@@ -939,9 +939,13 @@ jobs:
                   ;;
               esac
             done <<< "$conflicted_files"
-            if [[ "$lock_cargo$lock_npm$lock_attrib" != 000 ]] && ! tool_config_matches "$trusted"; then
-              echo "::error::the cargo or npm config differs from the target, so nothing is regenerated. A person must merge it" >&2
-              return 1
+            if [[ "$lock_cargo$lock_npm$lock_attrib" != 000 ]]; then
+              local config_rc=0
+              tool_config_matches "$trusted" || config_rc=$?
+              if [[ "$config_rc" -eq 1 ]]; then
+                echo "::error::the cargo or npm config differs from the target, so nothing is regenerated. A person must merge it" >&2
+              fi
+              [[ "$config_rc" -eq 0 ]] || return 1
             fi
             regenerate_lockfiles "$lock_cargo" "$lock_npm" || return 1
             regenerate_attribution "$lock_attrib" "$trusted" || return 1
