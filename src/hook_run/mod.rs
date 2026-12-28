@@ -57,6 +57,7 @@ use notice::{
 };
 mod cbm_index_cmd;
 mod consolidation_spawn;
+use consolidation_spawn::starts_consolidation;
 pub(crate) mod features_scope;
 pub(crate) mod idempotency;
 pub(crate) mod mcp_client;
@@ -646,6 +647,7 @@ pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
     // must not take down memory wake-up or session logging with it.
     timing::check_stale_with_timing(parsed, adapter.name());
 
+    detached_store::save_failed_store(payload, checkpoint::spawner_state_dir);
     let result = run_inner(
         parsed,
         claude_session_id,
@@ -2248,14 +2250,6 @@ fn resume_checkpoints_with(
     let resumed = checkpoint::resume_pending(state_dir, checkpoint::now_secs(), spawn);
     tracing::debug!("resumed {resumed} unfinished background job(s)");
     resumed
-}
-
-/// True for the event that ends a session and so starts consolidation.
-/// Claude Code's `SessionEnd` arrives as `session_end`, and no adapter emits
-/// `post_session`, so consolidation keyed on `PostSession` alone never ran
-/// (#2355). One event per session end means one child per session end.
-fn starts_consolidation(event: HookEvent) -> bool {
-    matches!(event, HookEvent::SessionEnd | HookEvent::PostSession)
 }
 
 /// Start the detached consolidation child when `event` ends the session and

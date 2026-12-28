@@ -57,6 +57,14 @@ pub(crate) fn run(
     if let Some(notice) = outage::notice(state_dir, sent, failed, sender.now) {
         crate::agent_notice::record_logged(notice);
     }
+    // The server answers, so the store jobs that wait can run now (#2804).
+    if sent > 0 {
+        crate::hook_run::checkpoint::resume_saved_stores(
+            state_dir,
+            crate::hook_run::checkpoint::now_secs(),
+            crate::hook_run::respawn::respawn_job,
+        );
+    }
     Ok(sent)
 }
 
