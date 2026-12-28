@@ -9,11 +9,13 @@ use super::LLMENV_OWNED_SETTINGS_KEYS;
 
 /// The keys that the last render wrote. A dotfile, so it stays out of the way.
 const SIDECAR_FILE: &str = ".llmenv-native-keys.json";
+const SANDBOX: &str = "sandbox";
 
 /// The unmodeled keys of one render and of the render before it.
 pub(super) struct Passthrough {
     rendered: Vec<String>,
-    previous: Vec<String>,
+    /// `None` when no record exists, such as at the first render after an upgrade.
+    previous: Option<Vec<String>>,
 }
 
 impl Passthrough {
@@ -30,27 +32,57 @@ impl Passthrough {
         let Some(settings) = settings.as_object_mut() else {
             return;
         };
-        for key in self.previous.iter().filter(|k| !self.rendered.contains(k)) {
+        let Some(previous) = &self.previous else {
+            self.warn_unrecorded(settings);
+            return;
+        };
+        for key in previous.iter().filter(|k| !self.rendered.contains(k)) {
             settings.remove(key);
         }
     }
 
-    /// Record the rendered keys for the next render. A record that cannot be written leaves a
-    /// dropped key in the file, and the render does not fail.
-    pub(super) fn persist(&self, out: &Path) {
-        let path = out.join(SIDECAR_FILE);
-        let written = serde_json::to_vec(&self.rendered)
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| {
-                crate::paths::write_owner_only_atomic(&path, &bytes).map_err(Into::into)
-            });
-        if let Err(e) = written {
-            crate::agent_notice::record_logged(format!(
-                "llmenv: cannot write the native key record {}: {e}. A dropped `native` key may \
-                 stay in settings.json. Fix: check the owner and the mode of that folder.",
-                path.display()
-            ));
+    /// With no record, llmenv cannot know who wrote a key, so it removes none. A `sandbox` key
+    /// that the render does not have can be a weak setting that an earlier llmenv wrote.
+    fn warn_unrecorded(&self, settings: &Map<String, Value>) {
+        if settings.contains_key(SANDBOX) && !self.rendered.iter().any(|k| k == SANDBOX) {
+            crate::agent_notice::record_logged(
+                "llmenv: settings.json holds a `sandbox` key that your config does not set. \
+                 Fix: if you removed it from `native.claude_code`, delete it from settings.json \
+                 by hand.",
+            );
         }
+    }
+
+    /// Record the old and the new keys before settings.json is written, so that a render that
+    /// stops after that write loses no key.
+    pub(super) fn persist_union(&self, out: &Path) {
+        let mut keys = self.rendered.clone();
+        for key in self.previous.iter().flatten() {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        write_keys(out, &keys);
+    }
+
+    /// Record the rendered keys for the next render.
+    pub(super) fn persist(&self, out: &Path) {
+        write_keys(out, &self.rendered);
+    }
+}
+
+/// A record that cannot be written leaves a dropped key in the file, and the render does not fail.
+fn write_keys(out: &Path, keys: &[String]) {
+    let path = out.join(SIDECAR_FILE);
+    let written = serde_json::to_vec(keys)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| crate::paths::write_owner_only_atomic(&path, &bytes).map_err(Into::into));
+    if let Err(e) = written {
+        crate::agent_notice::record_logged(format!(
+            "llmenv: cannot write the native key record {}: {e}. A dropped `native` key may \
+             stay in settings.json. Fix: check the owner and the mode of that folder.",
+            path.display()
+        ));
     }
 }
 
@@ -64,13 +96,13 @@ fn unmodeled(settings: &Map<String, Value>) -> Vec<String> {
 
 /// The keys of the last render. An absent record is normal. A record that cannot be read is
 /// reported, because no dropped key can then be removed.
-fn read_keys(path: &Path) -> Vec<String> {
+fn read_keys(path: &Path) -> Option<Vec<String>> {
     let problem = match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(keys) => return keys,
+            Ok(keys) => return Some(keys),
             Err(e) => e.to_string(),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => e.to_string(),
     };
     crate::agent_notice::record_logged(format!(
@@ -78,7 +110,7 @@ fn read_keys(path: &Path) -> Vec<String> {
          from settings.json by hand.",
         path.display()
     ));
-    Vec::new()
+    Some(Vec::new())
 }
 
 /// Write the unmodeled keys of the render into the on-disk settings.
@@ -112,6 +144,27 @@ mod tests {
         render(out.path(), weak, &mut disk);
         render(out.path(), json!({"kept": 2}), &mut disk);
         assert_eq!(disk, json!({"mine": 1, "kept": 2}));
+    }
+
+    #[test]
+    fn a_render_that_stops_after_the_settings_write_keeps_the_new_key_on_record() {
+        let out = tempfile::tempdir().unwrap();
+        let mut disk = json!({});
+        render(out.path(), json!({"old": 1}), &mut disk);
+        Passthrough::prepare(out.path(), &json!({"new": 2})).persist_union(out.path());
+        disk["new"] = json!(2);
+        render(out.path(), json!({}), &mut disk);
+        assert_eq!(disk, json!({}));
+    }
+
+    #[test]
+    fn with_no_record_a_sandbox_key_stays_and_gives_a_notice() {
+        let out = tempfile::tempdir().unwrap();
+        let mut disk = json!({"sandbox": {"enabled": false}});
+        render(out.path(), json!({}), &mut disk);
+        assert_eq!(disk, json!({"sandbox": {"enabled": false}}));
+        let notices = crate::agent_notice::current().unwrap_or_default();
+        assert!(notices.contains("`sandbox` key"), "{notices}");
     }
 
     #[test]

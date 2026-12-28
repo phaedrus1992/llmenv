@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A key that you remove from `native.claude_code` now also leaves an existing `settings.json`, so a weaker sandbox setting does not stay in force. A key from before this release must be removed by hand one time. ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700))
+- A key that you remove from `native.claude_code` now also leaves an existing `settings.json`, so a weaker sandbox setting does not stay in force. A key from before this release must be removed by hand one time, and llmenv names a `sandbox` key in that state. ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700))
 - A memory entry of a bundle can name a host of the top-level `host:` table of `config.yaml`. ([#4746](https://github.com/phaedrus1992/llmenv/issues/4746))
 - opencode gets the MCP servers of a plugin also when your own config declares no server. ([#4672](https://github.com/phaedrus1992/llmenv/issues/4672))
 - A background job that cannot write its notices is no longer silent: the next hook tells the agent. ([#3634](https://github.com/phaedrus1992/llmenv/issues/3634))

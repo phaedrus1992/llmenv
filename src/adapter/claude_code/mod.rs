@@ -1183,6 +1183,7 @@ fn persist_settings(
     model_effort.apply(&mut reconciled)?;
     let json_str = serde_json::to_string_pretty(&reconciled)?;
 
+    native.persist_union(out);
     crate::paths::write_user_file_atomic(&settings_path, json_str.as_bytes()).with_context(
         || {
             format!(
