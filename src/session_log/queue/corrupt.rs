@@ -110,7 +110,13 @@ impl CorruptJobs {
                     error = %format!("{e:#}"),
                     "a job file of another kind cannot be read, and stays"
                 );
-                FileFate::Untouched
+                // A damaged record can carry such a name, so a drain must not call the queue
+                // empty.
+                if has_record_prefix(path) {
+                    FileFate::Kept
+                } else {
+                    FileFate::Untouched
+                }
             }
             // A link to no file never reads, so it goes like a file with bad content.
             Err(e) if is_corrupt(&e) || (path.is_symlink() && leads_nowhere(path)) => {
@@ -185,6 +191,12 @@ fn leads_nowhere(path: &Path) -> bool {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
         ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
     })
+}
+
+/// Whether the name starts like a record, whatever follows.
+fn has_record_prefix(path: &Path) -> bool {
+    let name = path.file_name().and_then(std::ffi::OsStr::to_str);
+    name.is_some_and(|name| name.starts_with(checkpoint::JobKind::SessionLogRecord.as_str()))
 }
 
 /// Whether a load error says that the content of the job file is bad: a size above the limit, text

@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 
 use super::super::corrupt::CorruptJobs;
 use super::super::tests::queue_at_with_id;
-use super::{Drained, NotLocked, Run, why_not_locked};
+use super::{Drained, NotLocked, Run, Step, why_not_locked};
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::hook_run::job_lock;
 
@@ -19,6 +19,7 @@ fn new_run<'a>(
     Run {
         state_dir: dir,
         record,
+        exists: |path| path.try_exists(),
         queue: VecDeque::new(),
         seen: HashSet::new(),
         dropped: checkpoint::DroppedJobs::new(),
@@ -352,4 +353,28 @@ fn a_job_that_a_child_finished_is_not_reported_as_dropped() {
         !job_lock::beside(&job).exists(),
         "the lock goes with the job"
     );
+}
+
+/// #4642: a held job whose file cannot be checked stays queued, and is counted as unchecked.
+#[test]
+fn a_held_job_that_cannot_be_checked_is_counted_as_unchecked() {
+    let state = tempfile::tempdir().unwrap();
+    let job = checkpoint::begin(
+        Some(state.path()),
+        JobKind::SessionLogRecord,
+        &serde_json::json!({ "queued": true }),
+        Some("session-1"),
+    )
+    .unwrap();
+    let _held = job_lock::take(&job_lock::beside(&job), JobKind::SessionLogRecord)
+        .unwrap()
+        .unwrap();
+    let mut record = |_: &checkpoint::Checkpoint, _| Ok(());
+    let mut run = new_run(state.path(), &mut record);
+    run.exists = |_| Err(std::io::ErrorKind::PermissionDenied.into());
+
+    assert!(matches!(run.step(), Ok(Step::Next)));
+
+    assert_eq!((run.done.unchecked, run.done.held), (1, 0));
+    assert!(job.exists());
 }

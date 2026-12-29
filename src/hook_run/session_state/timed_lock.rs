@@ -50,12 +50,13 @@ fn lock_after_open(
                      `llmenv doctor` to check the state folder.",
                     path.display()
                 );
+                timing.wait_us = micros_since(start);
                 return not_taken(why, timing);
             }
         }
         break (file, path, outcome);
     };
-    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    timing.wait_us = micros_since(start);
     match outcome {
         Ok(()) => {
             // Without a fresh age, the orphan prune can remove this live lock.
@@ -83,6 +84,10 @@ fn lock_after_open(
     }
 }
 
+fn micros_since(start: std::time::Instant) -> u64 {
+    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
@@ -93,12 +98,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut opens = 0;
 
-        let (lock, _timing) = lock_after_open(dir.path(), "key", "test", |path| {
+        let (lock, timing) = lock_after_open(dir.path(), "key", "test", |path| {
             opens += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1));
             std::fs::remove_file(path).unwrap();
         });
 
         assert!(lock.is_err());
+        assert!(timing.wait_us >= 1000, "{timing:?}");
         assert_eq!(opens, OPEN_TRIES);
     }
 }

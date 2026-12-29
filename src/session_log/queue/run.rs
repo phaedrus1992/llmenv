@@ -66,6 +66,8 @@ enum Step {
 struct Run<'a> {
     state_dir: &'a Path,
     record: &'a mut dyn FnMut(&Checkpoint, RecordPayload) -> Result<(), Failure>,
+    /// The check for the job file after its lock was not taken. A test makes it fail.
+    exists: fn(&Path) -> std::io::Result<bool>,
     /// The job files of the last listing that the run has not met, in event order. The run lists
     /// the folder again only when this is empty, so a queue of thousands is listed twice, not
     /// once for each job.
@@ -94,6 +96,7 @@ pub(super) fn drain_reporting(
     let mut run = Run {
         state_dir,
         record,
+        exists: |path| path.try_exists(),
         queue: VecDeque::new(),
         seen: HashSet::new(),
         dropped: checkpoint::DroppedJobs::new(),
@@ -201,7 +204,7 @@ impl Run<'_> {
         let Some(held) = held else {
             // The same answer means a held lock, or a job that a record child finished since the
             // listing. Only the first is a held job.
-            match why_not_locked(path.try_exists()) {
+            match why_not_locked((self.exists)(&path)) {
                 NotLocked::Finished => {}
                 NotLocked::Held => self.done.held += 1,
                 // The job file stays, so the read of the queue after the run counts it as queued.
@@ -318,8 +321,7 @@ enum NotLocked {
     Unknown(std::io::Error),
 }
 
-/// The reason for a lock that was not taken, from the check of the job file. No test can make the
-/// check fail between the lock and the check, so the answers are a type that a test can name.
+/// The reason for a lock that was not taken, from the check of the job file.
 fn why_not_locked(exists: std::io::Result<bool>) -> NotLocked {
     match exists {
         Ok(false) => NotLocked::Finished,
