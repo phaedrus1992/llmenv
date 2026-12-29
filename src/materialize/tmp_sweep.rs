@@ -19,7 +19,7 @@ mod link_tests;
 #[allow(clippy::unwrap_used)]
 mod walk_tests;
 pub use summary::stale_summary_in;
-pub(crate) use summary::stale_summary_with;
+pub(crate) use summary::stale_summary_of;
 
 /// The stale entries of `state/tmp`: how many, and how many bytes they hold.
 #[derive(Debug, Default, PartialEq, Eq)]
