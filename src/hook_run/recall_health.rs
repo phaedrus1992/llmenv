@@ -3,6 +3,8 @@
 //! Each hook adds its recall calls to a ring file under the state folder. Doctor reads that
 //! file with no network call, so it can report a memory server that fails often or always.
 
+pub(crate) mod outage;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -97,6 +99,21 @@ pub(crate) fn health(state_dir: &Path) -> anyhow::Result<Option<Health>> {
     let ring: Ring = serde_json::from_str(&text)
         .with_context(|| format!("{} is not a valid recall health file", path.display()))?;
     Ok(assess(&ring.calls))
+}
+
+/// The kept calls that failed at or after `since`, in Unix seconds.
+///
+/// # Errors
+/// As [`health`].
+pub(crate) fn failed_since(state_dir: &Path, since: i64) -> anyhow::Result<usize> {
+    let path = path(state_dir);
+    let Some(text) = read_text(&path).with_context(|| format!("reading {}", path.display()))?
+    else {
+        return Ok(0);
+    };
+    let ring: Ring = serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a valid recall health file", path.display()))?;
+    Ok(ring.calls.iter().filter(|c| !c.ok && c.at >= since).count())
 }
 
 /// The text of the ring file, or `None` when there is no file.
@@ -259,6 +276,15 @@ mod tests {
         let notice = crate::agent_notice::current().unwrap_or_default();
         assert!(notice.contains("was not a valid ring"), "{notice}");
         assert!(notice.contains("Fix:"), "{notice}");
+    }
+
+    #[test]
+    fn only_the_failures_since_a_time_are_counted() {
+        let dir = dir();
+        record(dir.path(), 1, 2, 10);
+        record(dir.path(), 0, 3, 100);
+        assert_eq!(failed_since(dir.path(), 50).unwrap(), 3);
+        assert_eq!(failed_since(dir.path(), 0).unwrap(), 5);
     }
 
     #[test]

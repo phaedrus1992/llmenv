@@ -98,7 +98,7 @@ pub(in crate::hook_run) async fn session_start(
     if let Some(notice) = unrun {
         agent_notice::record(notice);
     }
-    report(ctx, "session_start", &outcome, &budget);
+    report(ctx, &outcome, &budget);
     report_ledger("session_start", &ledger_timing);
     // Served records are not marked as sent, so the keys are read before they are added.
     let kept = budget.kept_keys();

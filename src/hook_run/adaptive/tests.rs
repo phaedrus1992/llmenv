@@ -60,6 +60,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 
 mod failure_and_subagent;
+mod outage;
 mod project_memories;
 mod saved_start;
 mod session_start;

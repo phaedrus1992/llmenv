@@ -197,7 +197,11 @@ pub(crate) const DETACHED_JOB_NOTICE: &str = "llmenv: a detached job failed. Fix
 pub fn record_detached_job_failure(error: &anyhow::Error) {
     tracing::error!(error = %format!("{error:#}"), "a detached job failed");
     // A job that already noticed its own failure is not noticed twice.
-    if spool::active() && !JOB_NOTICED.load(std::sync::atomic::Ordering::SeqCst) {
+    // An open breaker is the outage that a hook already told (#4648).
+    let breaker_open = error
+        .chain()
+        .any(|cause| cause.is::<crate::hook_run::recall_breaker::Skipped>());
+    if spool::active() && !breaker_open && !JOB_NOTICED.load(std::sync::atomic::Ordering::SeqCst) {
         record(DETACHED_JOB_NOTICE);
     }
 }
