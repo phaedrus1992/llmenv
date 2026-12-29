@@ -214,9 +214,11 @@ pub(crate) fn load(path: &Path) -> anyhow::Result<Checkpoint> {
 /// # Errors
 /// The file cannot be read, parsed, or written.
 pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyhow::Result<()> {
-    let mut checkpoint = load(path)?;
-    change(&mut checkpoint);
-    save(path, &checkpoint)
+    entry_lock::locked(path, || {
+        let mut checkpoint = load(path)?;
+        change(&mut checkpoint);
+        save(path, &checkpoint)
+    })
 }
 
 /// Delete a checkpoint, and the lock file beside it. A missing file is not an error: the job may
@@ -229,11 +231,12 @@ pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyho
 /// # Errors
 /// The file exists and cannot be removed.
 pub(crate) fn complete(path: &Path) -> anyhow::Result<()> {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(e).with_context(|| format!("removing checkpoint {}", path.display()));
-    }
+    entry_lock::locked(path, || match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing checkpoint {}", path.display()))
+        }
+        _ => Ok(()),
+    })?;
     super::job_lock::remove_if_finished(path);
     Ok(())
 }
@@ -397,6 +400,7 @@ pub(crate) fn begin(
 mod resume_pass;
 pub(crate) use resume_pass::{resume_pending, resume_saved_stores};
 mod describe;
+mod entry_lock;
 pub(crate) use describe::describe;
 use describe::record_unrun_notices;
 mod failure;
