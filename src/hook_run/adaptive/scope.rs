@@ -53,7 +53,7 @@ pub(super) async fn run_scope(
         let key = query_key(&action);
         let (calls, failed) = (outcome.calls, outcome.failed);
         match action.run(ctx.client, "", "").await {
-            // A call the budget cut off is not a server failure. The notice names the budget.
+            // A call the budget cut off is not a server failure. The log names the budget.
             Err(e) if e.is::<Cut>() => {
                 outcome.push(Some(Err(e)));
                 cut = true;

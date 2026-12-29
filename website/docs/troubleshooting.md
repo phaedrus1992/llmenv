@@ -417,7 +417,8 @@ See [MCP & Memory](mcp.md) for the full topology and security model.
 
 A memory server that is slow or down costs each hook a timeout.
 After three failed recall calls in a row, hooks skip recall for five minutes.
-(changed in v3.16.0) Each session gets one notice when recall starts to fail, and one when the server answers again.
+(changed in v3.16.0) A session gets one notice when recall fails or is slow, and one when the server answers again.
+The main agent and each subagent hear both separately.
 Single failed calls and budget cuts go to the log only, and `llmenv doctor` shows the failed calls of the last day.
 A session start also shares a five-second budget across its recall calls.
 A call past the budget is cut.

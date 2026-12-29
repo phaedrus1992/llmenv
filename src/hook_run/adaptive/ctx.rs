@@ -42,6 +42,7 @@ impl<'a> AdaptiveCtx<'a> {
         state_dir: &'a Path,
         settings: Option<&'a MemoryHookSettings>,
     ) -> Self {
+        crate::hook_run::recall_breaker::leave_trip_to_flow();
         let turn_budget_secs = settings.and_then(|s| s.turn_start_budget_secs);
         Self {
             client,

@@ -40,7 +40,7 @@ pub(super) async fn waves(
         return (Outcome::default(), false);
     }
     let start = Instant::now();
-    let (own, main) = tokio::join!(
+    let (own, (main, partial)) = tokio::join!(
         recall(client, in_project(query(text, MAIN_LIMIT))),
         crate::hook_run::global_topics::recall(client, text, ctx.global_topics, MAIN_LIMIT),
     );
@@ -51,6 +51,12 @@ pub(super) async fn waves(
         && !matches!(main, Some(Err(_)));
     let mut outcome = Outcome::default();
     push_into(&mut outcome, budget, [own, main]);
+    if let Some(cause) = partial {
+        // A topic that failed beside an answer is a failed call of this turn.
+        outcome.calls += 1;
+        outcome.failed += 1;
+        outcome.cause.get_or_insert(cause);
+    }
     let topics: Vec<String> = outcome
         .records
         .iter()
@@ -88,6 +94,7 @@ pub(super) async fn waves(
         push_into(&mut outcome, budget, [k0, k1, t0, t1]);
     } else if fanouts.iter().any(Option::is_some) {
         // A slow server would push the prompt past the latency it tolerates.
+        outcome.slow = true;
         tracing::warn!(
             "{} extra memory recall(s) were skipped, because the main recalls took {:?} \
              (limit {:?})",

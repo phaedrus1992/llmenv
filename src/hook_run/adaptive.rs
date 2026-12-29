@@ -86,12 +86,14 @@ fn query(text: &str, limit: u8) -> RecallQuery {
 
 /// Tell the agent about an outage or its end. A turn that only ran out of its budget says
 /// nothing about the server, so it changes neither.
-fn note_outage(state_dir: &std::path::Path, session_id: &str, outcome: &Outcome) {
+fn note_outage(state_dir: &std::path::Path, session_id: &str, agent: &str, outcome: &Outcome) {
     use crate::hook_run::recall_health::outage;
-    if outcome.failed > 0 || outcome.skipped {
-        outage::failed(state_dir, session_id, outcome.cause.as_deref());
+    // A server that is always too slow shows only as cuts, until they open the breaker.
+    let tripped = crate::hook_run::recall_breaker::tripped();
+    if outcome.failed > 0 || outcome.skipped || outcome.slow || tripped {
+        outage::failed(state_dir, session_id, agent, outcome.cause.as_deref());
     } else if outcome.calls > 0 && !outcome.cut {
-        outage::recovered(state_dir, session_id);
+        outage::recovered(state_dir, session_id, agent);
     }
 }
 
@@ -100,7 +102,8 @@ fn report(ctx: &AdaptiveCtx<'_>, outcome: &Outcome, budget: &RecallBudget) {
     let ok = outcome.calls.saturating_sub(outcome.failed);
     crate::hook_run::recall_health::record(ctx.state_dir, ok, outcome.failed, unix_now());
     // The engine drops a hook's stderr, so the outage goes to the agent as a notice.
-    note_outage(ctx.state_dir, ctx.session_id, outcome);
+    let (agent, _) = subagent::agent_key(ctx.payload);
+    note_outage(ctx.state_dir, ctx.session_id, &agent, outcome);
     if let Some(line) = budget.trace_line(crate::trace::enabled()) {
         crate::trace::emit_trace_line(&line);
     }

@@ -14,6 +14,8 @@ pub(super) struct Outcome {
     pub(super) cut: bool,
     /// The open breaker skipped a call, so its answer is unknown.
     pub(super) skipped: bool,
+    /// The server was so slow that the second wave of recalls did not run.
+    pub(super) slow: bool,
     /// The first error of a failed call.
     pub(super) cause: Option<String>,
 }
@@ -55,6 +57,7 @@ impl Outcome {
         self.failed += other.failed;
         self.cut |= other.cut;
         self.skipped |= other.skipped;
+        self.slow |= other.slow;
         self.cause = self.cause.take().or(other.cause);
     }
 

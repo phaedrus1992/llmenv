@@ -29,17 +29,17 @@ fn topic_queries(text: &str, topics: &[String], limit: u8) -> Vec<RecallQuery> {
 }
 
 /// The records of the global topics, one call per topic. `None` with no topic, an error when
-/// every call failed. A call that failed beside one that answered gets an agent notice, because
-/// the records of that topic are missing from the turn.
+/// every call failed. The second value names a failure beside an answer, because the records of
+/// that topic are missing from the turn.
 pub(crate) async fn recall(
     client: &McpHttpClient,
     text: &str,
     topics: &[String],
     limit: u8,
-) -> Option<anyhow::Result<Reply>> {
+) -> (Option<anyhow::Result<Reply>>, Option<String>) {
     let queries = topic_queries(text, topics, limit);
     if queries.is_empty() {
-        return None;
+        return (None, None);
     }
     let mut records = Vec::new();
     let mut answered = 0usize;
@@ -74,40 +74,22 @@ pub(crate) async fn recall(
         tracing::warn!("{}", cut.notice());
     }
     if answered == 0 && failed.is_empty() {
-        return Some(Err(
-            cut.unwrap_or_else(|| crate::hook_run::recall_breaker::Skipped.into())
-        ));
+        let skipped = cut.unwrap_or_else(|| crate::hook_run::recall_breaker::Skipped.into());
+        return (Some(Err(skipped)), None);
     }
-    if answered == 0 {
+    let partial = (!failed.is_empty()).then(|| {
         let names: Vec<&str> = failed.iter().map(|(t, _)| t.as_str()).collect();
         let causes: Vec<String> = failed.iter().map(|(t, e)| format!("{t}: {e:#}")).collect();
-        return Some(Err(anyhow::anyhow!(
+        format!(
             "memory recall of the global topics {} failed: {}",
             names.join(", "),
             causes.join("; ")
-        )));
+        )
+    });
+    match partial {
+        Some(cause) if answered == 0 => (Some(Err(anyhow::anyhow!(cause))), None),
+        partial => (Some(Ok(Reply::Records(records))), partial),
     }
-    // One notice for the turn, with every topic that failed (#4226).
-    if !failed.is_empty() {
-        let names: Vec<&str> = failed.iter().map(|(topic, _)| topic.as_str()).collect();
-        crate::agent_notice::record(partial_notice(&names));
-    }
-    Some(Ok(Reply::Records(records)))
-}
-
-/// The one notice for the global topics whose recall failed while another topic answered.
-fn partial_notice(topics: &[&str]) -> String {
-    let quoted: Vec<String> = topics.iter().map(|topic| format!("`{topic}`")).collect();
-    let (noun, they) = if topics.len() == 1 {
-        ("topic", "its")
-    } else {
-        ("topics", "their")
-    };
-    format!(
-        "llmenv: the memories of the global {noun} {} were skipped this turn: {they} icm recall \
-         failed. Fix: run `llmenv doctor` to check the memory server.",
-        quoted.join(", ")
-    )
 }
 
 /// The turn recall actions of the stateless path: an empty `Recall` reads every project, so it is
@@ -157,7 +139,7 @@ mod breaker_tests {
             McpHttpClient::test_new("http://127.0.0.1:9".to_string(), Duration::from_secs(1))?
                 .with_recall_breaker(Some(path));
         let topics = vec!["preferences".to_string(), "style".to_string()];
-        let result = recall(&client, "hello", &topics, 5).await;
+        let result = recall(&client, "hello", &topics, 5).await.0;
         let err = result
             .and_then(Result::err)
             .ok_or_else(|| anyhow::anyhow!("expected the skip to be reported"))?;
@@ -183,6 +165,7 @@ mod cut_tests {
         let topics = vec!["preferences".to_string(), "style".to_string()];
         let err = recall(&client, "hello", &topics, 5)
             .await
+            .0
             .and_then(Result::err)
             .ok_or_else(|| anyhow::anyhow!("expected a cut"))?;
         assert!(err.is::<Cut>(), "{err:#}");
@@ -207,34 +190,12 @@ mod mixed_breaker_tests {
             McpHttpClient::test_new("http://127.0.0.1:9".to_string(), Duration::from_secs(1))?
                 .with_recall_breaker(Some(dir.path().join("recall-breaker.json")));
         let topics: Vec<String> = ["a", "b", "c", "d"].iter().map(|t| t.to_string()).collect();
-        let result = recall(&client, "hello", &topics, 5).await;
+        let result = recall(&client, "hello", &topics, 5).await.0;
         let err = result
             .and_then(Result::err)
             .ok_or_else(|| anyhow::anyhow!("expected the failures to be reported"))?;
         assert!(!err.is::<Skipped>(), "{err:#}");
         assert!(err.to_string().contains("global topics"), "{err:#}");
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod partial_notice_tests {
-    use super::partial_notice;
-
-    /// #4226: the topics that failed in one turn are in one notice.
-    #[test]
-    fn one_topic_and_several_topics_each_give_one_notice() {
-        let one = partial_notice(&["preferences"]);
-        assert!(
-            one.contains("global topic `preferences` were skipped"),
-            "{one}"
-        );
-        let many = partial_notice(&["preferences", "style"]);
-        assert!(
-            many.contains("global topics `preferences`, `style` were skipped"),
-            "{many}"
-        );
-        assert!(many.contains("their icm recall failed"), "{many}");
-        assert!(many.contains("Fix:"), "{many}");
     }
 }

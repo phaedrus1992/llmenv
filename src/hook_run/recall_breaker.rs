@@ -7,6 +7,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -33,8 +34,23 @@ struct State {
     open_until_unix: u64,
 }
 
+/// Set by a flow that tells an outage itself, so a trip gives no second notice.
+static FLOW_TELLS: AtomicBool = AtomicBool::new(false);
+/// Set when a call of this process opens the breaker.
+static TRIPPED: AtomicBool = AtomicBool::new(false);
+
+/// The caller reads [`tripped`] after its recalls and tells the agent itself.
+pub(crate) fn leave_trip_to_flow() {
+    FLOW_TELLS.store(true, Ordering::SeqCst);
+}
+
+/// Whether a call of this process opened the breaker.
+pub(crate) fn tripped() -> bool {
+    TRIPPED.load(Ordering::SeqCst)
+}
+
 /// Returned in place of a recall call while the breaker is open. The caller counts it as
-/// neither a success nor a failure, and the breaker printed its own notice when it opened.
+/// neither a success nor a failure.
 #[derive(Debug, thiserror::Error)]
 #[error("memory recall is skipped while the breaker is open")]
 pub(crate) struct Skipped;
@@ -156,8 +172,12 @@ where
         agent_notice::record(notice_problem("was not saved", &e));
     }
     if let Some(notice) = trip_notice(&before, &next, now) {
-        // The flows that skip calls while it is open tell the agent one time (#4648).
+        TRIPPED.store(true, Ordering::SeqCst);
         tracing::error!("{notice}");
+        // An adaptive flow tells the outage one time in a session (#4648).
+        if !FLOW_TELLS.load(Ordering::SeqCst) {
+            agent_notice::record(notice);
+        }
     }
     result
 }
