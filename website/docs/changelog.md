@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A session start during `llmenv plugin-sync` no longer loses the new plugin versions or a warning. ([#4690](https://github.com/phaedrus1992/llmenv/issues/4690))
+- A resume no longer removes the job of a slow consolidation whose folder you deleted. ([#4699](https://github.com/phaedrus1992/llmenv/issues/4699))
 - A `native.claude_code.modelSettings` that is not a map of maps is now an error that names the key. llmenv could not remove such a value later. ([#4787](https://github.com/phaedrus1992/llmenv/issues/4787))
 - opencode now gets the MCP servers of your plugins, and hook matchers match their tools. llmenv read a file that no plugin ships. ([#4758](https://github.com/phaedrus1992/llmenv/issues/4758))
 - A `modelSettings` entry that you drop from `native.claude_code` now leaves `settings.json`. ([#4774](https://github.com/phaedrus1992/llmenv/issues/4774))

@@ -90,8 +90,7 @@ impl DroppedJobs {
     }
 
     /// [`Self::drop_job`] under the job lock. A job that a child holds stays. The notice of this
-    /// value reports the removal, so the caller keeps no count. A consolidation job whose folder is
-    /// gone gives a different lock name than its child took (#4699).
+    /// value reports the removal, so the caller keeps no count.
     pub(crate) fn drop_unless_held(&mut self, path: &Path, checkpoint: &Checkpoint, reason: &str) {
         use crate::hook_run::job_lock;
         let lock = match job_lock::of_checkpoint(path, checkpoint) {

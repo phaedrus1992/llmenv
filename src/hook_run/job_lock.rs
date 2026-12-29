@@ -35,6 +35,22 @@ pub(crate) fn of_project(
     kind: JobKind,
     cwd: &Path,
 ) -> anyhow::Result<PathBuf> {
+    of_key(checkpoint_path, kind, &project_key(cwd))
+}
+
+/// The lock key that a new `checkpoint` stores. Only a consolidation job has one.
+pub(crate) fn key_of(checkpoint: &crate::hook_run::checkpoint::Checkpoint) -> Option<String> {
+    let cwd = checkpoint.cwd.as_deref()?;
+    (checkpoint.kind == JobKind::Consolidation).then(|| project_key(Path::new(cwd)))
+}
+
+/// The project name is the same from a subfolder and from a linked worktree. A name that cannot
+/// be read falls back to the folder, and the job itself reports the cause.
+fn project_key(cwd: &Path) -> String {
+    crate::memory::project::session_project(cwd).unwrap_or_else(|_| cwd.display().to_string())
+}
+
+fn of_key(checkpoint_path: &Path, kind: JobKind, key: &str) -> anyhow::Result<PathBuf> {
     use sha2::{Digest, Sha256};
     let folder = checkpoint_path.parent().ok_or_else(|| {
         anyhow::anyhow!(
@@ -44,18 +60,14 @@ pub(crate) fn of_project(
             kind.as_str()
         )
     })?;
-    // The project name is the same from a subfolder and from a linked worktree. A name that cannot
-    // be read falls back to the folder, and the job itself reports the cause.
-    let key =
-        crate::memory::project::session_project(cwd).unwrap_or_else(|_| cwd.display().to_string());
     let digest = Sha256::digest(key.as_bytes());
     let short = hex::encode(digest);
     Ok(folder.join(format!("{}-{}.lock", kind.as_str(), &short[..16])))
 }
 
 /// The lock that a job of the checkpoint at `path` takes while it runs, so a resume takes the same
-/// one. A consolidation job locks its project, taken from the folder that the checkpoint
-/// recorded. Every other job locks a file beside its checkpoint.
+/// one. A consolidation job locks its project: the key that the checkpoint stored, or for an older
+/// checkpoint the folder that it recorded. Every other job locks a file beside its checkpoint.
 ///
 /// # Errors
 /// The checkpoint folder is unknown.
@@ -63,6 +75,9 @@ pub(crate) fn of_checkpoint(
     path: &Path,
     checkpoint: &crate::hook_run::checkpoint::Checkpoint,
 ) -> anyhow::Result<PathBuf> {
+    if let Some(key) = &checkpoint.lock_key {
+        return of_key(path, JobKind::Consolidation, key);
+    }
     match (checkpoint.kind, checkpoint.cwd.as_deref()) {
         (JobKind::Consolidation, Some(cwd)) => {
             of_project(path, JobKind::Consolidation, Path::new(cwd))
@@ -510,6 +525,18 @@ mod tests {
         });
         assert!(after.unwrap().is_some());
         assert!(ran.get());
+    }
+
+    /// #4699: the lock name stays the same after the folder of the job is deleted.
+    #[test]
+    fn a_checkpoint_keeps_its_lock_name_when_its_folder_is_gone() {
+        use crate::hook_run::checkpoint::Checkpoint;
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        let path = dir.path().join("consolidation-a.json");
+        let before = of_checkpoint(&path, &job).unwrap();
+        job.cwd = Some("/nonexistent/gone".into());
+        assert_eq!(of_checkpoint(&path, &job).unwrap(), before);
     }
 
     /// #3913: two runs of one project have two checkpoints and one lock.

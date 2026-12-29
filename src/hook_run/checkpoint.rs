@@ -89,13 +89,17 @@ pub(crate) struct Checkpoint {
     /// so a resumed job starts there and never in the directory of the session that resumes it.
     #[serde(default)]
     pub(crate) cwd: Option<String>,
+    /// The project that names the lock of a consolidation job. It is stored because the folder
+    /// can be deleted while the job runs (#4699).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lock_key: Option<String>,
 }
 
 impl Checkpoint {
     /// A new checkpoint for `kind` with `inputs`, at attempt 1. The key is a hash of the inputs,
     /// so the same job maps to the same file.
     pub(crate) fn new(kind: JobKind, inputs: serde_json::Value, session_id: Option<&str>) -> Self {
-        Self {
+        let mut checkpoint = Self {
             kind,
             key: key_for(kind, &inputs),
             phase: "started".to_string(),
@@ -110,7 +114,10 @@ impl Checkpoint {
                 })
                 .ok()
                 .map(|d| d.display().to_string()),
-        }
+            lock_key: None,
+        };
+        checkpoint.lock_key = crate::hook_run::job_lock::key_of(&checkpoint);
+        checkpoint
     }
 
     /// Whether the job has no try left. A resumed job counts its runs from 1, so it ends at

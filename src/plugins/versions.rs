@@ -12,6 +12,8 @@ use crate::plugins::cache::MarketplacePluginEntry;
 
 /// The record file, in the state folder of the user.
 const RECORD_FILE: &str = "plugin-versions.json";
+/// The lock of the record file. A sync and a session start both load it, change it, and save it.
+const LOCK_FILE: &str = "plugin-versions.lock";
 /// The layout number of the record file.
 const RECORD_FORMAT: u32 = 1;
 /// A record or a manifest larger than this is not read.
@@ -99,6 +101,7 @@ fn crosses_major(old: &Version, new: &Version) -> bool {
 /// # Errors
 /// The record cannot be read or written.
 pub(crate) fn record_sync(state_dir: &Path, seen: &[Seen]) -> anyhow::Result<Vec<Crossed>> {
+    let _lock = lock(state_dir)?;
     let mut record = match load(state_dir) {
         Ok(record) => record,
         // Bad content never gets better, so it starts again. Another read error can pass.
@@ -188,6 +191,7 @@ pub(crate) fn warning_text(crossed: &[Crossed], pins: &[Option<String>]) -> Stri
 /// # Errors
 /// The record cannot be read or written.
 pub(crate) fn amend_notice(state_dir: &Path, short: &str, full: &str) -> anyhow::Result<()> {
+    let _lock = lock(state_dir)?;
     let mut record = load(state_dir)?;
     match record.notice.take() {
         Some(notice) if notice.contains(short) => {
@@ -206,12 +210,32 @@ pub(crate) fn amend_notice(state_dir: &Path, short: &str, full: &str) -> anyhow:
 /// # Errors
 /// The record cannot be read or written.
 pub(crate) fn take_notice(state_dir: &Path) -> anyhow::Result<Option<String>> {
+    // With no record there is no notice, and a session start then writes nothing.
+    if read(state_dir)?.is_none() {
+        return Ok(None);
+    }
+    let _lock = lock(state_dir)?;
     let mut record = load(state_dir)?;
     let notice = record.notice.take();
     if notice.is_some() {
         save(state_dir, &mut record)?;
     }
     Ok(notice)
+}
+
+/// Hold the record until the returned file drops.
+fn lock(state_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let path = state_dir.join(LOCK_FILE);
+    crate::paths::create_dir_owner_only(state_dir)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    crate::paths::refuse_symlink(&mut options);
+    let file = options
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
 }
 
 fn load(state_dir: &Path) -> anyhow::Result<Record> {
