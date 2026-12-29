@@ -356,6 +356,7 @@ fn a_finished_job_leaves_no_lock_file_from_the_resume() {
 }
 
 mod drain_and_age;
+mod restart;
 
 /// #4646: a drainer that cannot start is told, because the queued records then wait.
 #[test]

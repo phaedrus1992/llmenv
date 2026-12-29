@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `llmenv drain` no longer prints an empty queue when another process removes a stuck job file during the run, and a resumed job keeps a change that it made just before. ([#4640](https://github.com/phaedrus1992/llmenv/issues/4640))
 - `llmenv drain` no longer reports an empty queue when a damaged record file with an unusual name stays. ([#4642](https://github.com/phaedrus1992/llmenv/issues/4642))
 - `llmenv drain` now names the jobs that it cannot check, with a fix, and the job lock cleanup logs the files that it cannot read. ([#4655](https://github.com/phaedrus1992/llmenv/issues/4655))
 - A second corrupt `settings.json` no longer replaces the saved copy of the first. ([#4643](https://github.com/phaedrus1992/llmenv/issues/4643))

@@ -22,6 +22,8 @@ pub(super) struct Drained {
     pub(super) removed: usize,
     /// Jobs that belong in the removed count, but whose job file cannot be removed.
     pub(super) unremovable: usize,
+    /// The job files that `stuck` and `unremovable` count.
+    pub(super) left_behind: Vec<PathBuf>,
     /// Jobs left alone because a record process of the same job holds the lock.
     pub(super) held: usize,
     /// Jobs whose record the memory server accepted, but whose job file cannot be removed.
@@ -228,7 +230,7 @@ impl Run<'_> {
             return false;
         };
         let removed = self.dropped.drop_job(path, checkpoint, &reason);
-        self.count_removal(removed);
+        self.count_removal(path, removed);
         true
     }
 
@@ -244,11 +246,12 @@ impl Run<'_> {
     }
 
     /// Count a job that the run removed with no write, or could not remove.
-    fn count_removal(&mut self, removed: bool) {
+    fn count_removal(&mut self, path: &Path, removed: bool) {
         if removed {
             self.done.removed += 1;
         } else {
             self.done.unremovable += 1;
+            self.done.left_behind.push(path.to_path_buf());
         }
     }
 
@@ -277,7 +280,7 @@ impl Run<'_> {
                 let removed = self
                     .dropped
                     .drop_job(path, checkpoint, "its payload cannot be read");
-                self.count_removal(removed);
+                self.count_removal(path, removed);
                 drop(held);
                 return Ok(Step::Next);
             }
@@ -285,7 +288,7 @@ impl Run<'_> {
         if let Err(failure) = (self.record)(checkpoint, payload) {
             return match settle_failure(path, checkpoint, failure, &mut self.dropped)? {
                 settled @ (Settled::Dropped | Settled::Stuck) => {
-                    self.count_removal(matches!(settled, Settled::Dropped));
+                    self.count_removal(path, matches!(settled, Settled::Dropped));
                     drop(held);
                     Ok(Step::Next)
                 }
@@ -302,6 +305,7 @@ impl Run<'_> {
                 &e,
             );
             self.done.stuck += 1;
+            self.done.left_behind.push(path.to_path_buf());
             return Ok(Step::Recorded);
         }
         drop(held);

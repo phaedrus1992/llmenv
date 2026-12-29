@@ -672,7 +672,7 @@ A job file that fails to read for a passing reason stays in the queue, and the n
 When a stop happens, the command prints `Stopped on an error. Records still queued: N.` after the counts above.
 The record stays queued, with every record behind it.
 A record that fails for the third time is removed with a notice, and the drain goes on with the next record.
-A failure from a slow server does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).
+A failure that can pass, such as a slow server, does not use up an attempt of a fresh record (see [MCP](mcp.md#write-breaker)).
 
 The command moves into the project of each job, so it needs an absolute `LLMENV_STATE_DIR`, or none.
 It refuses a relative path and names the fix.
