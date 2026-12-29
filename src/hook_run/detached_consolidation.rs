@@ -78,8 +78,8 @@ fn at<E: Into<anyhow::Error>>(notice: &'static str) -> impl FnOnce(E) -> Failure
     }
 }
 
-/// [`run_consolidation_at`] under the lock of the project of the current folder. A run that finds
-/// the lock held stops, and its checkpoint stays for a later session.
+/// [`run_consolidation_at`] under the lock that the checkpoint names, which a resume also takes.
+/// A run that finds the lock held stops, and its checkpoint stays for a later session.
 fn run_one_per_project(
     config_path: &std::path::Path,
     checkpoint: &std::path::Path,
@@ -89,8 +89,12 @@ fn run_one_per_project(
     let cwd = std::env::current_dir()
         .map_err(|e| anyhow::anyhow!("cannot read the working directory to name the project: {e}"))
         .map_err(at(CONFIG_NOTICE))?;
-    let lock =
-        job_lock::of_project(checkpoint, JobKind::Consolidation, &cwd).map_err(at(STATE_NOTICE))?;
+    let lock = match crate::hook_run::checkpoint::load(checkpoint) {
+        Ok(job) => job_lock::of_checkpoint(checkpoint, &job),
+        // The run itself reports a checkpoint that cannot be read.
+        Err(_) => job_lock::of_project(checkpoint, JobKind::Consolidation, &cwd),
+    }
+    .map_err(at(STATE_NOTICE))?;
     job_lock::run_locked(&lock, JobKind::Consolidation, Some(checkpoint), || {
         run_consolidation_at(config_path, Some(checkpoint))
     })
@@ -259,6 +263,23 @@ mod tests {
         let cp = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
         let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
         run_consolidation(&dir.path().join("missing.yaml"), Some(&file)).unwrap_err();
+    }
+
+    /// #4699: the job takes the lock of the stored key, as a resume does.
+    #[test]
+    fn a_job_takes_the_lock_of_its_stored_key() {
+        use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+        use crate::hook_run::job_lock;
+        let dir = tempfile::tempdir().unwrap();
+        let mut cp = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        cp.lock_key = Some("a-project-of-another-name".into());
+        let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
+        let lock = job_lock::of_checkpoint(&file, &cp).unwrap();
+        let _held = job_lock::take(&lock, JobKind::Consolidation)
+            .unwrap()
+            .unwrap();
+        // A held lock stops the job before it reads the missing config.
+        run_consolidation(&dir.path().join("missing.yaml"), Some(&file)).unwrap();
     }
 
     /// #4217: a config that cannot be read names the config, not the memory server, and the
