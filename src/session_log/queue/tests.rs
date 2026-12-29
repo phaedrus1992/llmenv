@@ -11,7 +11,7 @@ use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
     DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with,
-    pending::{event_millis, pending_records},
+    pending::{event_millis, pending_counted},
     start_drainer_with,
 };
 
@@ -95,7 +95,7 @@ fn a_drain_records_the_queue_in_event_order_and_removes_each_job() {
             "2026-12-04T04:00:02Z"
         ]
     );
-    assert!(pending_records(dir.path()).unwrap().is_empty());
+    assert!(pending_counted(dir.path()).unwrap().jobs.is_empty());
 }
 
 /// A drain that fails on the record call names the memory server. A drain that cannot read the
@@ -184,7 +184,9 @@ fn a_queue_folder_that_cannot_be_read_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("checkpoints"), b"not a folder").unwrap();
 
-    let err = pending_records(dir.path()).unwrap_err();
+    let err = pending_counted(dir.path())
+        .map(|scan| scan.jobs)
+        .unwrap_err();
 
     assert!(
         err.to_string().contains("cannot read the transcript queue"),
@@ -208,7 +210,7 @@ fn one_drain_stops_at_the_cap_and_leaves_the_rest() {
     .unwrap();
 
     assert_eq!(recorded, 1);
-    assert_eq!(pending_records(dir.path()).unwrap().len(), 2);
+    assert_eq!(pending_counted(dir.path()).unwrap().jobs.len(), 2);
 }
 
 #[test]
@@ -245,7 +247,7 @@ fn an_event_time_that_does_not_parse_sorts_last() {
     .unwrap();
     queue_at(dir.path(), "2026-12-04T04:00:01Z");
 
-    let jobs = pending_records(dir.path()).unwrap();
+    let jobs = pending_counted(dir.path()).unwrap().jobs;
     let last = jobs.last().unwrap();
 
     assert_eq!(last.0, unreadable);
@@ -363,7 +365,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
         )
         .unwrap();
     }
-    pending_records(dir.path()).unwrap();
+    pending_counted(dir.path()).unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     let ours: Vec<&str> = notices
         .lines()

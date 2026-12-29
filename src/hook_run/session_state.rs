@@ -2,9 +2,11 @@
 //! `repeat_detect` each keep under `state_dir/<feature>/{session_id}.json`.
 
 mod orphan_locks;
+mod timed_lock;
 pub(crate) use orphan_locks::prune_orphan_locks;
 #[cfg(test)]
 use orphan_locks::prune_orphan_locks_with;
+pub(crate) use timed_lock::lock_state_file_timed;
 
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
@@ -12,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::materialize::cache::{AgeSource, file_stamp_trusted};
-use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
 /// A hook must not stall the agent on a busy state file, so a lock gives up after about 200 ms.
 const LOCK_POLL: Duration = Duration::from_millis(10);
@@ -67,59 +68,6 @@ fn open_lock_file(dir: &Path, key: &str, label: &str) -> Result<(File, PathBuf),
         .open(&path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     Ok((file, path))
-}
-
-/// [`lock_state_file_why`] with the poll count and wait time, whether or not the lock was taken.
-///
-/// # Errors
-/// As [`lock_state_file_why`].
-pub(crate) fn lock_state_file_timed(
-    dir: &Path,
-    key: &str,
-    label: &str,
-) -> (Result<File, String>, LockTiming) {
-    let mut timing = LockTiming::default();
-    let start = std::time::Instant::now();
-    let mut tries = 0;
-    let (file, path, outcome) = loop {
-        let (file, path) = match open_lock_file(dir, key, label) {
-            Ok(opened) => opened,
-            Err(why) => return not_taken(why, timing),
-        };
-        let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
-        timing.attempts = timing.attempts.saturating_add(polls);
-        tries += 1;
-        if outcome.is_ok() && tries < OPEN_TRIES && was_replaced(&file, &path) {
-            continue;
-        }
-        break (file, path, outcome);
-    };
-    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
-    match outcome {
-        Ok(()) => {
-            // Without a fresh age, the orphan prune can remove this live lock.
-            if let Err(why) = refresh_lock_age(&file, &path) {
-                return not_taken(why, timing);
-            }
-            (Ok(file), timing)
-        }
-        Err(LockWaitError::Io(e)) => {
-            let why = format!(
-                "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
-                path.display()
-            );
-            not_taken(why, timing)
-        }
-        Err(LockWaitError::StillHeld) => {
-            let why = format!(
-                "llmenv: the {label} lock {} stays held by another hook of this session, so this \
-                 hook used its fallback. Fix: wait for that hook to finish, or end the session \
-                 that holds it.",
-                path.display()
-            );
-            not_taken(why, timing)
-        }
-    }
 }
 
 /// Lock `dir/<key>.lock` only when it is free, without polling: a caller that starts one
