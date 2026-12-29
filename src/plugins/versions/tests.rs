@@ -168,3 +168,21 @@ fn a_manifest_of_some_kilobytes_is_read() {
     std::fs::write(dir.path().join("plugin.json"), manifest).unwrap();
     assert_eq!(plugin_version(dir.path()), Some(Version::new(1, 2, 3)));
 }
+
+/// #4690: a sync waits while another process holds the record.
+#[test]
+fn a_sync_waits_for_the_record_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().to_path_buf();
+    let held = super::lock(&state).unwrap();
+    let other = state.clone();
+    let sync = std::thread::spawn(move || super::record_sync(&other, &[]).map(|_| ()));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        !state.join("plugin-versions.json").exists(),
+        "saved with the lock held"
+    );
+    drop(held);
+    sync.join().unwrap().unwrap();
+    assert!(state.join("plugin-versions.json").exists());
+}
