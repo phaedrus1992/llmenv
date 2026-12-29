@@ -107,3 +107,17 @@ fn the_same_files_in_the_first_read_and_a_listing_count_once() {
         "{out}"
     );
 }
+
+/// #4655: a job that cannot be checked is named, so a second drain is not the only advice.
+#[test]
+fn a_job_that_cannot_be_checked_names_doctor() {
+    let done = Drained {
+        unchecked: 2,
+        ..Drained::default()
+    };
+
+    let text = super::waiting(&done);
+
+    assert!(text.contains("cannot be checked: 2"), "{text}");
+    assert!(text.contains("llmenv doctor"), "{text}");
+}

@@ -35,6 +35,8 @@ pub(super) struct Drained {
     /// Jobs left in the queue because their lock file cannot be opened or checked. The run goes on
     /// with the jobs behind them.
     pub(super) lock_faults: usize,
+    /// Jobs left in the queue because their job file cannot be checked.
+    pub(super) unchecked: usize,
     /// The open write breaker ended the run.
     pub(super) paused: bool,
     /// How many times the run listed the queue folder. Only a test reads it.
@@ -203,11 +205,14 @@ impl Run<'_> {
                 NotLocked::Finished => {}
                 NotLocked::Held => self.done.held += 1,
                 // The job file stays, so the read of the queue after the run counts it as queued.
-                NotLocked::Unknown(e) => tracing::error!(
-                    file = %path.display(),
-                    error = %e,
-                    "cannot tell if a record process holds the job, so the job stays queued"
-                ),
+                NotLocked::Unknown(e) => {
+                    self.done.unchecked += 1;
+                    tracing::error!(
+                        file = %path.display(),
+                        error = %e,
+                        "cannot tell if a record process holds the job, so the job stays queued"
+                    );
+                }
             }
             return Ok(Step::Next);
         };
@@ -313,7 +318,8 @@ enum NotLocked {
     Unknown(std::io::Error),
 }
 
-/// The reason for a lock that was not taken, from the check of the job file.
+/// The reason for a lock that was not taken, from the check of the job file. No test can make the
+/// check fail between the lock and the check, so the answers are a type that a test can name.
 fn why_not_locked(exists: std::io::Result<bool>) -> NotLocked {
     match exists {
         Ok(false) => NotLocked::Finished,

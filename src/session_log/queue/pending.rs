@@ -5,14 +5,6 @@ use std::path::{Path, PathBuf};
 use super::corrupt::{CorruptJobs, Tally};
 use crate::hook_run::checkpoint::{self, Checkpoint, Entry, JobKind};
 
-/// The pending transcript records, in the order they happened. A corrupt job file is removed with
-/// a notice: it cannot be recorded, and leaving it would repeat that notice on every drain run.
-/// A queue folder that cannot be read is an error, because "no jobs" there would read as success.
-#[cfg(test)]
-pub(super) fn pending_records(state_dir: &Path) -> anyhow::Result<Vec<(PathBuf, Checkpoint)>> {
-    pending_counted(state_dir).map(|scan| scan.jobs)
-}
-
 /// What one pass over the queue folder found.
 pub(super) struct Scan {
     /// The pending records, in the order they happened.
@@ -21,8 +13,10 @@ pub(super) struct Scan {
     pub(super) files: Tally,
 }
 
-/// [`pending_records`], with the counts of the job files that cannot be read. It also removes a
-/// job file with bad content, so a caller holds the drain lock, or accepts that removal.
+/// The pending transcript records, in the order they happened, and the counts of the job files
+/// that cannot be read. It removes a job file with bad content, because a record of it is
+/// impossible, so a caller holds the drain lock or accepts that removal. A queue folder that
+/// cannot be read is an error, because "no jobs" there would read as success.
 pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
     let dir = checkpoint::dir_path(state_dir);
     let mut jobs: Vec<(Option<i128>, PathBuf, Checkpoint)> = Vec::new();

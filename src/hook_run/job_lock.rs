@@ -330,20 +330,39 @@ pub(crate) fn remove_if_finished(checkpoint: &Path) {
 /// lock for minutes, so a file this old has no holder. Fail-soft: an entry that cannot be read or
 /// removed is logged and skipped.
 pub(crate) fn prune(dir: &Path, max_age_days: u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            tracing::error!("cannot list {} to prune job locks: {e}", dir.display());
+            return;
+        }
     };
     let max_age = std::time::Duration::from_secs(max_age_days.saturating_mul(86_400));
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tracing::error!("cannot read an entry of {}: {e}", dir.display());
+                continue;
+            }
+        };
         let path = entry.path();
         if !is_job_lock_name(&entry.file_name()) {
             continue;
         }
-        let age = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok());
+        // A time in the future gives no age, so the file stays.
+        let age = match entry.metadata().and_then(|meta| meta.modified()) {
+            Ok(modified) => modified.elapsed().ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                tracing::error!(
+                    "cannot read the age of the job lock {}: {e}",
+                    path.display()
+                );
+                None
+            }
+        };
         if age.is_some_and(|age| age > max_age)
             && let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound

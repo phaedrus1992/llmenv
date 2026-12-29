@@ -184,7 +184,17 @@ fn inject_context_mode(
         .any(|m| m.name == crate::config::CONTEXT_MODE_MARKETPLACE)
 }
 
-/// Select and resolve all plugin collections for the active host.
+/// [`resolve_plugins_with`] with the flag of `config.yaml`, for the tests.
+#[cfg(test)]
+pub(crate) fn resolve_plugins(
+    config: &Config,
+    active_tags: &BTreeSet<String>,
+) -> Result<ResolvedPlugins, ResolveError> {
+    resolve_plugins_with(config, active_tags, config.context_mode_enabled())
+}
+
+/// Select and resolve all plugin collections for the active host. `context_mode` adds the
+/// built-in plugin, and the caller reads it from the merged bundles.
 ///
 /// `active_tags` is the union of tags emitted by matching scopes. Collections
 /// are visited in declaration order; the plugins of each selected collection are
@@ -198,18 +208,6 @@ fn inject_context_mode(
 /// or a plugin referencing a marketplace not declared at the top level.
 /// (Validation catches these too, but resolution must not silently emit garbage
 /// when called on a config that bypassed validation.)
-#[cfg(test)]
-pub(crate) fn resolve_plugins(
-    config: &Config,
-    active_tags: &BTreeSet<String>,
-) -> Result<ResolvedPlugins, ResolveError> {
-    resolve_plugins_with(config, active_tags, config.context_mode_enabled())
-}
-
-/// [`resolve_plugins`] with the context-mode flag given, for a caller that merged the bundles.
-///
-/// # Errors
-/// As [`resolve_plugins`].
 pub(crate) fn resolve_plugins_with(
     config: &Config,
     active_tags: &BTreeSet<String>,

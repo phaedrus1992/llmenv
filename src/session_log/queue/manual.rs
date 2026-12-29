@@ -227,6 +227,12 @@ fn waiting(done: &Drained) -> String {
             done.lock_faults
         ));
     }
+    if done.unchecked > 0 {
+        text.push_str(&format!(
+            " Jobs whose file cannot be checked: {}. Run `llmenv doctor` to check the state folder.",
+            done.unchecked
+        ));
+    }
     text
 }
 
