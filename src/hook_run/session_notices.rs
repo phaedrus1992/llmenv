@@ -128,12 +128,17 @@ fn stale_tmp_hint(
         )
     });
     // A failed write repeats the hint in the next session, so the problem is shown each time.
-    let write_problem = std::fs::write(&marker, day.to_string()).err().map(|e| {
-        problem_notice(
-            &format!("cannot write {}: {e}", marker.display()),
-            STATE_FIX,
-        )
-    });
+    // A folder that could not be read is checked again too (#4793).
+    let write_problem = errors
+        .is_empty()
+        .then(|| std::fs::write(&marker, day.to_string()).err())
+        .flatten()
+        .map(|e| {
+            problem_notice(
+                &format!("cannot write {}: {e}", marker.display()),
+                STATE_FIX,
+            )
+        });
     let hint = (summary.count > 0).then(|| stale_tmp_text(&summary, hours));
     let unreadable = (summary.unreadable > 0).then(|| {
         problem_notice(
@@ -419,5 +424,22 @@ mod failure_tests {
             notice.is_some_and(|n| n.contains("could not be read")),
             "an unreadable entry must be reported"
         );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_reported_again_the_same_day() {
+        let state = tempfile::tempdir().unwrap();
+        fs::write(state.path().join("tmp"), "not a folder").unwrap();
+        let now = SystemTime::now();
+        for _ in 0..2 {
+            let notice = stale_tmp_hint(
+                (state.path(), state.path()),
+                168,
+                now,
+                crate::materialize::cache::AgeSource::MtimeOnly,
+                || Ok(Vec::new()),
+            );
+            assert!(notice.is_some_and(|n| n.contains("check failed")));
+        }
     }
 }
