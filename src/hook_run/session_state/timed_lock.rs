@@ -34,7 +34,13 @@ fn lock_after_open(
     let (file, path, outcome) = loop {
         let (file, path) = match open_lock_file(dir, key, label) {
             Ok(opened) => opened,
-            Err(why) => return not_taken(why, timing),
+            Err(why) => {
+                // A later try follows a poll, so the trace keeps its wait time.
+                if tries > 0 {
+                    timing.wait_us = micros_since(start);
+                }
+                return not_taken(why, timing);
+            }
         };
         let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
         timing.attempts = timing.attempts.saturating_add(polls);
@@ -50,12 +56,13 @@ fn lock_after_open(
                      `llmenv doctor` to check the state folder.",
                     path.display()
                 );
+                timing.wait_us = micros_since(start);
                 return not_taken(why, timing);
             }
         }
         break (file, path, outcome);
     };
-    timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+    timing.wait_us = micros_since(start);
     match outcome {
         Ok(()) => {
             // Without a fresh age, the orphan prune can remove this live lock.
@@ -83,6 +90,10 @@ fn lock_after_open(
     }
 }
 
+fn micros_since(start: std::time::Instant) -> u64 {
+    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
@@ -93,12 +104,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut opens = 0;
 
-        let (lock, _timing) = lock_after_open(dir.path(), "key", "test", |path| {
+        let (lock, timing) = lock_after_open(dir.path(), "key", "test", |path| {
             opens += 1;
+            std::thread::sleep(std::time::Duration::from_millis(1));
             std::fs::remove_file(path).unwrap();
         });
 
         assert!(lock.is_err());
+        assert!(timing.wait_us >= 1000, "{timing:?}");
         assert_eq!(opens, OPEN_TRIES);
+    }
+
+    #[test]
+    fn a_later_open_that_fails_keeps_the_wait_time() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let (lock, timing) = lock_after_open(dir.path(), "key", "test", |path| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::fs::remove_file(path).unwrap();
+            // A folder at the lock path makes the next open fail.
+            std::fs::create_dir(path).unwrap();
+        });
+
+        assert!(lock.is_err());
+        assert!(timing.wait_us >= 1000, "{timing:?}");
     }
 }

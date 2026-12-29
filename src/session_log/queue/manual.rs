@@ -268,8 +268,8 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Tally, left: Option
     }
     if files.kept > 0 {
         report.line(&format!(
-            "Job files that cannot be read now and stay queued: {}. Run `llmenv doctor` to check \
-             the permissions of the state folder.",
+            "Job files that cannot be read now and stay queued: {}. The llmenv log names each one. \
+             Run `llmenv doctor` to check the state folder.",
             files.kept
         ));
     }
