@@ -239,16 +239,25 @@ fn unset_stale_vars(vars: &BTreeMap<String, String>, shared_tmp: &Path, cache_di
     ]
     .iter()
     .any(|marker| std::env::var_os(marker).is_some());
-    let stale = if in_engine {
-        Vec::new()
-    } else {
-        crate::adapter::temp_dir::stale_shell_vars(
-            |name| std::env::var_os(name),
-            shared_tmp,
-            cache_dir_root,
-        )
-    };
-    for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
+    // A shell of an engine keeps what it has.
+    if in_engine {
+        return;
+    }
+    let stale = crate::adapter::temp_dir::stale_shell_vars(
+        |name| std::env::var_os(name),
+        shared_tmp,
+        cache_dir_root,
+    );
+    // With no project scope, a value of an earlier project would make the shell hook export on
+    // each prompt (#4685).
+    let left_project = ["LLMENV_ACTIVE_PROJECT", "LLMENV_PROJECT_ROOT"]
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some());
+    for name in stale
+        .into_iter()
+        .chain(left_project)
+        .filter(|name| !vars.contains_key(*name))
+    {
         println!("unset {name}");
     }
 }

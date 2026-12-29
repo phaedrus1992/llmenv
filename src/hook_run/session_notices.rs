@@ -45,11 +45,8 @@ pub(super) fn session_start_notices(
         (h, r) => h.or(r),
     };
     let t_stale = std::time::Instant::now();
-    // The state folder that holds the shared temp folder, which an engine state folder is not.
-    let tmp_state = crate::adapter::temp_dir::shared_dir().map(|mut dir| {
-        dir.pop();
-        dir
-    });
+    // The state folder of this session, which `clean` sweeps with the shared temp folder.
+    let tmp_state = crate::paths::state_dir();
     let hint = match (config.cache.tmp_gc_hours(), tmp_state) {
         // `null` turns the state/tmp sweep off, so no entry is stale (#2829, #4046).
         (None, _) => None,
@@ -111,11 +108,13 @@ fn stale_tmp_hint(
         }
     }
     let older_than = Duration::from_secs(hours.saturating_mul(3600));
-    let summary = match tmp_sweep::stale_summary_with(
-        state_dir,
-        crate::materialize::expiry::AgeRule { older_than, source },
-        in_use,
-    ) {
+    let summary = match crate::adapter::temp_dir::sweep_dirs(state_dir).and_then(|dirs| {
+        tmp_sweep::stale_summary_of(
+            &dirs,
+            crate::materialize::expiry::AgeRule { older_than, source },
+            in_use,
+        )
+    }) {
         Ok(summary) => summary,
         Err(e) => {
             return Some(problem_notice(
