@@ -1,3 +1,4 @@
+use quarantine::quarantine_unparseable_settings;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -20,6 +21,7 @@ use hooks_sidecar::read_hooks_sidecar;
 use lsp_plugin::write_lsp_plugin;
 
 mod hook_purge;
+mod quarantine;
 pub(crate) use hook_events::lifecycle_hook_registrations;
 use hook_events::{ADAPTIVE_RECALL_HOOK_EVENTS, BASELINE_HOOK_EVENTS, SESSION_LOG_HOOK_EVENTS};
 mod hooks_sidecar;
@@ -1301,35 +1303,6 @@ fn dedup_hooks_doc(hooks: &mut serde_json::Value) {
             }
         }
     }
-}
-
-/// Move a `settings.json` that is not valid JSON aside, so the render that replaces it does not
-/// destroy the keys that Claude Code or a plugin wrote there. The file is renamed to
-/// `settings.json.corrupt`; a rename that fails stops the render rather than overwrite the file.
-fn quarantine_unparseable_settings(
-    path: &Path,
-    parse_error: &serde_json::Error,
-) -> anyhow::Result<()> {
-    // #2883: move the link target aside, not the link, so a dotfiles-managed link stays.
-    let path = crate::paths::resolve_user_link(path)?;
-    let path = path.as_path();
-    let mut backup = path.as_os_str().to_owned();
-    backup.push(".corrupt");
-    let backup = std::path::PathBuf::from(backup);
-    std::fs::rename(path, &backup).map_err(|e| {
-        anyhow::anyhow!(
-            "{} is not valid JSON ({parse_error}) and cannot be moved aside to {}: {e}. Fix or \
-             remove the file.",
-            path.display(),
-            backup.display()
-        )
-    })?;
-    eprintln!(
-        "warning: {} is not valid JSON ({parse_error}). It was moved to {} and replaced.",
-        path.display(),
-        backup.display()
-    );
-    Ok(())
 }
 
 /// Merge llmenv's freshly-rendered settings (`fresh`) onto whatever already

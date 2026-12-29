@@ -87,8 +87,6 @@ fn major_version_notice() -> Option<String> {
         })
 }
 
-/// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or
-/// when nothing is stale. A failed check returns a notice, so the problem reaches the agent.
 /// The notice for the state folders that could not be read.
 fn folder_notice(errors: &[String]) -> Option<String> {
     (!errors.is_empty()).then(|| {
@@ -99,6 +97,8 @@ fn folder_notice(errors: &[String]) -> Option<String> {
     })
 }
 
+/// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or
+/// when nothing is stale. A failed check returns a notice, so the problem reaches the agent.
 fn stale_tmp_hint(
     (marker_dir, session_dir): (&Path, &Path),
     hours: u64,

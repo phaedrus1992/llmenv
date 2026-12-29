@@ -1794,7 +1794,6 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     // Write llmenv-status.json (#836 Task 11) before the manifest is written so
     // the file exists on disk by the time write_cache_manifest's reconciliation
     // pass runs, and so it can be added to the owned set below.
-    let throttle_configs: &[crate::config::Throttle] = manifest.throttle.as_slice();
     let config_stale = Some(crate::materialize::ConfigStaleInputs {
         booted_hash: booted_hash.as_deref(),
         current_hash: rendered_hash,
@@ -1802,8 +1801,7 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     let status_data = crate::materialize::collect_status_data(
         config,
         active,
-        throttle_configs,
-        &manifest.capabilities.mcp,
+        manifest,
         config_stale,
         adapter_root,
         config.cache.hashing,

@@ -198,6 +198,7 @@ fn inject_context_mode(
 /// or a plugin referencing a marketplace not declared at the top level.
 /// (Validation catches these too, but resolution must not silently emit garbage
 /// when called on a config that bypassed validation.)
+#[cfg(test)]
 pub(crate) fn resolve_plugins(
     config: &Config,
     active_tags: &BTreeSet<String>,
