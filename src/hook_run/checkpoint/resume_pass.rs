@@ -5,6 +5,9 @@ use super::*;
 /// The least time between two runs that the sender starts for one job, in seconds.
 const SENDER_WAIT: u64 = 3600;
 
+const DRAINER_NOT_STARTED: &str = "llmenv: the queue drainer did not start, so the queued \
+     session log records wait. Fix: run `llmenv drain`. The cause is in the llmenv log.";
+
 /// Run every stale checkpoint again: bump its attempt count, restart its clock, and hand it to
 /// `spawn`. A checkpoint at [`MAX_ATTEMPTS`] stays for doctor, a fresh one is left alone because
 /// its child may still be running, a kind that is not resumable is skipped, and one that can never
@@ -73,7 +76,9 @@ fn resume(
             // on the lock.
             if !drain_started {
                 drain_started = spawn(&checkpoint, &path)
-                    .inspect_err(|e| tracing::error!("the queue drainer did not start: {e:#}"))
+                    .inspect_err(|e| {
+                        crate::agent_notice::record_fixed_with_cause(DRAINER_NOT_STARTED, e);
+                    })
                     .is_ok();
             }
             continue;

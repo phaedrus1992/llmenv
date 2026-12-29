@@ -47,13 +47,21 @@ pub(crate) fn key_of(checkpoint: &crate::hook_run::checkpoint::Checkpoint) -> Op
     if checkpoint.kind != JobKind::Consolidation {
         return None;
     }
-    crate::memory::project::session_project(Path::new(cwd)).ok()
+    crate::memory::project::session_project(Path::new(cwd))
+        .inspect_err(|e| tracing::warn!("no project name for the lock of a job in {cwd}: {e:#}"))
+        .ok()
 }
 
 /// The project name is the same from a subfolder and from a linked worktree. A name that cannot
 /// be read falls back to the folder, and the job itself reports the cause.
 fn project_key(cwd: &Path) -> String {
-    crate::memory::project::session_project(cwd).unwrap_or_else(|_| cwd.display().to_string())
+    crate::memory::project::session_project(cwd).unwrap_or_else(|e| {
+        tracing::warn!(
+            "no project name for {}, so the folder names the lock: {e:#}",
+            cwd.display()
+        );
+        cwd.display().to_string()
+    })
 }
 
 fn of_key(checkpoint_path: &Path, kind: JobKind, key: &str) -> anyhow::Result<PathBuf> {
@@ -88,44 +96,84 @@ pub(crate) fn of_checkpoint(
         (JobKind::Consolidation, Some(cwd)) => {
             of_project(path, JobKind::Consolidation, Path::new(cwd))
         }
+        (JobKind::Consolidation, None) => {
+            tracing::warn!(
+                "the checkpoint {} records no working directory, so its lock covers this \
+                 checkpoint only and not the project",
+                path.display()
+            );
+            Ok(beside(path))
+        }
         _ => Ok(beside(path)),
     }
 }
 
-/// The lock at `lock` for a job of `kind`, or `None` when another job holds it, or when a finished
-/// job removed or replaced the lock file after this call opened it. The lock is the system lock
-/// on the open file, which the system releases when the job exits, even after a crash. The file
-/// keeps the text of the last holder until the next holder writes its own.
+/// How often [`take`] opens the lock file again after a finished job removed or replaced it.
+const TAKE_TRIES: usize = 3;
+
+/// A job lock that this process holds. A drop clears the holder text, so no later notice names
+/// this process.
+#[derive(Debug)]
+pub(crate) struct Held(File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The lock is still held here, so no other holder can lose its text.
+        if let Err(e) = self.0.set_len(0) {
+            tracing::warn!("cannot clear the holder text of a job lock: {e}");
+        }
+    }
+}
+
+/// The lock at `lock` for a job of `kind`, or `None` when another job holds it. The lock is the
+/// system lock on the open file, which the system releases when the job exits, even after a
+/// crash. A job that crashed leaves its holder text until the next holder writes its own.
 ///
 /// # Errors
 /// The lock file cannot be opened, the system refuses the lock for a reason other than a holder,
 /// or the lock file cannot be compared with the open file.
-pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
+pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<Held>> {
+    take_after_open(lock, kind, || {})
+}
+
+/// [`take`] with a step between the open and the lock, so a test can remove the file there.
+fn take_after_open(
+    lock: &Path,
+    kind: JobKind,
+    mut after_open: impl FnMut(),
+) -> anyhow::Result<Option<Held>> {
     let job = kind.as_str();
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     crate::paths::refuse_symlink(&mut options);
-    let file = options.open(lock).map_err(|e| {
-        anyhow::anyhow!(
-            "the {job} lock {} cannot be opened: {e}. Fix: check that the state folder is writable.",
-            lock.display()
-        )
-    })?;
-    match file.try_lock() {
-        Ok(()) => {
-            if !is_the_file_at(&file, lock)? {
-                return Ok(None);
+    for _ in 0..TAKE_TRIES {
+        let file = options.open(lock).map_err(|e| {
+            anyhow::anyhow!(
+                "the {job} lock {} cannot be opened: {e}. Fix: check that the state folder is \
+                 writable.",
+                lock.display()
+            )
+        })?;
+        after_open();
+        match file.try_lock() {
+            Ok(()) if is_the_file_at(&file, lock)? => {
+                record_holder(&file, lock, job)?;
+                return Ok(Some(Held(file)));
             }
-            record_holder(&file, lock, job)?;
-            Ok(Some(file))
+            // A finished job removed this file, so the next open gets the file that counts.
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => {
+                return Err(anyhow::anyhow!(
+                    "the {job} lock {} cannot be taken: {e}. Fix: check that the state folder is \
+                     writable.",
+                    lock.display()
+                ));
+            }
         }
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(anyhow::anyhow!(
-            "the {job} lock {} cannot be taken: {e}. Fix: check that the state folder is writable.",
-            lock.display()
-        )),
     }
+    Ok(None)
 }
 
 /// Whether `lock` still names the open `file`. A finished job removes its lock file, and a job that
@@ -134,7 +182,7 @@ pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
 /// # Errors
 /// The lock file cannot be checked for a reason other than its absence. The job is not held by
 /// another job then, so the caller must not report it as held.
-fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
+pub(crate) fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(lock)) {
         (Ok(open), Ok(named)) => Ok(open.dev() == named.dev() && open.ino() == named.ino()),
@@ -241,7 +289,7 @@ pub(crate) fn run_locked<T>(
 ///
 /// # Errors
 /// The lock cannot be opened or taken.
-pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
+pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Result<Option<Held>> {
     let lock = beside(checkpoint);
     let Some(held) = take(&lock, kind)? else {
         note_busy(&lock, kind);
@@ -307,20 +355,10 @@ pub(crate) fn prune(dir: &Path, max_age_days: u64) {
 
 /// Whether `name` is a lock file of a job: `<job>-<key>.lock`.
 fn is_job_lock_name(name: &std::ffi::OsStr) -> bool {
-    let Some(name) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else {
-        return false;
-    };
-    [
-        JobKind::Consolidation,
-        JobKind::IcmStore,
-        JobKind::SessionLogRecord,
-        JobKind::CbmIndex,
-    ]
-    .iter()
-    .any(|kind| {
-        name.strip_prefix(kind.as_str())
-            .is_some_and(|rest| rest.starts_with('-'))
-    })
+    name.to_str()
+        .and_then(|n| n.strip_suffix(".lock"))
+        .and_then(JobKind::split_stem)
+        .is_some()
 }
 
 /// The text of the lock file. A link is refused, as in [`take`].
@@ -353,6 +391,9 @@ fn hung_notice(held: &str, now: u64, kind: JobKind) -> Option<String> {
 
 #[cfg(test)]
 mod run_locked_tests;
+
+#[cfg(test)]
+mod take_tests;
 
 #[cfg(test)]
 mod tests;

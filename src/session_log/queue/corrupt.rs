@@ -19,9 +19,13 @@ fn corrupt_removed_notice(count: usize, example: &str) -> String {
     )
 }
 
+fn files_word(count: usize) -> &'static str {
+    if count == 1 { "file" } else { "files" }
+}
+
 /// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
 fn corrupt_stuck_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
+    let files = files_word(count);
     format!(
         "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
          The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
@@ -31,7 +35,7 @@ fn corrupt_stuck_notice(count: usize, example: &str) -> String {
 
 /// The one notice for the queued job files that cannot be read now and stay queued.
 fn kept_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
+    let files = files_word(count);
     format!(
         "llmenv: {count} queued session log job {files} cannot be read now, so the {files} stay \
          queued. The first is {example}, and the llmenv log lists each one. Fix: run `llmenv \
@@ -133,7 +137,7 @@ impl CorruptJobs {
             // The file reads now, so the next pass lists it as a job.
             Ok(_) => {
                 tracing::warn!(file = %path.display(), "a job file failed its first read and reads now, so it stays");
-                FileFate::Untouched
+                FileFate::Kept
             }
         }
     }
@@ -201,16 +205,16 @@ pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
 /// version of llmenv, or a build next to the installed release, writes such a file into the shared
 /// checkpoint folder, and this drain must not remove it.
 pub(super) fn is_other_kind(path: &Path) -> bool {
-    let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
-    let Some(key) = path
+    let record = path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .and_then(|name| name.strip_suffix(".json"))
-        .and_then(|stem| stem.strip_prefix(&prefix))
-    else {
-        return true;
-    };
-    key.is_empty() || key.contains('-')
+        .and_then(checkpoint::JobKind::split_stem);
+    !matches!(
+        record,
+        Some((checkpoint::JobKind::SessionLogRecord, key))
+            if !key.is_empty() && !key.contains('-')
+    )
 }
 
 #[cfg(test)]

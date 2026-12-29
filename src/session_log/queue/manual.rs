@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
+use super::corrupt::Tally;
 use super::pending::{Scan, pending_counted};
 use super::{DRAIN_INTERVAL, DRAIN_LOCK, Drained, Recorder, Stopped, drain_reporting};
 use crate::hook_run::checkpoint::Checkpoint;
@@ -17,7 +18,7 @@ use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
 use crate::session_log::transcript_queue::backlog::Backlog;
 use crate::session_log::transcript_queue::drain;
-use leftover::{Files, leftover, unremovable};
+use leftover::{leftover, unremovable};
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
 /// line for each record.
@@ -126,7 +127,7 @@ fn run_on_demand_with(
     });
     // The queue is read again after the drain. A failed read must not hide the result of the drain.
     let last = pending_counted(state_dir);
-    let ended = conclude(&mut report, result, last, Files::of(&first));
+    let ended = conclude(&mut report, result, last, first.files);
     match (ended, report.finish()) {
         (Ok(()), written) => written,
         (Err(error), Err(written)) => Err(error.context(format!(
@@ -145,7 +146,7 @@ fn conclude(
     report: &mut Report<'_>,
     result: Result<Drained, Stopped>,
     last: anyhow::Result<Scan>,
-    first: Files,
+    first: Tally,
 ) -> anyhow::Result<()> {
     // The read after the drain sees a stuck or kept file again, so its counts replace the first
     // ones. A failed read leaves the first counts as the best answer. A file that the read removed
@@ -156,16 +157,16 @@ fn conclude(
     };
     let (counted, mut files) = match last {
         Ok(scan) => {
-            let files = Files {
-                lost: first.lost + scan.files.removed,
-                ..Files::of(&scan)
+            let files = Tally {
+                removed: first.removed + scan.files.removed,
+                ..scan.files
             };
             (Ok(scan.jobs.len()), files)
         }
         // The run met some files that it could not remove, and the read that would count them
         // again failed, so the run's own count is the best answer.
         Err(e) => {
-            let files = Files {
+            let files = Tally {
                 stuck: first.stuck.max(ran.listed.stuck) + ran.unreadable.stuck,
                 kept: first.kept.max(ran.listed.kept) + ran.unreadable.kept,
                 ..first
@@ -173,7 +174,7 @@ fn conclude(
             (Err(e), files)
         }
     };
-    files.lost += ran.unreadable.removed;
+    files.removed += ran.unreadable.removed;
     let left = counted.as_ref().ok().copied();
     match result {
         Err(stopped) => {
@@ -231,7 +232,7 @@ fn waiting(done: &Drained) -> String {
 
 /// The lines about what a drain did. `left` is `None` when the drain ended on an error or the
 /// queue cannot be counted.
-fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option<usize>) {
+fn summarize(report: &mut Report<'_>, done: &Drained, files: Tally, left: Option<usize>) {
     // A record that the server accepted counts as written, whether or not its job file could be
     // removed.
     let written = done.written();
@@ -246,10 +247,10 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option
             done.removed
         ));
     }
-    if files.lost > 0 {
+    if files.removed > 0 {
         report.line(&format!(
             "Job files removed because they cannot be read: {}. The records are lost.",
-            files.lost
+            files.removed
         ));
     }
     let unremovable = unremovable(done, files);

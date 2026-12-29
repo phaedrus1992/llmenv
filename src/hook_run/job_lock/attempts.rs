@@ -23,7 +23,10 @@ fn give_back_to(checkpoint: &Path, floor: u32) {
     let result = crate::hook_run::checkpoint::update(checkpoint, |cp| {
         cp.attempts = cp.attempts.saturating_sub(1).max(floor);
     });
-    if let Err(e) = result {
+    // The holder can finish the job between the check above and the change.
+    if let Err(e) = result
+        && !super::finished(checkpoint)
+    {
         tracing::error!(
             "cannot give back the resume attempt of {}: {e:#}",
             checkpoint.display()

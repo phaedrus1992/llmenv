@@ -3,10 +3,9 @@
 use super::super::Drained;
 use super::super::corrupt::Tally;
 use super::conclude;
-use super::leftover::Files;
 use super::tests::with_report;
 
-fn report_after_a_failed_read(done: Drained, first: Files) -> String {
+fn report_after_a_failed_read(done: Drained, first: Tally) -> String {
     with_report(|report| {
         let _ = conclude(report, Ok(done), Err(anyhow::anyhow!("no folder")), first);
     })
@@ -22,7 +21,7 @@ fn a_file_that_the_run_could_not_read_is_counted_when_the_final_read_fails() {
         ..Drained::default()
     };
 
-    let out = report_after_a_failed_read(done, Files::default());
+    let out = report_after_a_failed_read(done, Tally::default());
 
     assert!(
         out.contains("Job files that cannot be read now and stay queued: 1."),
@@ -40,8 +39,8 @@ fn the_files_of_the_first_read_and_of_the_run_add_up_when_the_final_read_fails()
         },
         ..Drained::default()
     };
-    let first = Files {
-        lost: 2,
+    let first = Tally {
+        removed: 2,
         stuck: 0,
         kept: 1,
     };
@@ -69,7 +68,7 @@ fn the_files_that_a_listing_of_the_run_met_count_when_the_final_read_fails() {
         ..Drained::default()
     };
 
-    let out = report_after_a_failed_read(done, Files::default());
+    let out = report_after_a_failed_read(done, Tally::default());
 
     assert!(
         out.contains("Job files that cannot be removed: 2."),
@@ -91,8 +90,8 @@ fn the_same_files_in_the_first_read_and_a_listing_count_once() {
         },
         ..Drained::default()
     };
-    let first = Files {
-        lost: 0,
+    let first = Tally {
+        removed: 0,
         stuck: 3,
         kept: 1,
     };

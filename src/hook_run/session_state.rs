@@ -1,6 +1,11 @@
 //! Shared helper for the per-session state files `read_once` and
 //! `repeat_detect` each keep under `state_dir/<feature>/{session_id}.json`.
 
+mod orphan_locks;
+pub(crate) use orphan_locks::prune_orphan_locks;
+#[cfg(test)]
+use orphan_locks::prune_orphan_locks_with;
+
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -74,13 +79,21 @@ pub(crate) fn lock_state_file_timed(
     label: &str,
 ) -> (Result<File, String>, LockTiming) {
     let mut timing = LockTiming::default();
-    let (file, path) = match open_lock_file(dir, key, label) {
-        Ok(opened) => opened,
-        Err(why) => return not_taken(why, timing),
-    };
     let start = std::time::Instant::now();
-    let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
-    timing.attempts = polls;
+    let mut tries = 0;
+    let (file, path, outcome) = loop {
+        let (file, path) = match open_lock_file(dir, key, label) {
+            Ok(opened) => opened,
+            Err(why) => return not_taken(why, timing),
+        };
+        let (polls, outcome) = lock_exclusive_within(&file, LOCK_WAIT, LOCK_POLL);
+        timing.attempts = timing.attempts.saturating_add(polls);
+        tries += 1;
+        if outcome.is_ok() && tries < OPEN_TRIES && was_replaced(&file, &path) {
+            continue;
+        }
+        break (file, path, outcome);
+    };
     timing.wait_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
     match outcome {
         Ok(()) => {
@@ -120,18 +133,51 @@ pub(crate) fn try_lock_state_file(
     key: &str,
     label: &str,
 ) -> Result<Option<File>, String> {
-    let (file, path) = open_lock_file(dir, key, label)?;
-    match file.try_lock() {
-        Ok(()) => {
-            // Without a fresh age, the orphan prune can remove this live lock.
-            refresh_lock_age(&file, &path)?;
-            Ok(Some(file))
+    try_lock_after_open(dir, key, label, || {})
+}
+
+/// [`try_lock_state_file`] with a step between the open and the lock, so a test can remove the
+/// file there.
+fn try_lock_after_open(
+    dir: &Path,
+    key: &str,
+    label: &str,
+    mut after_open: impl FnMut(),
+) -> Result<Option<File>, String> {
+    for _ in 0..OPEN_TRIES {
+        let (file, path) = open_lock_file(dir, key, label)?;
+        after_open();
+        match file.try_lock() {
+            Ok(()) if was_replaced(&file, &path) => {}
+            Ok(()) => {
+                // Without a fresh age, the orphan prune can remove this live lock.
+                refresh_lock_age(&file, &path)?;
+                return Ok(Some(file));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(e) => {
+                return Err(format!(
+                    "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
+                    path.display()
+                ));
+            }
         }
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(e) => Err(format!(
-            "cannot lock {}: {e}. Fix: check the permissions of that file and its folder.",
-            path.display()
-        )),
+    }
+    Ok(None)
+}
+
+/// How often a lock function opens the file again after a prune removed it.
+const OPEN_TRIES: u32 = 3;
+
+/// Whether `path` no longer names the open lock `file`, so no later caller can see its lock. A
+/// check that fails keeps the lock, and the cause is logged.
+fn was_replaced(file: &File, path: &Path) -> bool {
+    match crate::hook_run::job_lock::is_the_file_at(file, path) {
+        Ok(same) => !same,
+        Err(e) => {
+            tracing::warn!("{e:#}");
+            false
+        }
     }
 }
 
@@ -427,72 +473,6 @@ fn entry_is_absent(json: &Path, failures: &mut crate::agent_notice::Batch) -> bo
     }
 }
 
-/// Remove `.lock` files in `dir` older than `max_age_days` whose `.json` is gone. A session in its
-/// first update holds a lock with no `.json` yet; removing that lock would let a second writer
-/// lock a new file and lose an update, so only old locks go.
-pub(crate) fn prune_orphan_locks(dir: &Path, max_age_days: u64) {
-    prune_orphan_locks_with(dir, max_age_days, AgeSource::MtimeOrCtime);
-}
-
-/// [`prune_orphan_locks`] with the age source given (#3275).
-fn prune_orphan_locks_with(dir: &Path, max_age_days: u64, source: AgeSource) {
-    let Some(entries) = read_dir_logged(dir, "stale lock pruning") else {
-        return;
-    };
-    let max_age = Duration::from_secs(max_age_days.saturating_mul(86_400));
-    // One notice for the pass, not one for each lock (#4226).
-    let mut failures = crate::agent_notice::Batch::new(prune_failed_notice);
-    for entry in entries {
-        let path = match entry {
-            Ok(entry) => entry.path(),
-            Err(e) => {
-                note_prune_failure(
-                    &mut failures,
-                    "cannot read an entry of the lock folder",
-                    dir,
-                    &e,
-                );
-                continue;
-            }
-        };
-        if path.extension().and_then(|e| e.to_str()) != Some("lock") {
-            continue;
-        }
-        // A lock whose age cannot be read is kept, and the cause is logged (#2858).
-        let stale = match file_age(&path, source) {
-            Ok(age) => age.is_some_and(|age| is_stale(age, max_age)),
-            Err(e) => {
-                note_prune_failure(&mut failures, "cannot read the age of the lock", &path, &e);
-                false
-            }
-        };
-        if stale
-            && entry_is_absent(&path.with_extension("json"), &mut failures)
-            && let Some(e) = removal_error_to_log(std::fs::remove_file(&path))
-        {
-            note_prune_failure(&mut failures, "cannot remove the stale lock", &path, &e);
-        }
-    }
-}
-
-#[cfg(test)]
-mod removal_tests {
-    use super::removal_error_to_log;
-    use std::io::{Error, ErrorKind};
-
-    #[test]
-    fn a_removal_that_succeeds_or_finds_nothing_logs_nothing() {
-        assert!(removal_error_to_log(Ok(())).is_none());
-        assert!(removal_error_to_log(Err(Error::from(ErrorKind::NotFound))).is_none());
-    }
-
-    #[test]
-    fn any_other_removal_error_is_returned_to_log() {
-        let logged = removal_error_to_log(Err(Error::from(ErrorKind::PermissionDenied)));
-        assert_eq!(logged.map(|e| e.kind()), Some(ErrorKind::PermissionDenied));
-    }
-}
-
 /// Seconds since the Unix epoch; 0 for a clock set before 1970.
 pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()
@@ -500,6 +480,9 @@ pub(crate) fn unix_now() -> i64 {
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod removal_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

@@ -1,34 +1,12 @@
 //! The counts and the error of a drain that ends with work left (#4556).
 
 use super::super::Drained;
-use super::super::pending::Scan;
+use super::super::corrupt::Tally;
 use super::unrecorded;
-
-/// The job files of the queue folder that cannot be read, by what happened to each.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Files {
-    /// Removed, so their records are lost.
-    pub(super) lost: usize,
-    /// Cannot be removed.
-    pub(super) stuck: usize,
-    /// Cannot be read now, and left in the queue.
-    pub(super) kept: usize,
-}
-
-impl Files {
-    /// The counts of one read of the queue folder. A file that the read removed is lost.
-    pub(super) fn of(scan: &Scan) -> Self {
-        Self {
-            lost: scan.files.removed,
-            stuck: scan.files.stuck,
-            kept: scan.files.kept,
-        }
-    }
-}
 
 /// The job files that cannot be removed: unreadable ones, and the jobs of a drain whose file stays
 /// after a record or after a removal. The report and the error both use this count.
-pub(super) fn unremovable(done: &Drained, files: Files) -> usize {
+pub(super) fn unremovable(done: &Drained, files: Tally) -> usize {
     files.stuck + done.unremovable + done.stuck
 }
 
@@ -48,7 +26,7 @@ fn part(n: usize, one: &str, many: &str) -> Option<String> {
 ///
 /// `files` counts the job files that cannot be read. `left` is the count of jobs in the queue
 /// after the drain.
-pub(super) fn leftover(done: &Drained, files: Files, left: usize) -> Option<anyhow::Error> {
+pub(super) fn leftover(done: &Drained, files: Tally, left: usize) -> Option<anyhow::Error> {
     let because = if done.paused {
         "memory writes are paused, so "
     } else {
@@ -61,7 +39,7 @@ pub(super) fn leftover(done: &Drained, files: Files, left: usize) -> Option<anyh
             "records stay queued",
         )
         .map(|text| format!("{because}{text}")),
-        part(files.lost, "record is lost", "records are lost"),
+        part(files.removed, "record is lost", "records are lost"),
         part(
             done.removed,
             "record is removed with no write",

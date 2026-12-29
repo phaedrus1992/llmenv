@@ -5,7 +5,7 @@ use crate::hook_run::checkpoint::{self, JobKind};
 use crate::session_log::queue::test_support::mode;
 
 #[test]
-fn a_file_that_reads_now_is_left_alone_and_not_counted() {
+fn a_file_that_reads_now_stays_and_counts_as_kept() {
     let dir = tempfile::tempdir().unwrap();
     // The first read failed, and a writer replaced the file with a valid job after that.
     let job = checkpoint::begin(
@@ -17,7 +17,7 @@ fn a_file_that_reads_now_is_left_alone_and_not_counted() {
     .unwrap();
     let mut jobs = CorruptJobs::new();
 
-    assert_eq!(jobs.settle(&job), FileFate::Untouched);
+    assert_eq!(jobs.settle(&job), FileFate::Kept);
 
     assert!(job.exists(), "a file that reads now stays");
 }
