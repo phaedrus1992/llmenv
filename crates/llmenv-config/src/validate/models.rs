@@ -52,7 +52,8 @@ impl Config {
                 return Err(ValidateError::DefaultModelEmptyRef(role.clone()));
             }
         }
-        validate_native_model_settings("config.yaml", &self.native)
+        validate_native_model_settings("config.yaml", &self.native)?;
+        validate_native_model_settings("config.yaml: capabilities", &self.capabilities.native)
     }
 }
 
@@ -64,6 +65,14 @@ mod tests {
         let native: BTreeMap<String, Value> =
             serde_yaml::from_str(yaml).unwrap_or_else(|_| BTreeMap::new());
         validate_native_model_settings("config.yaml", &native)
+    }
+
+    #[test]
+    fn the_capabilities_table_is_checked_too() {
+        let yaml = "capabilities: {native: {claude_code: {modelSettings: {m: high}}}}";
+        let config: Config = serde_yaml::from_str(yaml).unwrap_or_default();
+        let err = config.validate_default_models().err();
+        assert!(err.is_some_and(|e| e.to_string().contains("capabilities: native")));
     }
 
     #[test]
