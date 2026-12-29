@@ -38,10 +38,15 @@ pub(crate) fn of_project(
     of_key(checkpoint_path, kind, &project_key(cwd))
 }
 
-/// The lock key that a new `checkpoint` stores. Only a consolidation job has one.
+/// The lock key that a new `checkpoint` stores. Only a consolidation job has one, and only when
+/// its project can be read. A stored folder path would give a second job of the project another
+/// lock (#4792).
 pub(crate) fn key_of(checkpoint: &crate::hook_run::checkpoint::Checkpoint) -> Option<String> {
     let cwd = checkpoint.cwd.as_deref()?;
-    (checkpoint.kind == JobKind::Consolidation).then(|| project_key(Path::new(cwd)))
+    if checkpoint.kind != JobKind::Consolidation {
+        return None;
+    }
+    crate::memory::project::session_project(Path::new(cwd)).ok()
 }
 
 /// The project name is the same from a subfolder and from a linked worktree. A name that cannot
@@ -537,6 +542,14 @@ mod tests {
         let before = of_checkpoint(&path, &job).unwrap();
         job.cwd = Some("/nonexistent/gone".into());
         assert_eq!(of_checkpoint(&path, &job).unwrap(), before);
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_read_gives_no_lock_key() {
+        use crate::hook_run::checkpoint::Checkpoint;
+        let mut job = Checkpoint::new(JobKind::Consolidation, serde_json::json!({}), None);
+        job.cwd = Some("/".into());
+        assert_eq!(key_of(&job), None);
     }
 
     /// #3913: two runs of one project have two checkpoints and one lock.
