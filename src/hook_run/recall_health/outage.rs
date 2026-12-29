@@ -40,9 +40,31 @@ pub(crate) fn failed(state_dir: &Path, session_id: &str, agent: &str, cause: Opt
         return;
     }
     crate::agent_notice::record_logged(notice);
+    save(state_dir, &flag, DOWN);
+}
+
+/// Tell the agent that the server is slow, one time in a session. It has a flag of its own, so a
+/// slow turn does not use up the notice of a later failure.
+pub(crate) fn slow(state_dir: &Path, session_id: &str, agent: &str) {
+    let notice = "llmenv: the memory server is slow, so some memory recalls are skipped. Fix: run \
+                  `llmenv doctor` to check the memory server.";
+    let Some(flag) = flag(state_dir, session_id, agent) else {
+        crate::agent_notice::record_logged(notice);
+        return;
+    };
+    let flag = flag.with_extension("slow.json");
+    if flag.exists() {
+        tracing::warn!("{notice}");
+        return;
+    }
+    crate::agent_notice::record_logged(notice);
+    save(state_dir, &flag, DOWN);
+}
+
+fn save(state_dir: &Path, flag: &Path, state: &[u8]) {
     let dir = state_dir.join(DIR);
     let saved = crate::paths::create_dir_owner_only(&dir)
-        .and_then(|()| crate::paths::write_owner_only_atomic_unsynced(&flag, DOWN));
+        .and_then(|()| crate::paths::write_owner_only_atomic_unsynced(flag, state));
     if let Err(e) = saved {
         // Without the flag the next hook tells the agent again, which is the safe side.
         tracing::error!("cannot save the outage flag {}: {e}", flag.display());
@@ -67,7 +89,10 @@ pub(crate) fn recovered(state_dir: &Path, session_id: &str, agent: &str) {
     if let Err(e) = crate::paths::write_owner_only_atomic_unsynced(&flag, OVER) {
         tracing::error!("cannot save the outage flag {}: {e}", flag.display());
     }
-    crate::agent_notice::record_logged("llmenv: the memory server answers again.");
+    crate::agent_notice::record_logged(
+        "llmenv: the memory server answers again. This session gets no later outage notice, so \
+         run `llmenv doctor` when recall seems incomplete.",
+    );
 }
 
 #[cfg(test)]

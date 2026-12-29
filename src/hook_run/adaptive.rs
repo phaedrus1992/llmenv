@@ -90,8 +90,10 @@ fn note_outage(state_dir: &std::path::Path, session_id: &str, agent: &str, outco
     use crate::hook_run::recall_health::outage;
     // A server that is always too slow shows only as cuts, until they open the breaker.
     let tripped = crate::hook_run::recall_breaker::tripped();
-    if outcome.failed > 0 || outcome.skipped || outcome.slow || tripped {
+    if outcome.failed > 0 || outcome.skipped || tripped {
         outage::failed(state_dir, session_id, agent, outcome.cause.as_deref());
+    } else if outcome.slow && !outcome.cut {
+        outage::slow(state_dir, session_id, agent);
     } else if outcome.calls > 0 && !outcome.cut {
         outage::recovered(state_dir, session_id, agent);
     }

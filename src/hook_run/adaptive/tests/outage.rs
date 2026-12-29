@@ -2,7 +2,7 @@ use super::super::{Outcome, note_outage};
 
 /// A skipped second wave is a slow server, and it is told.
 #[test]
-fn a_slow_server_is_told_and_is_no_recovery() {
+fn a_slow_turn_is_told_and_does_not_use_up_the_failure_notice() {
     let state = tempfile::tempdir().unwrap();
     let slow = Outcome {
         calls: 2,
@@ -13,12 +13,33 @@ fn a_slow_server_is_told_and_is_no_recovery() {
     note_outage(state.path(), "s1", "main", &slow);
     note_outage(state.path(), "s1", "main", &slow);
 
-    let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(notices.contains("fails or is slow"), "{notices}");
-    assert!(
-        !notices.contains("memory server answers again"),
-        "{notices}"
-    );
+    let notices = || crate::agent_notice::current().unwrap_or_default();
+    assert!(notices().contains("server is slow"), "{}", notices());
+    assert!(!notices().contains("answers again"), "{}", notices());
+
+    let down = Outcome {
+        calls: 2,
+        failed: 2,
+        cause: Some("503".to_string()),
+        ..Outcome::default()
+    };
+    note_outage(state.path(), "s1", "main", &down);
+    assert!(notices().contains("503"), "{}", notices());
+}
+
+/// A turn that only ran out of its budget goes to the log, even when the second wave was skipped.
+#[test]
+fn a_slow_turn_with_a_budget_cut_is_not_told() {
+    let state = tempfile::tempdir().unwrap();
+    let cut = Outcome {
+        slow: true,
+        cut: true,
+        ..Outcome::default()
+    };
+
+    note_outage(state.path(), "s1", "main", &cut);
+
+    assert_eq!(crate::agent_notice::current(), None);
 }
 
 /// #4648: a budget cut says nothing about the server, and a session hears one outage and its end.
