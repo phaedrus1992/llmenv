@@ -49,3 +49,17 @@ fn a_bad_file_with_the_record_prefix_and_another_key_counts_as_kept() {
 
     assert!(job.exists());
 }
+
+/// The notice names the file, because a check of the folder permissions does not fix it.
+#[test]
+fn a_damaged_record_with_another_key_is_named_in_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = dir.path().join("session-log-record-c-d.json");
+    std::fs::write(&job, "not json").unwrap();
+
+    let mut jobs = CorruptJobs::new();
+    jobs.settle(&job);
+    drop(jobs);
+
+    crate::agent_notice::assert_noticed(&["session-log-record-c-d.json", "inspect the file"]);
+}
