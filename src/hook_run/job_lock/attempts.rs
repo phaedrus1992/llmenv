@@ -16,6 +16,10 @@ pub(crate) fn give_back_resume_attempt(checkpoint: &Path) {
 }
 
 fn give_back_to(checkpoint: &Path, floor: u32) {
+    // The holder of the lock can finish the job first. There is no attempt to give back then.
+    if super::finished(checkpoint) {
+        return;
+    }
     let result = crate::hook_run::checkpoint::update(checkpoint, |cp| {
         cp.attempts = cp.attempts.saturating_sub(1).max(floor);
     });
