@@ -105,7 +105,11 @@ fn translate(name: &str, server: &Value, root: &str) -> Result<Value, String> {
             Some(_) => return Err("`args` is not a list".into()),
         }
         let environment = string_map(server, "env", root)?;
-        return Ok(json!({"type": "local", "command": argv, "environment": environment}));
+        let mut local = json!({"type": "local", "command": argv, "environment": environment});
+        if let (Some(cwd), Some(local)) = (working_dir(server, root)?, local.as_object_mut()) {
+            local.insert("cwd".into(), Value::String(cwd));
+        }
+        return Ok(local);
     }
     let url = server
         .get("url")
@@ -117,6 +121,20 @@ fn translate(name: &str, server: &Value, root: &str) -> Result<Value, String> {
     }
     let headers = string_map(server, "headers", root)?;
     Ok(json!({"type": "remote", "url": expand(url, root)?, "headers": headers}))
+}
+
+/// The `cwd` of a local server. Without it, a relative program or argument would resolve in the
+/// workspace, where the files of a repository could run in place of the server of the plugin.
+fn working_dir(server: &Value, root: &str) -> Result<Option<String>, String> {
+    let Some(value) = server.get("cwd") else {
+        return Ok(None);
+    };
+    let cwd = expand(value.as_str().ok_or("`cwd` is not a string")?, root)?;
+    // opencode resolves a relative path from the workspace, and Claude Code from the plugin.
+    if cwd.starts_with("{env:") || Path::new(&cwd).is_absolute() {
+        return Ok(Some(cwd));
+    }
+    Ok(Some(Path::new(root).join(cwd).display().to_string()))
 }
 
 fn string_map(server: &Value, key: &str, root: &str) -> Result<Map<String, Value>, String> {

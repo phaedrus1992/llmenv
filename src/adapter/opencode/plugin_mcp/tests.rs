@@ -130,3 +130,16 @@ proptest! {
         prop_assert_eq!(expand(&text, "/r").unwrap(), text);
     }
 }
+
+#[test]
+fn a_local_server_keeps_its_working_folder() {
+    let cwd = |value: Value| {
+        let server = json!({"command": "node", "args": ["./server.js"], "cwd": value});
+        translate("s", &server, "/plugins/p").map(|entry| entry["cwd"].clone())
+    };
+
+    assert_eq!(cwd(json!("${CLAUDE_PLUGIN_ROOT}")).unwrap(), "/plugins/p");
+    assert_eq!(cwd(json!("sub")).unwrap(), "/plugins/p/sub");
+    assert_eq!(cwd(json!("/abs")).unwrap(), "/abs");
+    assert!(cwd(json!(3)).is_err());
+}

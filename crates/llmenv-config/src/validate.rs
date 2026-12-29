@@ -640,9 +640,8 @@ impl Config {
     fn validate_mcps(&self) -> Result<(), ValidateError> {
         servers::validate_mcp_servers(&self.mcp)?;
         servers::validate_hosts(&self.top_capabilities().host)?;
-        self.features.as_ref().map_or(Ok(()), |f| {
-            servers::validate_features(f, &self.top_capabilities().host)
-        })
+        let tables = [self.features.as_ref(), self.capabilities.features.as_ref()];
+        servers::validate_feature_tables(tables, &self.top_capabilities().host)
     }
 
     fn validate_lsp(&self) -> Result<(), ValidateError> {

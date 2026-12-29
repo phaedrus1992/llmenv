@@ -87,6 +87,15 @@ pub(super) fn validate_hosts(host: &BTreeMap<String, HostEntry>) -> Result<(), V
 }
 
 /// The memory, throttle, task tracker, and codebase-memory entries of `features`.
+/// Checks the root `features:` table and `capabilities.features:`, which both take effect.
+pub(super) fn validate_feature_tables(
+    tables: [Option<&Features>; 2],
+    host: &BTreeMap<String, HostEntry>,
+) -> Result<(), ValidateError> {
+    let mut tables = tables.into_iter().flatten();
+    tables.try_for_each(|features| validate_features(features, host))
+}
+
 pub(super) fn validate_features(
     features: &Features,
     host: &BTreeMap<String, HostEntry>,
@@ -360,5 +369,18 @@ mod tests {
             ..Memory::default()
         };
         validate_memory(&mem, &hosts("127.0.0.1")).unwrap();
+    }
+
+    #[test]
+    fn a_capabilities_feature_table_is_checked_like_the_root_one() {
+        let config: crate::Config = serde_yaml::from_str(
+            "host:\n  h:\n    addr: 127.0.0.1\ncapabilities:\n  features:\n    memory:\n      - server_host: h\n        port: 8001\n        when: [t]\n        \
+             turn_start_budget_secs: 600\n",
+        )
+        .unwrap();
+
+        let error = config.validate().unwrap_err().to_string();
+
+        assert!(error.contains("turn_start_budget_secs"), "{error}");
     }
 }

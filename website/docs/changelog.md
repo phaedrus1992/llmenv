@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `capabilities.features` of `config.yaml` now gets the same checks as `features`. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781))
+- opencode now starts a plugin MCP server in the working folder that the plugin names. ([#4758](https://github.com/phaedrus1992/llmenv/issues/4758))
 - A slow or failing memory server now gives one notice in a session, and one when it works again, not one on every hook. ([#4648](https://github.com/phaedrus1992/llmenv/issues/4648))
 - `llmenv drain` no longer prints an empty queue when another process removes a stuck job file during the run, and a resumed job keeps a change that it made just before. ([#4640](https://github.com/phaedrus1992/llmenv/issues/4640))
 - `llmenv drain` no longer reports an empty queue when a damaged record file with an unusual name stays. ([#4642](https://github.com/phaedrus1992/llmenv/issues/4642))
