@@ -49,6 +49,21 @@ impl JobKind {
         }
     }
 
+    const ALL: [Self; 4] = [
+        Self::Consolidation,
+        Self::IcmStore,
+        Self::SessionLogRecord,
+        Self::CbmIndex,
+    ];
+
+    /// The kind and the key of a job file stem, `<kind>-<key>`.
+    pub(crate) fn split_stem(stem: &str) -> Option<(Self, &str)> {
+        Self::ALL.into_iter().find_map(|kind| {
+            let key = stem.strip_prefix(kind.as_str())?.strip_prefix('-')?;
+            Some((kind, key))
+        })
+    }
+
     /// Whether a stale checkpoint of this kind is run again from a later `SessionStart`. The index
     /// job is not: every `SessionStart` starts the indexer itself and rewrites its checkpoint.
     fn resumable(self) -> bool {
@@ -162,7 +177,11 @@ fn dir(state_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn now_secs() -> u64 {
-    u64::try_from(unix_now()).unwrap_or(0)
+    let now = u64::try_from(unix_now()).unwrap_or(0);
+    if now == 0 {
+        tracing::error!("the system clock is not after 1970, so job times are wrong. Fix: set it.");
+    }
+    now
 }
 
 /// The first 16 hex characters of the SHA-256 over the kind and the inputs.
@@ -457,3 +476,7 @@ mod notice_tests;
 
 #[cfg(test)]
 mod describe_tests;
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod property_tests;

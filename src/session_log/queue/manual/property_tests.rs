@@ -5,10 +5,11 @@ use crate::hook_run::checkpoint::{self, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 use crate::session_log::Failure;
 
+use super::super::corrupt::Tally;
 use super::super::drain_reporting;
 use super::super::pending::pending_counted;
 use super::super::tests::failed;
-use super::leftover::{Files, leftover};
+use super::leftover::leftover;
 use super::tests::{drain_all_ok, mode, queue_many, queued};
 
 /// How a queued job meets the drain.
@@ -192,7 +193,7 @@ proptest::proptest! {
         // A drain that ends with no failure has an error exactly when a job file or a lost record
         // is left.
         if completed {
-            let files = Files { lost, stuck: scan.files.stuck, kept: scan.files.kept };
+            let files = Tally { removed: lost, stuck: scan.files.stuck, kept: scan.files.kept };
             let work_left =
                 left > 0 || lost > 0 || scan.files.stuck > 0 || scan.files.kept > 0 || done.removed > 0;
             let error = leftover(&done, files, left);

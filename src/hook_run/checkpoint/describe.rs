@@ -67,8 +67,8 @@ pub(crate) fn removed_notice(count: usize, example: &str) -> String {
     let jobs = if count == 1 { "job" } else { "jobs" };
     format!(
         "llmenv: removed {count} unfinished background {jobs} that cannot run again. The first \
-         is {example}, and the llmenv log lists each one. Fix: none is needed. Start the {jobs} \
-         again in an existing directory if still needed."
+         is {example}, and the llmenv log lists each one. Fix: none is needed. If a directory \
+         was removed, start the {jobs} again in an existing directory."
     )
 }
 

@@ -1,7 +1,6 @@
 //! One drain run over the transcript queue (#4035, #4495).
 
 use std::collections::{HashSet, VecDeque};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::corrupt::{CorruptJobs, Tally};
@@ -247,7 +246,7 @@ impl Run<'_> {
 
     /// Record one job that this run holds the lock of. A record child of the same job can fail
     /// between the first read and the lock, so the job is read again under the lock.
-    fn send(&mut self, path: &Path, held: File) -> Result<Step, Failure> {
+    fn send(&mut self, path: &Path, held: job_lock::Held) -> Result<Step, Failure> {
         let Ok(checkpoint) = checkpoint::load(path) else {
             let step = self.unreadable(path);
             drop(held);
@@ -267,9 +266,9 @@ impl Run<'_> {
                 // The parse error can quote the queued text, so the reason is fixed and the error
                 // goes to the log (#3507).
                 tracing::error!(error = %e, "a queued record has a payload that cannot be read");
-                let removed =
-                    self.dropped
-                        .drop_failed_job(path, checkpoint, "its payload cannot be read");
+                let removed = self
+                    .dropped
+                    .drop_job(path, checkpoint, "its payload cannot be read");
                 self.count_removal(removed);
                 drop(held);
                 return Ok(Step::Next);

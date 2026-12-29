@@ -61,7 +61,7 @@ pub(super) fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBu
 }
 
 /// Record every queued event and return their times, in the order recorded.
-fn drain_times(dir: &Path) -> (usize, Vec<String>) {
+pub(super) fn drain_times(dir: &Path) -> (usize, Vec<String>) {
     let mut times = Vec::new();
     let recorded = drain_with(
         dir,
@@ -129,28 +129,6 @@ fn a_drain_failure_names_the_stage_that_failed() {
     assert_eq!(failure.notice, DRAIN_STATE_NOTICE);
     assert!(failure.notice.contains("check the llmenv installation"));
     assert!(!failure.notice.contains("session_log.file.path"));
-}
-
-#[test]
-fn an_unreadable_payload_is_dropped_and_later_events_still_record() {
-    let dir = tempfile::tempdir().unwrap();
-    let broken = checkpoint::begin(
-        Some(dir.path()),
-        JobKind::SessionLogRecord,
-        &json!({"not": "a record payload"}),
-        Some("session-1"),
-    )
-    .unwrap();
-    queue_at(dir.path(), "2026-12-04T04:00:01Z");
-
-    let (recorded, times) = drain_times(dir.path());
-
-    assert_eq!(recorded, 1);
-    assert_eq!(times, ["2026-12-04T04:00:01Z"]);
-    assert!(
-        !broken.exists(),
-        "an unreadable payload must not block the queue"
-    );
 }
 
 #[test]

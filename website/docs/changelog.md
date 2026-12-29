@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A background job no longer waits without limit for a suspended process, or names a finished process as hung. A queue drainer that cannot start now gives a notice. ([#4656](https://github.com/phaedrus1992/llmenv/issues/4656), [#4646](https://github.com/phaedrus1992/llmenv/issues/4646))
 - A finished background job can no longer come back and run a second time. ([#4646](https://github.com/phaedrus1992/llmenv/issues/4646))
 - A queued job that another llmenv process finished is no longer reported as a lost record. ([#4666](https://github.com/phaedrus1992/llmenv/issues/4666))
 - The shell hook no longer exports on every prompt after you leave a project. ([#4685](https://github.com/phaedrus1992/llmenv/issues/4685))
