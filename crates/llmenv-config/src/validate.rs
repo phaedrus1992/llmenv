@@ -6,10 +6,12 @@ use super::PermissionRule;
 mod arb_cache;
 mod cache;
 mod hooks;
+mod models;
 pub use hooks::validate_hooks;
 mod permissions;
 mod scope_match;
 mod servers;
+pub use models::validate_native_model_settings;
 mod widgets;
 #[cfg(test)]
 use cache::is_safe_cache_dir;
@@ -31,6 +33,8 @@ use super::{
 
 #[derive(Debug, Error)]
 pub enum ValidateError {
+    #[error("{0} must be a map. Each entry under it must be a map of settings.")]
+    ModelSettingsShape(String),
     #[error("duplicate scope id: {0}")]
     DuplicateScopeId(String),
     #[error("bundle {0} has no when: tags")]
@@ -673,18 +677,6 @@ impl Config {
                         m.id.clone(),
                     ));
                 }
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_default_models(&self) -> Result<(), ValidateError> {
-        for (role, r#ref) in &self.capabilities.default_models {
-            if role.is_empty() {
-                return Err(ValidateError::DefaultModelEmptyRole);
-            }
-            if r#ref.provider.is_empty() || r#ref.model.is_empty() {
-                return Err(ValidateError::DefaultModelEmptyRef(role.clone()));
             }
         }
         Ok(())

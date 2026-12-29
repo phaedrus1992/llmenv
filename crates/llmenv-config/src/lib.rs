@@ -53,8 +53,8 @@ pub use schema::{
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};
 pub use validate::{
-    ValidateError, validate_capabilities_env_key, validate_hooks, validate_permission_rule,
-    validate_permission_string,
+    ValidateError, validate_capabilities_env_key, validate_hooks, validate_native_model_settings,
+    validate_permission_rule, validate_permission_string,
 };
 
 use anyhow::Context;
