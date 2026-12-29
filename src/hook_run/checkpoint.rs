@@ -274,15 +274,19 @@ pub(crate) fn list(state_dir: &Path) -> Vec<Entry> {
         }
     }
     paths.sort();
-    let mut entries: Vec<Entry> = paths
-        .into_iter()
-        .map(|path| match load(&path) {
-            Ok(checkpoint) => Entry::Ready(path, checkpoint),
-            Err(e) => Entry::Unreadable(path, format!("{e:#}")),
-        })
-        .collect();
+    let mut entries: Vec<Entry> = paths.into_iter().filter_map(entry_of).collect();
     entries.extend(unreadable);
     entries
+}
+
+/// The entry of the job file at `path`. `None` when another process finished the job after the
+/// folder was listed, so its file is not unreadable and nothing is lost (#4666).
+fn entry_of(path: PathBuf) -> Option<Entry> {
+    match load(&path) {
+        Ok(checkpoint) => Some(Entry::Ready(path, checkpoint)),
+        Err(_) if crate::hook_run::job_lock::finished(&path) => None,
+        Err(e) => Some(Entry::Unreadable(path, format!("{e:#}"))),
+    }
 }
 
 /// A value no two jobs share, for the part of a job's id that must tell two runs of the same
