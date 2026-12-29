@@ -1297,6 +1297,9 @@ context-mode plugin automatically — marketplace, plugin registration, durable
 `CONTEXT_MODE_DATA_DIR` state dir, and MCP permission grants — replacing the
 manual `plugin-collection` / `state` / `native_permissions` boilerplate.
 
+You can set it in `config.yaml` or in a `bundle.yaml` of a bundle that fires (changed in v3.16.0).
+The root `features:` table of `config.yaml` wins.
+
 ```yaml
 features:
   context_mode:

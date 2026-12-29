@@ -34,6 +34,7 @@ pub(super) fn collect_env_vars(
             adapter_root,
             &state_dir,
             cache_path,
+            super::root_features::context_mode_on(manifest.capabilities.features.as_ref()),
         )?);
     }
     // Defense-in-depth (#67): validate var names at the source, not only at the final emission

@@ -7,12 +7,14 @@ use crate::scope::ActiveScopes;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use consumed_tags::all_consumed_tags;
+use root_features::fold_root_features;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod checkpoint_arg;
 mod consumed_tags;
 mod env_collect;
+mod root_features;
 use checkpoint_arg::{checked_checkpoint, read_job_payload};
 use env_collect::collect_env_vars;
 mod clean;
@@ -1509,11 +1511,9 @@ fn claude_state_env(
     adapter_root: &Path,
     state_dir: &Path,
     cache_path: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    let state_cfg = crate::materialize::state::effective_state_config(
-        &config.state,
-        config.context_mode_enabled(),
-    );
+    let state_cfg = crate::materialize::state::effective_state_config(&config.state, context_mode);
     crate::materialize::state::ensure_state_dirs(&state_cfg, state_dir)
         .context("creating durable state directories")?;
     inherit_claude_state(adapter_root, state_dir, cache_path);
@@ -2042,8 +2042,10 @@ fn resolve_manifest_plugins(
     host_tags: &BTreeSet<String>,
     refresh_marketplaces: bool,
 ) -> anyhow::Result<()> {
-    let resolved =
-        crate::plugins::resolve::resolve_plugins(config, host_tags).context("resolving plugins")?;
+    let context_mode =
+        root_features::context_mode_with(config, manifest.capabilities.features.as_ref());
+    let resolved = crate::plugins::resolve::resolve_plugins_with(config, host_tags, context_mode)
+        .context("resolving plugins")?;
     manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
     let refresh = refresh_marketplaces && config.cache.remote_sync;
     manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
@@ -2069,64 +2071,6 @@ fn resolve_manifest_throttle(
     manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, host_tags)
         .context("resolving throttle config")?;
     Ok(())
-}
-
-/// Fold the root-level `config.features` into a merged manifest's
-/// `capabilities.features`.
-///
-/// `build_manifest` gives `merge()` only `config.capabilities`, so a `features:`
-/// block at the *root* of `config.yaml` never reaches
-/// `manifest.capabilities.features` — yet renderers gate on the manifest
-/// (slippage, the built-in `llmenv` skill reference docs, the task-tracker
-/// hooks, the `context_mode.mcp_permissions` override). Without this fold those
-/// root settings are silently dropped (#987). Root config is the
-/// highest-precedence contributor, so its scalars win and its list entries lead.
-///
-/// The `root` struct is destructured exhaustively on purpose: adding a
-/// `Features` field fails to compile here until it's folded, so the manifest
-/// can't silently fall back out of sync.
-fn fold_root_features(
-    root: Option<&crate::config::Features>,
-    merged: Option<crate::config::Features>,
-) -> Option<crate::config::Features> {
-    let Some(root) = root else {
-        return merged;
-    };
-    let crate::config::Features {
-        memory,
-        throttle,
-        codebase_memory,
-        context_mode,
-        upgrade,
-        read_once,
-        repeat_detect,
-        slippage,
-        task_tracker,
-        cd_guard,
-    } = root.clone();
-    let mut out = merged.unwrap_or_default();
-
-    // Lists: root entries lead, then the merged ones, deduped.
-    out.memory = concat_dedup(memory, out.memory);
-    out.throttle = concat_dedup(throttle, out.throttle);
-    out.codebase_memory = concat_dedup(codebase_memory, out.codebase_memory);
-    // Scalars: the root value wins when set, else keep the merged one.
-    out.context_mode = context_mode.or(out.context_mode);
-    out.upgrade = upgrade.or(out.upgrade);
-    out.read_once = read_once.or(out.read_once);
-    out.repeat_detect = repeat_detect.or(out.repeat_detect);
-    out.slippage = slippage.or(out.slippage);
-    out.task_tracker = task_tracker.or(out.task_tracker);
-    out.cd_guard = cd_guard.or(out.cd_guard);
-
-    Some(out)
-}
-
-/// Concatenate `lead` before `rest`, then dedup (first-seen order preserved).
-fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> {
-    lead.extend(rest);
-    crate::util::dedup(&mut lead);
-    lead
 }
 
 /// `llmenv check-stale`: warn when the booted agent config has drifted (#196).
@@ -3389,12 +3333,13 @@ fn run_plugin_sync() -> anyhow::Result<()> {
     let config = Config::load(&config_path)?;
     let cache_root = PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
 
-    if config.marketplace.is_empty() && !config.context_mode_enabled() {
+    let context_mode = root_features::context_mode_of_config(&config, &paths::config_dir()?)?;
+    if config.marketplace.is_empty() && !context_mode {
         eprintln!("No marketplaces configured.");
         return Ok(());
     }
 
-    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
+    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root, context_mode)?;
     let pins = plugin_versions::sync_pins(&cache_root, &sync, &resolved);
     let checked = check_selected_plugins(&cache_root, &sync, &resolved.plugins);
     plugin_versions::report_versions(&cache_root, &sync, &resolved);
@@ -3406,10 +3351,12 @@ fn run_plugin_sync() -> anyhow::Result<()> {
 fn select_and_sync_plugins(
     config: &Config,
     cache_root: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<(MarketplaceSync, crate::plugins::resolve::ResolvedPlugins)> {
     let env = crate::scope::matcher::Env::detect_for_config(config)?;
     let active = crate::scope::evaluate(config, &env);
-    let resolved = crate::plugins::resolve::resolve_plugins(config, &active.non_project_tags())
+    let tags = active.non_project_tags();
+    let resolved = crate::plugins::resolve::resolve_plugins_with(config, &tags, context_mode)
         .context("resolving plugins")?;
     let sync = sync_selected_marketplaces(cache_root, &resolved.marketplaces)?;
     Ok((sync, resolved))
@@ -3778,6 +3725,7 @@ fn write_completion_file(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::root_features::concat_dedup;
 
     #[test]
     fn sync_plugin_payloads_drops_a_plugin_missing_from_its_manifest() {
@@ -3966,14 +3914,14 @@ mod tests {
         assert_eq!(compress_agents_md(input), expected);
     }
 
-    fn bundle(name: &str, when: &[&str]) -> Bundle {
+    pub(super) fn bundle(name: &str, when: &[&str]) -> Bundle {
         Bundle {
             name: name.to_string(),
             when: when.iter().map(|s| s.to_string()).collect(),
         }
     }
 
-    fn active_scope(
+    pub(super) fn active_scope(
         kind: &'static str,
         tags: &[&str],
         enable_bundles: &[&str],
@@ -3992,7 +3940,7 @@ mod tests {
         }
     }
 
-    fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
+    pub(super) fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
         let tags = scopes.iter().flat_map(|s| s.tags.iter().cloned()).collect();
         ActiveScopes {
             scopes,
