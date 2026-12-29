@@ -120,6 +120,7 @@ pub(crate) fn read_bundle_yaml(
     llmenv_config::validate_effort(&context, &caps)?;
     // A bundle hook never reaches `Config::validate`, which reads config.yaml only (#3101).
     llmenv_config::validate_hooks(&caps.hooks).map_err(|e| anyhow::anyhow!("{context}: {e}"))?;
+    llmenv_config::validate_native_model_settings(&context, &caps.native)?;
     llmenv_config::validate_advisor(&context, &caps)?;
     let permission_rules = caps
         .permissions
