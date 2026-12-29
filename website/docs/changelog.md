@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A second corrupt `settings.json` no longer replaces the saved copy of the first. ([#4643](https://github.com/phaedrus1992/llmenv/issues/4643))
+- A busy idempotency lock no longer gives the agent a notice that needs no action. ([#4649](https://github.com/phaedrus1992/llmenv/issues/4649))
 - `features.context_mode` in a `bundle.yaml` now adds the context-mode plugin. ([#4786](https://github.com/phaedrus1992/llmenv/issues/4786))
 - The session start keeps reporting an unreadable temp folder after `lsof` fails. ([#4794](https://github.com/phaedrus1992/llmenv/issues/4794))
 - A background job no longer waits without limit for a suspended process, or names a finished process as hung. A queue drainer that cannot start now gives a notice. ([#4656](https://github.com/phaedrus1992/llmenv/issues/4656), [#4646](https://github.com/phaedrus1992/llmenv/issues/4646))

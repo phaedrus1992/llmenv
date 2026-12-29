@@ -25,8 +25,7 @@ fn collect_status_data_populates_scopes_tags() {
     let data = collect_status_data(
         &config,
         &active,
-        &[],
-        &[],
+        &Default::default(),
         None,
         dir.path(),
         HashingMode::default(),
@@ -49,8 +48,7 @@ fn collect_status_data_never_panics_on_empty_config() {
     let data = collect_status_data(
         &config,
         &active,
-        &[],
-        &[],
+        &Default::default(),
         None,
         dir.path(),
         HashingMode::default(),
@@ -80,8 +78,7 @@ fn serializes_to_expected_json_shape() {
     let data = collect_status_data(
         &config,
         &active,
-        &[],
-        &[],
+        &Default::default(),
         None,
         dir.path(),
         HashingMode::default(),
@@ -100,7 +97,7 @@ fn serializes_to_expected_json_shape() {
 #[test]
 fn collect_plugins_no_plugins_configured_is_zero_not_error() {
     let config = Config::default();
-    let result = collect_plugins(&config, &tags(&[]));
+    let result = collect_plugins(&config, &tags(&[]), false);
     assert_eq!(
         result,
         Some(CountData {
@@ -124,7 +121,7 @@ fn collect_plugins_logs_the_cause_of_a_broken_reference() {
     // The notice list is shared by the tests of one process, and a repeat is not logged again.
     crate::agent_notice::forget_containing("ghost");
     let logs = crate::test_log_capture::capture_logs(|| {
-        result = collect_plugins(&config, &tags(&["t"]));
+        result = collect_plugins(&config, &tags(&["t"]), false);
     });
     assert_eq!(
         result,
@@ -151,7 +148,7 @@ fn collect_plugins_degrades_to_error_count_on_resolve_failure() {
         }],
         ..Config::default()
     };
-    let result = collect_plugins(&config, &tags(&["t"]));
+    let result = collect_plugins(&config, &tags(&["t"]), false);
     assert_eq!(
         result,
         Some(CountData {
@@ -176,7 +173,7 @@ fn collect_plugins_counts_resolved_plugins() {
         }],
         ..Config::default()
     };
-    let result = collect_plugins(&config, &tags(&["t"]));
+    let result = collect_plugins(&config, &tags(&["t"]), false);
     assert_eq!(
         result,
         Some(CountData {

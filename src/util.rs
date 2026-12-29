@@ -1,5 +1,6 @@
 pub(crate) use llmenv_util::normalize_yaml;
 pub(crate) mod bounded_lock;
+pub(crate) mod move_aside;
 pub(crate) mod patch_paths;
 pub(crate) mod proc_start;
 pub(crate) mod root_cause;
