@@ -124,3 +124,56 @@ fn a_failed_list_of_open_files_runs_one_time_a_day() {
     assert!(check().is_some_and(|n| n.contains("lsof timed out")));
     assert!(check().is_none());
 }
+
+/// The hint over one state folder, judged 30 days from now, with a count of the listings.
+fn hint_with_failed_listing(
+    state: &std::path::Path,
+    listings: &std::cell::Cell<u32>,
+) -> Option<String> {
+    stale_tmp_hint(
+        (state, state),
+        168,
+        SystemTime::now(),
+        crate::materialize::cache::AgeSource::MtimeOnly,
+        || {
+            listings.set(listings.get() + 1);
+            anyhow::bail!("lsof failed")
+        },
+    )
+}
+
+/// #4794: after `lsof` failed, later sessions of the day read the folders again with no second
+/// `lsof` run, so a folder error stays visible.
+#[test]
+fn a_folder_error_after_a_failed_listing_is_told_again_without_lsof() {
+    let state = tempfile::tempdir().unwrap();
+    let tmp = state.path().join("tmp");
+    fs::create_dir_all(tmp.join("stale")).unwrap();
+    fs::write(tmp.join("stale").join("file"), b"f").unwrap();
+    // An entry is stale by its newest mtime.
+    let long_ago = SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
+    for path in [tmp.join("stale").join("file"), tmp.join("stale")] {
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+    let listings = std::cell::Cell::new(0);
+    hint_with_failed_listing(state.path(), &listings).expect("the failed listing is told");
+    assert_eq!(
+        hint_with_failed_listing(state.path(), &listings),
+        None,
+        "no folder error yet"
+    );
+
+    // A file in place of the folder cannot be read as one.
+    fs::remove_dir_all(&tmp).unwrap();
+    fs::write(&tmp, b"not a folder").unwrap();
+    let notice = hint_with_failed_listing(state.path(), &listings).expect("the folder error");
+
+    assert!(
+        notice.contains("the stale state/tmp check failed"),
+        "{notice}"
+    );
+    assert_eq!(listings.get(), 1);
+}

@@ -826,7 +826,7 @@ pub(super) fn run_doctor(
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
-    let cm_enabled = config.context_mode_enabled();
+    let cm_enabled = super::root_features::context_mode_for_doctor(&config);
     eprintln!("{pass} Configuration loaded from {}", config_path.display());
 
     // Check that config parses

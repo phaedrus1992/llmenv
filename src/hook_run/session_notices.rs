@@ -89,6 +89,16 @@ fn major_version_notice() -> Option<String> {
 
 /// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or
 /// when nothing is stale. A failed check returns a notice, so the problem reaches the agent.
+/// The notice for the state folders that could not be read.
+fn folder_notice(errors: &[String]) -> Option<String> {
+    (!errors.is_empty()).then(|| {
+        problem_notice(
+            &format!("the stale state/tmp check failed: {}", errors.join("; ")),
+            STATE_FIX,
+        )
+    })
+}
+
 fn stale_tmp_hint(
     (marker_dir, session_dir): (&Path, &Path),
     hours: u64,
@@ -98,9 +108,13 @@ fn stale_tmp_hint(
 ) -> Option<String> {
     let day = utc_day(now);
     let marker = marker_dir.join(HINT_MARKER);
+    // The day, and after a failed list of open files also `recheck` for a folder that was not
+    // read.
+    let recheck = format!("{day} recheck");
+    let mut folders_only = false;
     match crate::paths::bounded::state_text_io(&marker) {
         Ok(text) if text.trim() == day.to_string() => return None,
-        Ok(_) => {}
+        Ok(text) => folders_only = text.trim() == recheck,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => {
             return Some(problem_notice(
@@ -120,20 +134,27 @@ fn stale_tmp_hint(
         }
     };
     let rule = crate::materialize::expiry::AgeRule { older_than, source };
+    if folders_only {
+        // The list of open files already failed today, so this check does not run `lsof`.
+        let (_, errors) = tmp_sweep::stale_summary_of(&dirs, rule, || Ok(Vec::new()));
+        return folder_notice(&errors);
+    }
     let listing_failed = std::cell::Cell::new(false);
     let in_use = || in_use().inspect_err(|_| listing_failed.set(true));
     let (summary, errors) = tmp_sweep::stale_summary_of(&dirs, rule, in_use);
-    let failed = (!errors.is_empty()).then(|| {
-        problem_notice(
-            &format!("the stale state/tmp check failed: {}", errors.join("; ")),
-            STATE_FIX,
-        )
-    });
+    let failed = folder_notice(&errors);
     // A failed write repeats the hint in the next session, so the problem is shown each time.
     // A folder that could not be read is checked again too (#4793). A failed list of open files
     // is not, because `lsof` can hang for a minute.
     let write_problem = (errors.is_empty() || listing_failed.get())
-        .then(|| std::fs::write(&marker, day.to_string()).err())
+        .then(|| {
+            let done = if errors.is_empty() {
+                day.to_string()
+            } else {
+                recheck
+            };
+            std::fs::write(&marker, done).err()
+        })
         .flatten()
         .map(|e| {
             problem_notice(
