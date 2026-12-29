@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A finished background job can no longer come back and run a second time. ([#4646](https://github.com/phaedrus1992/llmenv/issues/4646))
 - A queued job that another llmenv process finished is no longer reported as a lost record. ([#4666](https://github.com/phaedrus1992/llmenv/issues/4666))
 - The shell hook no longer exports on every prompt after you leave a project. ([#4685](https://github.com/phaedrus1992/llmenv/issues/4685))
 - The stale temp hint, `doctor`, and the cleanup now cover both temp folders, and an error in one no longer hides the other. ([#4668](https://github.com/phaedrus1992/llmenv/issues/4668))

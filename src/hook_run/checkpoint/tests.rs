@@ -424,3 +424,24 @@ fn a_job_file_that_is_gone_is_no_entry() {
     let dir = tempfile::tempdir().unwrap();
     assert!(super::entry_of(dir.path().join("gone.json")).is_none());
 }
+
+/// #4646: a removal waits for a change that started first, so the job does not come back.
+#[test]
+fn a_change_cannot_write_a_finished_job_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), &cp(JobKind::IcmStore, 1))
+        .unwrap()
+        .unwrap();
+    let (started, wait) = std::sync::mpsc::channel();
+    let other = path.clone();
+    let change = std::thread::spawn(move || {
+        update(&other, |_| {
+            started.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        })
+    });
+    wait.recv().unwrap();
+    complete(&path).unwrap();
+    change.join().unwrap().unwrap();
+    assert!(!path.exists(), "the finished job came back");
+}
