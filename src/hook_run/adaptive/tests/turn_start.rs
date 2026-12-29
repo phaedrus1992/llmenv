@@ -199,23 +199,6 @@ async fn waves_count_every_failed_call() {
     assert_eq!(outcome.calls, 3);
 }
 
-#[test]
-fn outage_notice_only_when_every_call_failed() {
-    let mut outcome = Outcome::default();
-    assert_eq!(outage_notice("turn_start", &outcome), None);
-    outcome.calls = 3;
-    outcome.failed = 2;
-    assert_eq!(outage_notice("turn_start", &outcome), None);
-    outcome.failed = 3;
-    assert_eq!(
-        outage_notice("turn_start", &outcome).as_deref(),
-        Some(
-            "llmenv: memory turn_start recall skipped: all 3 ICM calls failed. Fix: run \
-                 `llmenv doctor` to check the memory server."
-        )
-    );
-}
-
 #[tokio::test]
 async fn turn_start_sends_activity_terms_as_keyword_filters() {
     let server = server_with(&[("\"keyword\":\"recall\"", "[k] keyword fact")]).await;
@@ -267,7 +250,7 @@ fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'
 static SKIP_NOTICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
-async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
+async fn a_main_recall_past_the_cutoff_skips_the_fanouts_with_no_notice() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -290,7 +273,7 @@ async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
     turn_start(&slow_ctx(&f, &turn), vec![]).await.unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(
-        notices.contains("extra memory recall(s) were skipped"),
+        !notices.contains("extra memory recall(s) were skipped"),
         "{notices}"
     );
 }
@@ -456,10 +439,7 @@ async fn a_slow_server_cannot_hold_a_turn_past_the_turn_start_budget() {
         "the turn waited {waited:?}"
     );
     let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(
-        notices.contains("turn start recall budget of 3 s"),
-        "{notices}"
-    );
+    assert!(!notices.contains("recall budget"), "{notices}");
 }
 
 #[tokio::test]

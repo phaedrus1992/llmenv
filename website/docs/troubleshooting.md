@@ -416,9 +416,11 @@ See [MCP & Memory](mcp.md) for the full topology and security model.
 ## Memory recall is skipped at session start (added in v3.15.0)
 
 A memory server that is slow or down costs each hook a timeout.
-After three failed recall calls in a row, hooks skip recall for five minutes, and one notice names the cause.
+After three failed recall calls in a row, hooks skip recall for five minutes.
+(changed in v3.16.0) Each session gets one notice when recall starts to fail, and one when the server answers again.
+Single failed calls and budget cuts go to the log only, and `llmenv doctor` shows the failed calls of the last day.
 A session start also shares a five-second budget across its recall calls.
-A call past the budget is cut, and the agent sees a notice that says the budget ran out.
+A call past the budget is cut.
 (added in v3.15.0) A prompt and a subagent start share a three-second budget in the same way.
 A call that the budget cuts off counts as a failed call for the skip,
 so a server that is always too slow starts the skip too.

@@ -156,8 +156,8 @@ where
         agent_notice::record(notice_problem("was not saved", &e));
     }
     if let Some(notice) = trip_notice(&before, &next, now) {
-        tracing::error!("recall breaker opened after {FAILURE_THRESHOLD} failed recall calls");
-        agent_notice::record(notice);
+        // The flows that skip calls while it is open tell the agent one time (#4648).
+        tracing::error!("{notice}");
     }
     result
 }

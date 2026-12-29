@@ -88,7 +88,7 @@ pub(in crate::hook_run) async fn subagent_start(ctx: &AdaptiveCtx<'_>) -> anyhow
         )
         .await;
     }
-    report(ctx, "subagent_start", &outcome, &budget);
+    report(ctx, &outcome, &budget);
     let kept = budget.kept_keys();
     let (updated, timing) = ctx
         .store

@@ -71,7 +71,7 @@ pub(crate) async fn recall(
         .as_ref()
         .and_then(|e| e.downcast_ref::<crate::hook_run::recall_deadline::Cut>())
     {
-        crate::agent_notice::record(cut.notice());
+        tracing::warn!("{}", cut.notice());
     }
     if answered == 0 && failed.is_empty() {
         return Some(Err(

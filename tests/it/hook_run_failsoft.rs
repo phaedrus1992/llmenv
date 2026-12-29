@@ -295,7 +295,7 @@ fn all_events_fail_soft_without_backend() {
 }
 
 /// The agent-visible notice for a failed recall call (#2664).
-const RECALL_FAILED_NOTICE: &str = "a memory recall call failed, so its records were not sent";
+const RECALL_FAILED_NOTICE: &str = "the memory server fails or is slow";
 
 #[test]
 fn adaptive_events_fail_soft_with_an_unreachable_backend() {
@@ -349,7 +349,7 @@ fn an_adaptive_turn_reports_a_dead_backend_on_stderr() {
         .success()
         .stdout(predicate::str::contains(RECALL_FAILED_NOTICE))
         .stderr(predicate::str::contains(
-            "llmenv: memory turn_start recall skipped: all",
+            "llmenv: the memory server fails or is slow",
         ));
 }
 

@@ -148,7 +148,7 @@ impl LastGood {
                         tracing::warn!("icm_wake_up failed, the saved copy goes out: {e:#}");
                         // The saved-copy notice does not name the budget, so this one does.
                         if let Some(cut) = e.downcast_ref::<Cut>() {
-                            agent_notice::record(cut.notice());
+                            tracing::warn!("{}", cut.notice());
                         }
                         Ok(text)
                     }
