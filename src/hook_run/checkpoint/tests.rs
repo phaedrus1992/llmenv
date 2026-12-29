@@ -417,3 +417,10 @@ proptest::proptest! {
         proptest::prop_assert_eq!(cp.owes_aged_attempt(now), want);
     }
 }
+
+/// #4666: a job file that another process removed after the listing is not reported.
+#[test]
+fn a_job_file_that_is_gone_is_no_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(super::entry_of(dir.path().join("gone.json")).is_none());
+}
