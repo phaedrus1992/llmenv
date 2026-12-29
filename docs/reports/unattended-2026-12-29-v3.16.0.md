@@ -1,9 +1,10 @@
 # Unattended run report: 2026-12-29
 
 - Branch: `unattended/local-main`, from `release/3.x`.
-- Commits: 124 before this report, with 37 merge commits.
+- Commits: 124 sprint commits with 37 merge commits, then the report and the review fixes.
 - The commits are not signed yet. Step 1 of the last section signs them.
 - Nothing is pushed, and no PR is open.
+- `origin/release/3.x` has 28 commits that this branch does not have. Merge it before a PR.
 
 ## Rules of the run
 
@@ -162,7 +163,22 @@ The user stopped the run after the sprint of #4648.
 
 ## Review of the whole branch
 
-Not run yet.
+The `nbl-dev:review-code` skill did not run. With no PR it picks base `main`, which already holds the
+release head, and it has no base option.
+Two of its analyzers ran directly on the source diff against `release/3.x`, without the test files.
+
+| Run | Analyzer | Result |
+| --- | --- | --- |
+| 1 | `rust-reviewer` | 1 Medium, 2 Low |
+| 1 | `security-audit` | 1 Medium |
+| 2 | `rust-reviewer` | no bug at Medium or higher |
+| 2 | `security-audit` | no bug at Medium or higher |
+
+- Fixed: `capabilities.features` skipped the config checks. A plugin MCP server lost its `cwd`.
+- Filed: the Low items, in #4797, #4799 and one issue for the `cwd` warning.
+- Not run: `bash-reviewer`, `property-test-gap-finder`, `truth-verifier`, `overengineering-reviewer`,
+  `variant-bug-hunter`, `adversarial-reviewer`, `semgrep`, `fp-check` and `crap-score`.
+- Stand-in evidence: each sprint had its own `rust-reviewer` run before its merge.
 
 ## Behavior changes to check
 
@@ -180,7 +196,7 @@ Not run yet.
 
 ## What the user must do
 
-1. Unlock the signer, then let the run sign the commits.
+1. Unlock the signer, so that the run can sign the commits.
 2. Say whether to push the branch and open one PR.
 3. Answer the blocked issues in the table above.
 4. Check the behavior changes above.
