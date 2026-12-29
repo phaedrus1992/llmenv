@@ -2,8 +2,10 @@
 
 use super::super::Drained;
 use super::super::corrupt::Tally;
+use super::super::pending::Scan;
 use super::conclude;
 use super::tests::with_report;
+use crate::hook_run::checkpoint::{Checkpoint, JobKind};
 
 fn report_after_a_failed_read(done: Drained, first: Tally) -> String {
     with_report(|report| {
@@ -120,4 +122,26 @@ fn a_job_that_cannot_be_checked_names_doctor() {
 
     assert!(text.contains("cannot be checked: 2"), "{text}");
     assert!(text.contains("llmenv doctor"), "{text}");
+}
+
+/// #4640: a file that stayed and that another process removed later is not taken off the queue.
+#[test]
+fn a_stuck_file_that_is_gone_does_not_hide_a_queued_record() {
+    let queued = Checkpoint::new(JobKind::SessionLogRecord, serde_json::json!({}), None);
+    let done = Drained {
+        recorded: 0,
+        stuck: 1,
+        left_behind: vec!["gone.json".into()],
+        ..Drained::default()
+    };
+    let last = Scan {
+        jobs: vec![("other.json".into(), queued)],
+        files: Tally::default(),
+    };
+
+    let out = with_report(|report| {
+        let _ = conclude(report, Ok(done), Ok(last), Tally::default());
+    });
+
+    assert!(out.contains("Records still queued: 1."), "{out}");
 }

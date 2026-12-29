@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Checkpoint, MAX_ATTEMPTS, describe, save};
+use super::{Checkpoint, MAX_ATTEMPTS, describe, load, save};
 
 /// The jobs that could not be resumed, in two batches that each give one notice (#4197).
 pub(super) struct RestartFailures {
@@ -104,7 +104,13 @@ fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFail
             return false;
         }
     }
-    let saved = save(path, bumped);
+    // The job can change its file between the listing and this lock, so the new try goes onto
+    // the file as it is now.
+    let saved = load(path).and_then(|mut current| {
+        current.attempts = bumped.attempts;
+        current.started_at = bumped.started_at;
+        save(path, &current)
+    });
     drop(held);
     if let Err(e) = saved {
         not_resumed(failed, "its checkpoint cannot be saved", &e);

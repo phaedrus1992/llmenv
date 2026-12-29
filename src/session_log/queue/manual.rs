@@ -3,6 +3,9 @@
 //! It takes the same lock as the detached drainer, so the two never run together. It records the
 //! whole queue in one run, because the person who runs it wants an empty queue.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
@@ -161,7 +164,9 @@ fn conclude(
                 removed: first.removed + scan.files.removed,
                 ..scan.files
             };
-            (Ok(scan.jobs.len()), files)
+            // `unrecorded` takes each file that stays off this count, so a file that is gone
+            // by now goes back on.
+            (Ok(scan.jobs.len() + gone(ran, &scan.jobs)), files)
         }
         // The run met some files that it could not remove, and the read that would count them
         // again failed, so the run's own count is the best answer.
@@ -204,6 +209,15 @@ fn conclude(
             }
         }
     }
+}
+
+/// The files that the run could not remove and that are not in `jobs`.
+fn gone(done: &Drained, jobs: &[(PathBuf, Checkpoint)]) -> usize {
+    let listed: HashSet<&PathBuf> = jobs.iter().map(|(path, _)| path).collect();
+    done.left_behind
+        .iter()
+        .filter(|path| !listed.contains(path))
+        .count()
 }
 
 /// The jobs in the queue that no record has settled: the jobs left, less the jobs that a drain
@@ -262,8 +276,8 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Tally, left: Option
     let unremovable = unremovable(done, files);
     if unremovable > 0 {
         report.line(&format!(
-            "Job files that cannot be removed: {unremovable}. Run `llmenv doctor` to check the \
-             state folder."
+            "Job files that cannot be removed: {unremovable}. The llmenv log names each one. Run \
+             `llmenv doctor` to check the state folder."
         ));
     }
     if files.kept > 0 {

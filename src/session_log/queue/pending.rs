@@ -23,7 +23,18 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
     // One notice for each outcome of the pass, not one for each corrupt file (#4226).
     let mut corrupt = CorruptJobs::new();
     let mut files = Tally::default();
-    for entry in checkpoint::list(state_dir) {
+    let entries = checkpoint::list(state_dir);
+    // A folder error sorts after the files, so it is checked before any file is removed.
+    if let Some(reason) = entries.iter().find_map(|entry| match entry {
+        Entry::Unreadable(path, reason) if *path == dir => Some(reason),
+        _ => None,
+    }) {
+        return Err(anyhow::anyhow!(
+            "cannot read the transcript queue {}: {reason}",
+            dir.display()
+        ));
+    }
+    for entry in entries {
         match entry {
             Entry::Ready(path, checkpoint) => {
                 if checkpoint.kind == JobKind::SessionLogRecord {
@@ -36,12 +47,6 @@ pub(super) fn pending_counted(state_dir: &Path) -> anyhow::Result<Scan> {
                     }
                     jobs.push((millis, path, checkpoint));
                 }
-            }
-            Entry::Unreadable(path, reason) if path == dir => {
-                return Err(anyhow::anyhow!(
-                    "cannot read the transcript queue {}: {reason}",
-                    dir.display()
-                ));
             }
             // A job file that another process removed between the listing and the read is not
             // corrupt. A record child or the prune removes finished jobs at any time.

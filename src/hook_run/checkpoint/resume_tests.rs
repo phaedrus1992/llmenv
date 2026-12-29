@@ -369,3 +369,23 @@ fn a_drainer_that_cannot_start_raises_a_notice() {
 
     crate::agent_notice::assert_noticed(&["the queue drainer did not start"]);
 }
+
+/// #4640: the new try keeps a change that the job made after the pass listed it.
+#[test]
+fn restart_keeps_a_change_made_after_the_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut listed = cp(JobKind::IcmStore, 1);
+    listed.started_at = 1000;
+    let path = write(dir.path(), &listed).unwrap().unwrap();
+    update(&path, |job| job.phase = "summarized".to_string()).unwrap();
+    let mut failed = super::restart::RestartFailures::new();
+
+    let started = super::restart::restart(&path, &listed, 5000, &mut |_, _| Ok(()), &mut failed);
+
+    assert!(started);
+    let stored = load(&path).unwrap();
+    assert_eq!(
+        (stored.phase.as_str(), stored.attempts, stored.started_at),
+        ("summarized", 2, 5000)
+    );
+}
