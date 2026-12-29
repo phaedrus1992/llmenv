@@ -45,13 +45,15 @@ pub(super) fn session_start_notices(
         (h, r) => h.or(r),
     };
     let t_stale = std::time::Instant::now();
-    // The state folder of this session, which `clean` sweeps with the shared temp folder.
-    let tmp_state = crate::paths::state_dir();
+    // The marker stays in the state folder of the user, so the hint shows one time a day. The
+    // sweep also covers the state folder of this session.
+    let tmp_state = crate::adapter::temp_dir::state_root()
+        .and_then(|root| Ok((root, crate::paths::state_dir()?)));
     let hint = match (config.cache.tmp_gc_hours(), tmp_state) {
         // `null` turns the state/tmp sweep off, so no entry is stale (#2829, #4046).
         (None, _) => None,
-        (Some(hours), Ok(state_dir)) => stale_tmp_hint(
-            &state_dir,
+        (Some(hours), Ok((marker_dir, session_dir))) => stale_tmp_hint(
+            (&marker_dir, &session_dir),
             hours,
             SystemTime::now(),
             crate::materialize::cache::AgeSource::MtimeOrCtime,
@@ -88,14 +90,14 @@ fn major_version_notice() -> Option<String> {
 /// The hint for stale `state/tmp` entries, or `None` when today's hint is already shown, or
 /// when nothing is stale. A failed check returns a notice, so the problem reaches the agent.
 fn stale_tmp_hint(
-    state_dir: &Path,
+    (marker_dir, session_dir): (&Path, &Path),
     hours: u64,
     now: SystemTime,
     source: crate::materialize::cache::AgeSource,
     in_use: impl FnOnce() -> anyhow::Result<Vec<std::path::PathBuf>>,
 ) -> Option<String> {
     let day = utc_day(now);
-    let marker = state_dir.join(HINT_MARKER);
+    let marker = marker_dir.join(HINT_MARKER);
     match crate::paths::bounded::state_text_io(&marker) {
         Ok(text) if text.trim() == day.to_string() => return None,
         Ok(_) => {}
@@ -108,14 +110,8 @@ fn stale_tmp_hint(
         }
     }
     let older_than = Duration::from_secs(hours.saturating_mul(3600));
-    let summary = match crate::adapter::temp_dir::sweep_dirs(state_dir).and_then(|dirs| {
-        tmp_sweep::stale_summary_of(
-            &dirs,
-            crate::materialize::expiry::AgeRule { older_than, source },
-            in_use,
-        )
-    }) {
-        Ok(summary) => summary,
+    let dirs = match crate::adapter::temp_dir::sweep_dirs(session_dir) {
+        Ok(dirs) => dirs,
         Err(e) => {
             return Some(problem_notice(
                 &format!("the stale state/tmp check failed: {e:#}"),
@@ -123,6 +119,14 @@ fn stale_tmp_hint(
             ));
         }
     };
+    let rule = crate::materialize::expiry::AgeRule { older_than, source };
+    let (summary, errors) = tmp_sweep::stale_summary_of(&dirs, rule, in_use);
+    let failed = (!errors.is_empty()).then(|| {
+        problem_notice(
+            &format!("the stale state/tmp check failed: {}", errors.join("; ")),
+            STATE_FIX,
+        )
+    });
     // A failed write repeats the hint in the next session, so the problem is shown each time.
     let write_problem = std::fs::write(&marker, day.to_string()).err().map(|e| {
         problem_notice(
@@ -140,7 +144,7 @@ fn stale_tmp_hint(
             STATE_FIX,
         )
     });
-    [hint, unreadable, write_problem]
+    [hint, failed, unreadable, write_problem]
         .into_iter()
         .flatten()
         .reduce(|acc, next| format!("{acc}\n{next}"))
@@ -251,7 +255,7 @@ mod tests {
         let now = SystemTime::now();
 
         let first = stale_tmp_hint(
-            state.path(),
+            (state.path(), state.path()),
             168,
             now,
             crate::materialize::cache::AgeSource::MtimeOnly,
@@ -261,7 +265,7 @@ mod tests {
         assert!(first.contains("1 state/tmp entries"), "{first}");
         assert!(
             stale_tmp_hint(
-                state.path(),
+                (state.path(), state.path()),
                 168,
                 now,
                 crate::materialize::cache::AgeSource::MtimeOnly,
@@ -272,7 +276,7 @@ mod tests {
         );
         assert!(
             stale_tmp_hint(
-                state.path(),
+                (state.path(), state.path()),
                 168,
                 now + DAY,
                 crate::materialize::cache::AgeSource::MtimeOnly,
@@ -291,7 +295,7 @@ mod tests {
 
         assert!(
             stale_tmp_hint(
-                state.path(),
+                (state.path(), state.path()),
                 168,
                 SystemTime::now(),
                 crate::materialize::cache::AgeSource::MtimeOnly,
@@ -346,7 +350,7 @@ mod failure_tests {
         fs::create_dir(state.path().join(HINT_MARKER)).unwrap();
 
         let notice = stale_tmp_hint(
-            state.path(),
+            (state.path(), state.path()),
             168,
             SystemTime::now(),
             crate::materialize::cache::AgeSource::MtimeOnly,
@@ -369,7 +373,7 @@ mod failure_tests {
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
 
         let notice = stale_tmp_hint(
-            state.path(),
+            (state.path(), state.path()),
             168,
             SystemTime::now(),
             crate::materialize::cache::AgeSource::MtimeOnly,
@@ -401,7 +405,7 @@ mod failure_tests {
         // A clock 30 days ahead makes the new folder older than the 7-day rule.
         let later = SystemTime::now() + std::time::Duration::from_secs(30 * 86_400);
         let notice = stale_tmp_hint(
-            state.path(),
+            (state.path(), state.path()),
             168,
             later,
             crate::materialize::cache::AgeSource::MtimeOnly,
