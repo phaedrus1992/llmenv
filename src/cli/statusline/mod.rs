@@ -211,16 +211,16 @@ pub fn run_statusline(
     // unlike `mcps`'s bundle-contributed servers or `throttle`'s merged
     // throttle list) — cheap enough to re-run against the live tag set on
     // every render instead of trusting a possibly-stale snapshot count.
-    // The root table wins. Without it, a bundle can enable context-mode, and the snapshot of the
-    // last render holds that answer.
-    let context_mode = config
-        .features
-        .as_ref()
-        .and_then(|f| f.context_mode.as_ref())
-        .map_or_else(
-            || status_data.context_mode || config.context_mode_enabled(),
-            |c| c.enabled,
-        );
+    // A table of config.yaml wins, the root one first. With neither, a bundle can enable
+    // context-mode, and the snapshot of the last render holds that answer.
+    let context_mode = [
+        config.features.as_ref(),
+        config.capabilities.features.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|f| f.context_mode.as_ref())
+    .map_or(status_data.context_mode, |c| c.enabled);
     status_data.plugins = crate::materialize::collect_plugins(config, &tags, context_mode);
 
     // `mcps`/`throttle` can't cheaply live-refresh: their resolvers need the
@@ -653,6 +653,38 @@ mod tests {
         assert!(
             out.contains("\u{1f50c} 1"),
             "the built-in plugin counts: {out}"
+        );
+    }
+
+    #[test]
+    fn a_context_mode_table_of_config_yaml_wins_over_the_snapshot() {
+        let yaml = "statusline:\n  rows: ['{plugins}']\n\
+                    capabilities:\n  features:\n    context_mode:\n      enabled: false\n";
+        let config: llmenv_config::Config = serde_yaml::from_str(yaml).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let data_path = dir.path().join("llmenv-status.json");
+        std::fs::write(
+            &data_path,
+            serde_json::json!({
+                "$schema": "llmenv-status-v1", "v": 1, "ts": "x",
+                "scopes": { "tags": [] },
+                "plugins": { "total": 1, "errors": 0 },
+                "context_mode": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let out = run_statusline(
+            &config,
+            &data_path,
+            &mut &b"{}"[..],
+            false,
+            &std::collections::BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(
+            out.contains("\u{1f50c} 0"),
+            "the table turns the plugin off: {out}"
         );
     }
 
