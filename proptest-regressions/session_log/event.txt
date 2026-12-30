@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc df280a3737677616f82f2c659813e526cef9f54c4369e9d7a0c0802c4abbf735 # shrinks to ev = SessionLogEvent { ts: "", kind: LifecycleStart, scope: AgentSession, role: "a", tool_name: None, tokens: None, level: None, content: "\"𐀀𐀀\u{80}¡ a¡ࠀ\"", fields: Object {}, trace_fields: None }, max = 2

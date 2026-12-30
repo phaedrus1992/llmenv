@@ -76,4 +76,5 @@ mod temp_env;
 mod test_isolation_guard;
 mod tmp_guard_command;
 mod top_level_host;
+mod transcript_queue;
 mod version_extraction;
