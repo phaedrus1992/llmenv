@@ -186,7 +186,7 @@ fn inject_context_mode(
 
 /// [`resolve_plugins_with`] with the flag of `config.yaml`, for the tests.
 #[cfg(test)]
-pub(crate) fn resolve_plugins(
+fn resolve_plugins(
     config: &Config,
     active_tags: &BTreeSet<String>,
 ) -> Result<ResolvedPlugins, ResolveError> {

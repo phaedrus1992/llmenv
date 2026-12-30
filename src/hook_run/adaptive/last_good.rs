@@ -99,18 +99,18 @@ impl LastGood {
         })
     }
 
-    pub(super) fn save_wake(&mut self, text: &str) {
+    fn save_wake(&mut self, text: &str) {
         self.file.wake = Some(self.stamp(text));
         self.changed = true;
     }
 
-    pub(super) fn save_project(&mut self, text: &str) {
+    fn save_project(&mut self, text: &str) {
         self.file.project = Some(self.stamp(text));
         self.changed = true;
     }
 
     /// Replace the records of one scope query. A record that ICM cut short is never saved.
-    pub(super) fn save_scope(&mut self, query: &str, records: &[Recalled]) {
+    fn save_scope(&mut self, query: &str, records: &[Recalled]) {
         let records = records
             .iter()
             .filter(|r| !r.text.trim_end().ends_with(CUT_MARKER))

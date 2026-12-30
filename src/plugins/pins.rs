@@ -31,15 +31,15 @@ const MAX_BYTES: u64 = 64 * 1024;
 /// What `plugin-sync` found for one pin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PinRecord {
-    pub(crate) format: u32,
+    format: u32,
     pub(crate) commit: String,
     /// The tag of a version pin.
-    pub(crate) tag: Option<String>,
-    pub(crate) version: Option<String>,
+    tag: Option<String>,
+    version: Option<String>,
     /// The plugin folder, relative to the clone. Empty for the root of the clone.
-    pub(crate) plugin_dir: String,
+    plugin_dir: String,
     /// Seconds since 1970 when the lookup ran.
-    pub(crate) looked_up_at: u64,
+    looked_up_at: u64,
 }
 
 impl PinRecord {

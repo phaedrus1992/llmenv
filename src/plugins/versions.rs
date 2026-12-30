@@ -47,9 +47,9 @@ struct Record {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Crossed {
     pub(crate) key: String,
-    pub(crate) label: String,
+    label: String,
     pub(crate) old: Version,
-    pub(crate) new: Version,
+    new: Version,
     /// The commit of the last sync.
     pub(crate) old_commit: Option<String>,
 }
