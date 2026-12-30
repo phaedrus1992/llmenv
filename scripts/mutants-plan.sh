@@ -35,7 +35,7 @@ usage() {
 }
 
 per_shard=6
-max_shards=16
+max_shards=24
 base_ref=""
 head_ref=""
 same_repo=no

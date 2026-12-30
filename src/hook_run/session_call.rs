@@ -50,3 +50,56 @@ pub(super) fn prune_queue(state_dir: Option<&Path>) {
         prune::run(state_dir);
     }
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+
+    #[test]
+    fn the_url_of_a_built_client_is_the_server_url() {
+        let url = "http://127.0.0.1:9/mcp".to_string();
+        let client = McpHttpClient::test_new(url.clone(), Duration::from_secs(1)).unwrap();
+        let config: crate::config::Config = serde_yaml::from_str("{}").unwrap();
+        let active = crate::scope::ActiveScopes::default();
+        let got = server_url(Some(&client), &config, Path::new("/nonexistent"), &active);
+        assert_eq!(got, Some(url));
+    }
+
+    #[test]
+    fn a_session_with_a_server_has_a_queue_target() {
+        let log_cfg = SessionLog::default();
+        let ctx = ScopeContext {
+            tags: Vec::new(),
+            bundles: Vec::new(),
+            project: None,
+            cwd: String::new(),
+            adapter: String::new(),
+            llmenv_version: String::new(),
+            claude_code_version: String::new(),
+        };
+        let call = SessionLogCall {
+            log_cfg: &log_cfg,
+            server_url: Some("http://127.0.0.1:9/mcp"),
+            claude_session_id: Some("s1"),
+            ctx: &ctx,
+        };
+        assert!(call.target().is_some());
+    }
+
+    #[test]
+    fn a_session_start_deletes_an_old_queue_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let notice = dir.path().join("transcript-queue-old.notice");
+        std::fs::write(&notice, "").unwrap();
+        let file = std::fs::File::options().write(true).open(&notice).unwrap();
+        file.set_modified(SystemTime::now() - prune::KEEP - Duration::from_secs(60))
+            .unwrap();
+
+        prune_queue(Some(dir.path()));
+
+        assert!(!notice.exists());
+    }
+}

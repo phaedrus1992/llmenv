@@ -118,3 +118,17 @@ fn a_job_expires_after_the_prune_age_and_not_at_it() {
     c.created_at = 0;
     assert!(!c.is_expired(u64::MAX), "no creation time means no expiry");
 }
+
+#[test]
+fn the_sender_runs_a_new_job_at_once_and_waits_an_hour_to_run_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut new_job = cp(JobKind::IcmStore, 1);
+    (new_job.started_at, new_job.attempts) = (1000, 0);
+    let mut ran = cp(JobKind::IcmStore, 2);
+    (ran.started_at, ran.attempts) = (1000, 1);
+    write(dir.path(), &new_job).unwrap();
+    write(dir.path(), &ran).unwrap();
+    let stale = 1000 + JobKind::IcmStore.deadline_secs() + 1;
+    assert_eq!(resume_saved_stores(dir.path(), stale, |_, _| Ok(())), 1);
+    assert_eq!(resume_saved_stores(dir.path(), 4600, |_, _| Ok(())), 1);
+}

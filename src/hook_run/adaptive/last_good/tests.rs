@@ -145,13 +145,18 @@ fn a_save_deletes_old_copies_and_keeps_other_files() {
     let past = SystemTime::now() - Duration::from_secs(8 * DAY.unsigned_abs());
     let old = dir.path().join(format!("{PREFIX}dead.json"));
     let other = dir.path().join("ledger.json");
+    let recent = dir.path().join(format!("{PREFIX}beef.json"));
+    std::fs::write(&recent, "{}").unwrap();
+    let file = std::fs::File::options().write(true).open(&recent).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(2 * DAY.unsigned_abs()))
+        .unwrap();
     for path in [&old, &other] {
         std::fs::write(path, "{}").unwrap();
         let file = std::fs::File::options().write(true).open(path).unwrap();
         file.set_modified(past).unwrap();
     }
     save_all(dir.path(), NOW);
-    assert!(!old.exists() && other.exists());
+    assert!(!old.exists() && other.exists() && recent.exists());
 }
 
 #[test]
@@ -160,4 +165,51 @@ fn the_notice_counts_minutes_below_2_hours_and_hours_from_there() {
     assert!(notice(2 * HOUR_SECS - 1).contains("is 119 minutes old"));
     assert!(notice(2 * HOUR_SECS).contains("is 2 hours old"));
     assert!(notice(14 * HOUR_SECS).contains("is 14 hours old"));
+}
+
+#[test]
+fn a_copy_of_a_few_thousand_bytes_is_saved_and_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "x".repeat(10_000);
+    let mut good = open(dir.path(), NOW);
+    good.wake_or_saved(Ok(text.clone())).unwrap();
+    good.finish();
+    assert_eq!(served(&mut open(dir.path(), NOW)).0, Some(text));
+}
+
+#[test]
+fn a_copy_of_exactly_the_size_limit_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("copy.json");
+    let file = |len: usize| File {
+        version: VERSION,
+        wake: Some(Text {
+            at: NOW,
+            text: "x".repeat(len),
+        }),
+        ..File::default()
+    };
+    let empty = serde_json::to_vec(&file(0)).unwrap().len();
+    let room = usize::try_from(MAX_FILE_BYTES).unwrap() - empty;
+    write(&path, &file(room)).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_FILE_BYTES);
+    assert!(write(&path, &file(room + 1)).is_err());
+}
+
+#[test]
+fn a_saved_scope_set_counts_as_served_only_when_it_adds_a_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut good = open(dir.path(), NOW);
+    save_scope(&mut good, &["[t] one"]);
+    good.finish();
+    let mut after = open(dir.path(), NOW);
+    let missed = || ScopeAnswers {
+        answered: Vec::new(),
+        missed: vec!["q".to_string()],
+    };
+    let sent = BTreeSet::from([Recalled::from_text("[t] one").id]);
+    after.scope(missed(), &mut RecallBudget::new(1000, sent));
+    assert_eq!(after.oldest_served, None);
+    after.scope(missed(), &mut RecallBudget::new(1000, BTreeSet::new()));
+    assert_eq!(after.oldest_served, Some(NOW));
 }

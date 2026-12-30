@@ -2,6 +2,8 @@ use super::arb_cache::arb_cache;
 use super::*;
 use crate::CodebaseMemory;
 
+mod memory;
+use memory::validate_with_wakeup_max_tokens;
 mod servers;
 use servers::{arb_marketplace, arb_mcp_server, arb_plugin_collection, arb_throttle};
 
@@ -1009,98 +1011,6 @@ fn arb_memory_entry(server_host: &str, when: Vec<String>) -> crate::Memory {
         global_topics: vec![],
         ..crate::Memory::default()
     }
-}
-
-// Coverage gap found during #365 research: Memory's own validate errors
-// had no dedicated unit tests, only proptest round-trip coverage. Filled
-// here alongside the new CodebaseMemory tests below.
-#[test]
-fn memory_without_when_tags_is_rejected() {
-    let mut host = std::collections::BTreeMap::new();
-    host.insert(
-        "h".to_string(),
-        crate::HostEntry {
-            addr: "127.0.0.1".to_string(),
-        },
-    );
-    let config = config_with_memory_and_host(vec![arb_memory_entry("h", vec![])], host);
-    assert!(matches!(
-        config.validate(),
-        Err(ValidateError::MemoryNoTags)
-    ));
-}
-
-#[test]
-fn memory_unknown_server_host_is_rejected() {
-    let config = config_with_memory_and_host(
-        vec![arb_memory_entry("does-not-exist", vec!["t".to_string()])],
-        std::collections::BTreeMap::new(),
-    );
-    assert!(matches!(
-        config.validate(),
-        Err(ValidateError::MemoryUnknownServerHost(h)) if h == "does-not-exist"
-    ));
-}
-
-fn memory_entry_with_wakeup_max_tokens(wakeup_max_tokens: Option<u32>) -> crate::Memory {
-    let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
-    mem.wakeup_max_tokens = wakeup_max_tokens;
-    mem
-}
-
-fn validate_with_wakeup_max_tokens(n: Option<u32>) -> Result<(), ValidateError> {
-    let host = std::collections::BTreeMap::from([(
-        "h".to_string(),
-        crate::HostEntry {
-            addr: "127.0.0.1".to_string(),
-        },
-    )]);
-    config_with_memory_and_host(vec![memory_entry_with_wakeup_max_tokens(n)], host).validate()
-}
-
-#[test]
-fn memory_wakeup_max_tokens_below_range_is_rejected() {
-    assert!(matches!(
-        validate_with_wakeup_max_tokens(Some(19)),
-        Err(ValidateError::MemoryWakeupMaxTokensInvalid(19))
-    ));
-}
-
-#[test]
-fn memory_wakeup_max_tokens_above_range_is_rejected() {
-    assert!(matches!(
-        validate_with_wakeup_max_tokens(Some(4001)),
-        Err(ValidateError::MemoryWakeupMaxTokensInvalid(4001))
-    ));
-}
-
-#[test]
-fn memory_wakeup_max_tokens_in_range_is_accepted() {
-    assert!(validate_with_wakeup_max_tokens(Some(750)).is_ok());
-}
-
-#[test]
-fn memory_prune_after_is_checked() {
-    let validate = |low: &str| {
-        let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
-        mem.prune_after = Some(crate::PruneAfter {
-            low: low.to_string(),
-            ..crate::PruneAfter::default()
-        });
-        let host = std::collections::BTreeMap::from([(
-            "h".to_string(),
-            crate::HostEntry {
-                addr: "127.0.0.1".to_string(),
-            },
-        )]);
-        config_with_memory_and_host(vec![mem], host).validate()
-    };
-    assert!(validate("30d").is_ok());
-    assert!(validate("never").is_ok());
-    assert!(matches!(
-        validate("30"),
-        Err(ValidateError::MemoryPruneAfterInvalid(_))
-    ));
 }
 
 #[test]

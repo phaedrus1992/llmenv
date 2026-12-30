@@ -62,6 +62,7 @@ fn a_flow_tells_an_outage_once_and_then_its_end() {
     };
     note_outage(state.path(), "s1", "main", &down);
     note_outage(state.path(), "s1", "main", &down);
+    note_outage(state.path(), "s1", "main", &Outcome::default());
     note_outage(state.path(), "s1", "main", &cut);
     assert_eq!(notices().matches("503").count(), 1, "{}", notices());
     assert!(

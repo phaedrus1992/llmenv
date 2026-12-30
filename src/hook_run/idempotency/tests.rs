@@ -220,3 +220,16 @@ proptest! {
         prop_assert_eq!(store.read("c"), Some(VecDeque::new()));
     }
 }
+
+#[test]
+fn a_lock_that_is_released_within_the_wait_is_taken() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let store = SeenStore::new(dir.path());
+    let held = lock_state_file(&store.dir, "req", "test holder").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+    });
+    assert!(store.lock("req").is_some());
+    release.join().unwrap();
+}

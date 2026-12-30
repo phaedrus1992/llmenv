@@ -95,6 +95,14 @@ mod tests {
     }
 
     #[test]
+    fn a_retention_block_with_no_fields_prunes_episodic_and_procedural() {
+        let retention: crate::schema::RetentionConfig = serde_yaml::from_str("{}").unwrap();
+        assert_eq!(retention.episodic.as_deref(), Some("30d"));
+        assert_eq!(retention.semantic, None);
+        assert_eq!(retention.procedural.as_deref(), Some("365d"));
+    }
+
+    #[test]
     fn failure_recall_accepts_false() {
         let off: Memory =
             serde_yaml::from_str("server_host: h\nport: 9092\nfailure_recall: false\n").unwrap();
