@@ -116,6 +116,16 @@ mod tests {
     }
 
     #[test]
+    fn a_first_open_that_fails_reports_no_wait_time() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+
+        let (lock, timing) = lock_after_open(file.path(), "key", "test", |_| {});
+
+        assert!(lock.is_err());
+        assert_eq!(timing, LockTiming::default());
+    }
+
+    #[test]
     fn a_later_open_that_fails_keeps_the_wait_time() {
         let dir = tempfile::tempdir().unwrap();
 

@@ -417,15 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn no_preset_yields_no_expansion() {
-        let a = contributor("a", 0, Capabilities::default());
-        let out = merge_capabilities(&[a]).unwrap();
-        assert!(out.permissions.allow.is_empty());
-        assert!(out.permissions.deny.is_empty());
-        assert_eq!(out.permissions.preset, None);
-    }
-
-    #[test]
     fn preset_resolves_by_highest_precedence() {
         let low = contributor("low", 0, Capabilities::default());
         let high = contributor("high", 1, with_preset(PermissionPreset::SafeReadonly));
@@ -2076,5 +2067,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod ask_tests;
 #[cfg(test)]
 mod tie_props;

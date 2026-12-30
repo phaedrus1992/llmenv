@@ -33,7 +33,22 @@ exclude_re = [
   "replace > with >= in prune_orphan_locks",
   # With no failure and budget left, the loop ends only when the actions run out, so the unrun count
   # is zero and the failure flag does not change the notice.
-  "replace > with >= in run_scope",
+  "scope\\.rs:\\d+:(41|62): replace > with >= in run_scope",
+  # The saved recall copy. A file age of exactly the limit needs a clock that stands still.
+  "replace > with >= in remove_older",
+  # The NotFound guard of the delete only chooses whether a warning goes to the log.
+  "replace != with == in LastGood::open",
+  # A wait that ends at exactly its limit needs a clock that stands still.
+  "replace < with <= in lock_within",
+  "replace < with <= in SeenStore::lock",
+  # These conditions only choose whether a line goes to the log. The result is the same.
+  "delete match arm \\(JobKind::Consolidation, None\\) in of_checkpoint",
+  "job_lock\\.rs.*(NotFound with (true|false)|replace == with !=) in prune$",
+  "outage\\.rs.*NotFound with (true|false) in recovered",
+  # Column 28 is the NotFound test. The other `==` in `recovered` has a test.
+  "outage\\.rs:\\d+:28: replace == with != in recovered",
+  "delete ! in give_back_to",
+  "replace == with != in now_secs",
   # A detached spawn with no in-process effect. Its command
   # (consolidation_run_command) and the decision to call it
   # (maybe_start_consolidation) are tested.

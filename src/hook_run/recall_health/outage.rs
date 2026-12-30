@@ -129,6 +129,18 @@ mod tests {
     }
 
     #[test]
+    fn a_recovery_that_was_told_is_not_told_again() {
+        let state = tempfile::tempdir().unwrap();
+        let flag = flag(state.path(), "s1", "main").unwrap();
+        std::fs::create_dir_all(flag.parent().unwrap()).unwrap();
+        std::fs::write(&flag, OVER).unwrap();
+
+        recovered(state.path(), "s1", "main");
+
+        assert!(!notices().contains("answers again"), "{}", notices());
+    }
+
+    #[test]
     fn another_session_hears_the_outage_too() {
         let state = tempfile::tempdir().unwrap();
         failed(state.path(), "s1", "main", Some("one"));

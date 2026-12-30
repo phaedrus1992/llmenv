@@ -311,3 +311,18 @@ async fn a_budget_full_before_the_waves_runs_no_recall() {
         "no recall request"
     );
 }
+
+#[tokio::test]
+async fn a_failed_topic_beside_an_answer_counts_as_one_failed_call() {
+    let server = MockServer::start().await;
+    mount(&server, "initialize", "").await;
+    Mock::given(body_string_contains(r#""topic":"errors-resolved""#))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mount(&server, r#""topic":"preferences""#, "[preferences] a fact").await;
+    let topics = topics(&["preferences", "errors-resolved"]);
+    let (outcome, _) = run(&server, None, &topics).await;
+    assert_eq!((outcome.calls, outcome.failed), (2, 1));
+    assert!(outcome.cause.is_some());
+}

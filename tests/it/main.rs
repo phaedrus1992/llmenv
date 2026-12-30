@@ -51,6 +51,7 @@ mod plugin_sync_unselected;
 mod plugin_versions;
 mod post_materialize;
 mod readme_links;
+mod recall_breaker_notice;
 mod release_metadata;
 mod release_reflow_markdown;
 mod scope_matcher;

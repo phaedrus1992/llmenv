@@ -103,6 +103,17 @@ mod tests {
     }
 
     #[test]
+    fn merging_keeps_the_skipped_and_slow_marks() {
+        let mut total = Outcome::default();
+        total.merge(Outcome {
+            skipped: true,
+            slow: true,
+            ..Outcome::default()
+        });
+        assert!(total.skipped && total.slow);
+    }
+
+    #[test]
     fn merging_a_cut_set_marks_the_total_as_cut() {
         let mut total = Outcome::default();
         total.merge(Outcome {
