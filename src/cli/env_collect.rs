@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use super::{ClaudeCodeAdapter, claude_state_env, reject_invalid_var_names};
+use super::{
+    ClaudeCodeAdapter, CodexAdapter, claude_state_env, inherit_codex_state,
+    reject_invalid_var_names,
+};
 use crate::adapter::AgentAdapter;
 use crate::config::Config;
 use crate::merge::MergedManifest;
@@ -36,6 +39,8 @@ pub(super) fn collect_env_vars(
             cache_path,
             super::root_features::context_mode_on(manifest.capabilities.features.as_ref()),
         )?);
+    } else if adapter.name() == CodexAdapter.name() {
+        inherit_codex_state(&state_dir, cache_path);
     }
     // Defense-in-depth (#67): validate var names at the source, not only at the final emission
     // loop, so no path can smuggle a name that breaks the `export NAME=...` shell contract.

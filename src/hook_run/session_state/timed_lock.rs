@@ -7,7 +7,7 @@ use super::{
     LOCK_POLL, LOCK_WAIT, LockTiming, OPEN_TRIES, not_taken, open_lock_file, refresh_lock_age,
     was_replaced,
 };
-use crate::util::bounded_lock::{LockWaitError, lock_exclusive_within};
+use llmenv_util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
 /// [`lock_state_file_why`] with the poll count and wait time, whether or not the lock was taken.
 ///

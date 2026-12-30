@@ -19,5 +19,7 @@ impl Features {
             && self.upgrade.is_none()
             && self.task_tracker.is_none()
             && self.cd_guard.is_none()
+            && self.launch_proxy.is_none()
+            && self.sandbox.is_none()
     }
 }

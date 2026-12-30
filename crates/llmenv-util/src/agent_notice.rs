@@ -7,6 +7,8 @@ use std::sync::{Mutex, PoisonError};
 
 mod batch;
 mod spool;
+// The hook run collects the spool, so the check lives beside it.
+mod spool_check;
 pub use batch::Batch;
 pub use spool::{active as spool_active, collect as collect_spool, start as start_spool};
 
@@ -106,7 +108,22 @@ impl NoticeList {
 }
 
 /// Notices raised in this process.
-pub(crate) static NOTICES: Mutex<NoticeList> = Mutex::new(NoticeList::new());
+#[cfg(not(test))]
+static NOTICES: Mutex<NoticeList> = Mutex::new(NoticeList::new());
+
+// Tests share one process under `cargo test`, so each test thread has a list of its own.
+#[cfg(test)]
+thread_local! {
+    static NOTICES: &'static Mutex<NoticeList> =
+        Box::leak(Box::new(Mutex::new(NoticeList::new())));
+}
+
+fn notices() -> &'static Mutex<NoticeList> {
+    #[cfg(not(test))]
+    return &NOTICES;
+    #[cfg(test)]
+    return NOTICES.with(|list| *list);
+}
 
 /// Add a notice for the agent. See `NoticeList::record`. A detached child that spools also writes
 /// the notice to the spool, so the next hook run carries it (#3398). It returns whether the notice
@@ -115,7 +132,7 @@ pub fn record(notice: impl Into<String>) -> bool {
     let notice = clean(&notice.into());
     // A repeat of a notice in this process is not written to the spool again, so it does not use
     // up the reads of the next hook run (#3507).
-    let fresh = NOTICES
+    let fresh = notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .record(notice.clone());
@@ -128,7 +145,7 @@ pub fn record(notice: impl Into<String>) -> bool {
 /// Every notice of this process, one per line, or `None` when there is none. The list stays set,
 /// so every call returns the same notices.
 pub fn current() -> Option<String> {
-    NOTICES
+    notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .current()
@@ -190,7 +207,7 @@ pub fn record_detached_job_failure(error: &dyn std::fmt::Display) {
 /// Drop the notices that contain `text`, so a test sees only the notices of its own run.
 #[cfg(any(test, feature = "test-util"))]
 pub fn forget_containing(text: &str) {
-    NOTICES
+    notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .notices

@@ -264,15 +264,12 @@ fn current_timestamp() -> String {
 /// Fail-fast resolver: a resolve error means at least one configured plugin
 /// reference is broken. There's no per-plugin error accumulation today, so
 /// this reports "1 error, 0 known-good" rather than fabricating a count.
-///
-/// The statusline calls this on each render, so a broken plugin reference logs
-/// a warning on each render (#3109). The status line has no text channel for
-/// the cause, and the log is the only place it can be seen.
 pub(crate) fn collect_plugins(
     config: &Config,
     active_tags: &BTreeSet<String>,
+    context_mode: bool,
 ) -> Option<CountData> {
-    match crate::plugins::resolve::resolve_plugins(config, active_tags, false) {
+    match crate::plugins::resolve::resolve_plugins_with(config, active_tags, context_mode, false) {
         Ok(resolved) => Some(CountData {
             total: resolved.plugins.len() as u64,
             errors: 0,

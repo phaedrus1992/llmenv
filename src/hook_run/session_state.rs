@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::materialize::cache::{AgeSource, file_stamp_trusted};
-use llmenv_util::bounded_lock::{LockWaitError, lock_exclusive_within};
 
 /// A hook must not stall the agent on a busy state file, so a lock gives up after about 200 ms.
 const LOCK_POLL: Duration = Duration::from_millis(10);

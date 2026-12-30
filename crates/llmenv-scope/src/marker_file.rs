@@ -111,7 +111,7 @@ pub fn discover_project(env: &Env) -> Option<ResolvedProject> {
                 .to_string();
             // A project file is not a trusted source of commands (#4502).
             if pf.extra.contains_key("post_materialize") {
-                crate::agent_notice::record_logged(format!(
+                llmenv_util::agent_notice::record_logged(format!(
                     "llmenv: config error: {} sets post_materialize, and llmenv does not run it. \
                      Fix: move the list to config.yaml or to a bundle.",
                     marker_path.display()

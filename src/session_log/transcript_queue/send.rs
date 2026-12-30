@@ -15,9 +15,9 @@ use super::links::Links;
 use super::prune::{KEEP, remove};
 use super::{QUEUE_EXTENSION, folder};
 use crate::hook_run::idempotency::request_id;
-use crate::hook_run::mcp_client::{McpHttpClient, ToolError};
 use crate::hook_run::recall_breaker::write::guard_server;
 use crate::session_log::dispatch;
+use llmenv_mcp::mcp_client::{McpHttpClient, ToolError};
 
 /// ICM waits up to 30 s for its database, so a shorter wait would store a record two times.
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(35);

@@ -9,7 +9,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use crate::agent_notice;
-use crate::hook_run::mcp_client::ToolError;
+use llmenv_mcp::mcp_client::ToolError;
 
 use super::{FAILURE_THRESHOLD, OPEN_FOR, Skipped, State, after, is_open, load, save};
 

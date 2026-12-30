@@ -494,6 +494,6 @@ fn a_failed_folder_keeps_the_count_of_the_next_one() {
     std::thread::sleep(Duration::from_millis(20));
     let dirs = [bad.path().join("tmp"), good.path().join("tmp")];
     let rule = mtime_rule(Duration::from_millis(1));
-    let (summary, errors) = super::summary::stale_summary_of(&dirs, rule, || Ok(Vec::new()));
+    let (summary, errors) = super::stale_summary_of(&dirs, rule, || Ok(Vec::new()));
     assert_eq!((summary.count, errors.len()), (1, 1), "{errors:?}");
 }

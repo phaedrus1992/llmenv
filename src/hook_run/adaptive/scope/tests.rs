@@ -7,9 +7,9 @@ use wiremock::matchers::{body_string_contains, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::recall_breaker;
 use crate::hook_run::session_ledger::LedgerStore;
+use llmenv_mcp::mcp_client::McpHttpClient;
 
 /// A server that opens a session and fails every other request.
 async fn failing_server() -> MockServer {

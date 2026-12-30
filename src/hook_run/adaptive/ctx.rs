@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::session_ledger::LedgerStore;
 use crate::mcp::resolve::MemoryHookSettings;
+use llmenv_mcp::mcp_client::McpHttpClient;
 
 /// What every adaptive flow needs.
 #[derive(Clone, Copy)]

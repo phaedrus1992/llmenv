@@ -24,7 +24,7 @@ pub(crate) fn assert_noticed(parts: &[&str]) {
 /// in, for the hook output (#3398). A state folder that cannot be found leaves the spool unread.
 pub(crate) fn current_with_children(session: Option<&str>) -> Option<String> {
     match crate::paths::state_dir() {
-        Ok(state_dir) => llmenv_util::agent_notice::collect_spool(&state_dir),
+        Ok(state_dir) => llmenv_util::agent_notice::collect_spool(&state_dir, session),
         Err(e) => no_state_folder("the notices of detached jobs are not read", &e),
     }
     current()
@@ -54,5 +54,12 @@ pub(crate) fn no_state_folder(skipped: &str, error: &anyhow::Error) {
 /// Record the top-level error of a detached child, so the next hook run shows it (#3398). Does
 /// nothing in a process that does not spool, where `main` prints the error itself.
 pub fn record_detached_job_failure(error: &anyhow::Error) {
+    // An open breaker is the outage that a hook already told (#4648).
+    let breaker_open = error
+        .chain()
+        .any(|cause| cause.is::<crate::hook_run::recall_breaker::Skipped>());
+    if breaker_open {
+        llmenv_util::agent_notice::mark_job_noticed();
+    }
     llmenv_util::agent_notice::record_detached_job_failure(error);
 }

@@ -123,6 +123,7 @@ http-body-util = { workspace = true }
 http = { workspace = true }
 futures-util = { workspace = true }
 regex = { workspace = true }
+signal-hook = { version = "=0.4.7", default-features = false }
 tempfile = "=3.27.0"
 pulldown-cmark = { workspace = true }
 dialoguer = "=0.12.1"

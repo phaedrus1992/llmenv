@@ -64,6 +64,8 @@ pub(crate) fn report_if_stale(use_color: bool) -> anyhow::Result<()> {
                 .ok()
                 .flatten()
                 .map(|m| m.content_hash)
+                // Empty while commands run, and after a failed one: no baseline.
+                .filter(|h| !h.is_empty())
         });
 
     let config_path = crate::paths::config_path()?;

@@ -120,7 +120,8 @@ pub(super) fn add_shared_tmp(vars: &mut BTreeMap<String, String>) -> anyhow::Res
         Err(e) => {
             crate::agent_notice::record_logged(format!(
                 "llmenv: LLMENV_TMPDIR is empty, because its folder is not usable ({e:#}). \
-                 Fix: check the owner and the mode of the state folder."
+                 Fix: check the owner and the mode of the state folder. Then run \
+                 `unset LLMENV_TMPDIR`, and the shell hook exports again at the next prompt."
             ));
             // Empty, not absent: the shell hook would else export again on every prompt.
             String::new()
@@ -152,7 +153,16 @@ pub(super) fn print_stale_unsets(
         shared_tmp,
         cache_dir_root,
     );
-    for name in stale.into_iter().filter(|name| !vars.contains_key(*name)) {
+    // With no project scope, a value of an earlier project would make the shell hook export on
+    // each prompt (#4685).
+    let left_project = ["LLMENV_ACTIVE_PROJECT", "LLMENV_PROJECT_ROOT"]
+        .into_iter()
+        .filter(|name| std::env::var_os(name).is_some());
+    for name in stale
+        .into_iter()
+        .chain(left_project)
+        .filter(|name| !vars.contains_key(*name))
+    {
         println!("unset {name}");
     }
 }

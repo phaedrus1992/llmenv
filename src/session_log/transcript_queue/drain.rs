@@ -9,8 +9,8 @@ use anyhow::Context as _;
 use super::backlog::Backlog;
 use super::send::{SEND_TIMEOUT, Sender};
 use super::{folder, outage, prune, server_key};
-use crate::hook_run::mcp_client::{McpHttpClient, SessionCache};
 use crate::mcp::resolve::{ResolvedKind, resolve_mcps};
+use llmenv_mcp::mcp_client::{McpHttpClient, SessionCache};
 
 const PAUSE: Duration = Duration::from_millis(200);
 /// One run ends after this time, so a slow server does not hold the drain lock without end.
@@ -79,7 +79,7 @@ pub(crate) fn clients() -> anyhow::Result<(BTreeMap<String, McpHttpClient>, BTre
     let env = crate::scope::matcher::Env::detect_for_config(&config)?;
     let active = crate::scope::evaluate(&config, &env);
     let config_dir = config_path.parent().context("config path has no parent")?;
-    let entries = crate::hook_run::every_memory_entry(&config, config_dir, &active);
+    let entries = crate::memory::every_memory_entry(&config, config_dir, &active);
     let mut servers = BTreeMap::new();
     let mut unreachable = BTreeSet::new();
     for (entry, host) in &entries {

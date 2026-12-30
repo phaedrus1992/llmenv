@@ -1,6 +1,7 @@
 //! The detached `llmenv consolidation-run` child that a session end starts (#1133, #2396).
 
 use super::checkpoint;
+use crate::hook_run::HookEvent;
 
 /// The `llmenv consolidation-run` child, before its stderr log and process
 /// group are set.

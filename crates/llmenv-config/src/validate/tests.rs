@@ -4004,3 +4004,54 @@ fn validate_rejects_proxy_path_index_one_past_the_boundary() {
         Err(ValidateError::InvalidProxyPath(_))
     ));
 }
+
+fn validate_with_entry(marketplace: &str, source: &str, entry: &str) -> Result<(), ValidateError> {
+    let yaml = format!(
+        "marketplace:\n  - name: {marketplace}\n    source: {source}\nplugin-collection:\n  - name: \
+         c\n    when: [t]\n    plugins: [\"{entry}\"]\n"
+    );
+    let config: crate::Config = serde_yaml::from_str(&yaml).unwrap();
+    config.validate()
+}
+
+#[test]
+fn a_pin_is_refused_on_a_reserved_marketplace_and_on_a_local_folder() {
+    let git = "https://example.com/m.git";
+    assert!(validate_with_entry("m", git, "m:p@5").is_ok());
+    assert!(validate_with_entry("m", "/srv/m", "m:p").is_ok());
+    let official = "https://github.com/anthropics/claude-plugins-official";
+    for (name, source) in [("claude-plugins-official", official), ("m", "/srv/m")] {
+        let err = validate_with_entry(name, source, &format!("{name}:p@5")).unwrap_err();
+        assert!(matches!(err, ValidateError::UnpinnablePlugin { .. }));
+    }
+}
+
+#[test]
+fn a_pin_with_no_known_form_names_the_three_forms() {
+    let err = validate_with_entry("m", "https://example.com/m.git", "m:p@6.1").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("m:p@6.1"));
+    assert!(text.contains("40 or 64"));
+}
+
+#[test]
+fn a_recall_budget_is_accepted_from_1_to_20_seconds() {
+    let validate = |session: u32| {
+        let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
+        mem.session_start_budget_secs = Some(session);
+        let host = std::collections::BTreeMap::from([(
+            "h".to_string(),
+            crate::HostEntry {
+                addr: "127.0.0.1".to_string(),
+            },
+        )]);
+        config_with_memory_and_host(vec![mem], host).validate()
+    };
+    for accepted in [1, 20] {
+        assert!(validate(accepted).is_ok(), "{accepted}");
+    }
+    for refused in [0, 21] {
+        let error = validate(refused).unwrap_err().to_string();
+        assert!(error.contains(&format!("session_start_budget_secs ({refused})")));
+    }
+}

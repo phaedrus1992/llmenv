@@ -211,7 +211,8 @@ pub fn run_statusline(
     // unlike `mcps`'s bundle-contributed servers or `throttle`'s merged
     // throttle list) — cheap enough to re-run against the live tag set on
     // every render instead of trusting a possibly-stale snapshot count.
-    status_data.plugins = crate::materialize::collect_plugins(config, &tags);
+    status_data.plugins =
+        crate::materialize::collect_plugins(config, &tags, config.context_mode_enabled());
 
     // `mcps`/`throttle` can't cheaply live-refresh: their resolvers need the
     // merged manifest's bundle-contributed data, which isn't available from

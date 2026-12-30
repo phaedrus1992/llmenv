@@ -2392,7 +2392,8 @@ async fn run_memory_actions_joins_deduplicated_recall_records() {
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .mount(&server)
         .await;
-    let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("URL");
+    let client =
+        McpHttpClient::test_new(server.uri(), std::time::Duration::from_secs(2)).expect("URL");
 
     let text = run_memory_actions(
         &client,

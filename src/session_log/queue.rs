@@ -9,11 +9,10 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
-use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
-use crate::session_log::event::SessionLogEvent;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
 mod corrupt;

@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use crate::config::SessionLog;
-use crate::hook_run::mcp_client::McpHttpClient;
 use crate::session_log::ScopeContext;
 use crate::session_log::transcript_queue::prune;
 use crate::session_log::transcript_queue::target::Target;
+use llmenv_mcp::mcp_client::McpHttpClient;
 
 /// Borrowed inputs `run_session_log` needs, grouped to keep the function under
 /// the project's positional-parameter limit.
@@ -37,8 +37,8 @@ pub(super) fn server_url(
 ) -> Option<String> {
     match client {
         Some(client) => Some(client.url().to_string()),
-        None => super::memory_url(config, config_dir, active)
-            .and_then(super::MemoryEndpoint::into_url)
+        None => crate::memory::memory_url(config, config_dir, active)
+            .and_then(crate::memory::MemoryEndpoint::into_url)
             .ok(),
     }
 }

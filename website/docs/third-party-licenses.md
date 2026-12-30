@@ -1414,7 +1414,7 @@ IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [hyper 1.12.0](https://github.com/hyperium/hyper)
+- [hyper 1.13.1](https://github.com/hyperium/hyper)
 
 ```
 Copyright (c) 2014-2026 Sean McArthur
@@ -2254,7 +2254,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [http 1.5.0](https://github.com/hyperium/http)
+- [http 1.6.0](https://github.com/hyperium/http)
 
 ```
 Copyright (c) 2017 http-rs authors
@@ -2711,7 +2711,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [zeroize 1.9.1](https://github.com/RustCrypto/utils)
+- [zeroize 1.9.2](https://github.com/RustCrypto/utils)
 
 ```
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -2745,7 +2745,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [getrandom 0.4.3](https://github.com/rust-random/getrandom)
+- [getrandom 0.4.4](https://github.com/rust-random/getrandom)
 
 ```
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -3305,7 +3305,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [hyper-util 0.1.21](https://github.com/hyperium/hyper-util)
+- [hyper-util 0.1.22](https://github.com/hyperium/hyper-util)
 
 ```
 Copyright (c) 2023-2025 Sean McArthur
@@ -3837,7 +3837,7 @@ Used by:
 - [plotters-backend 0.3.7](https://github.com/plotters-rs/plotters)
 - [plotters-svg 0.3.7](https://github.com/plotters-rs/plotters.git)
 - [plotters 0.3.7](https://github.com/plotters-rs/plotters)
-- [r-efi 6.0.0](https://github.com/r-efi/r-efi)
+- [r-efi 7.2.0](https://github.com/r-efi/r-efi)
 - [rustls-platform-verifier-android 0.2.0](https://github.com/rustls/rustls-platform-verifier)
 - [winapi-i686-pc-windows-gnu 0.4.0](https://github.com/retep998/winapi-rs)
 - [winapi-x86_64-pc-windows-gnu 0.4.0](https://github.com/retep998/winapi-rs)
@@ -4234,6 +4234,7 @@ Used by:
 - [jiff 1.1.1](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.4](https://github.com/BurntSushi/memchr)
 - [walkdir 2.5.1](https://github.com/BurntSushi/walkdir)
+- [walkdir 3.1.1](https://github.com/BurntSushi/walkdir)
 
 ```
 The MIT License (MIT)

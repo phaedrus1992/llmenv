@@ -79,7 +79,7 @@ fn orphan_hint(unfinished: &[&Task], tasks: &[Task]) -> String {
     let done = |slug: &str| {
         tasks
             .iter()
-            .any(|t| t.slug == slug && t.state == crate::task::TaskState::Done)
+            .any(|t| t.slug == slug && t.state == crate::TaskState::Done)
     };
     let orphans: Vec<&str> = unfinished
         .iter()

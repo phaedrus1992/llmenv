@@ -30,6 +30,7 @@ pub(crate) mod log_content;
 mod log_content_redaction_tests;
 mod memory_call;
 mod memory_client;
+use llmenv_mcp::recall_deadline::HOOK_TIMEOUT;
 use memory_call::MemoryCallContext;
 mod notice;
 use bundle_names::recall_bundle_names;
@@ -111,7 +112,6 @@ use std::io::Write;
 use std::str::FromStr;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -216,11 +216,6 @@ pub fn bundle_recall_queries(bundles: &[String]) -> anyhow::Result<Vec<BundleRec
         })
         .collect()
 }
-
-/// Per-call network timeout. Lifecycle hooks run on startup and every prompt, so
-/// a slow/dead remote ICM must not stall the agent. 2s balances real round-trips
-/// against not hanging the prompt.
-const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The ordered actions to run for an event, given the active tags' and bundles'
 /// recall queries (built by [`tag_recall_queries`] and [`bundle_recall_queries`],

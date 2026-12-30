@@ -24,7 +24,7 @@ use parse::{extract_text, parse_rpc_body};
 pub use session_cache::SessionCache;
 pub use ssrf::{SsrfPolicy, resolve_with_timeout, validate_url_production};
 use ssrf::{redact_url, require_https_for_public};
-pub(crate) use tool_error::ToolError;
+pub use tool_error::ToolError;
 
 use crate::recall_deadline::Deadline;
 
@@ -86,7 +86,7 @@ fn emit_mcp_call_trace(tool: &str, elapsed: Duration, req_bytes: u64, resp_bytes
 
 impl McpHttpClient {
     /// The server URL.
-    pub(crate) fn url(&self) -> &str {
+    pub fn url(&self) -> &str {
         &self.url
     }
 

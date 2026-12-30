@@ -1575,13 +1575,10 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `level` | no | both | Minimum event level (`info`, `debug`, `trace`); default `info`. `debug` is what adds tool calls — prompts are already captured at the default `info` level, see [What gets logged](#what-gets-logged) |
 | `path` | no | `file` | Override the file sink's path; default `<state_dir>/session-log.jsonl`. A leading `~` is expanded. (changed in v3.14.0) A symbolic link is refused, and the file log stays off with a notice that names the path. A relative path turns the file sink off with an error, because a hook runs in a repository |
 | `retention_days` | no | `transcript` | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
-| `queue` | no | `transcript` | (added in v3.15.0) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+| `queue` | no | `transcript` | (changed in v3.16.0) No effect. Every record goes through the queue on disk. You can remove the key |
 
-(queue added in v3.15.0) The queue keeps the transcript calls off the turn.
-A hook writes the record to a durable local job file and returns, and one drainer records the queued events in order at a bounded rate, so a transcript call does not compete with a recall in the same turn.
-A record that fails stays in the queue, and the next event starts the drainer again; a record that fails three times is dropped with a notice, so one job cannot block the queue.
-An event larger than 64 KiB bypasses the queue and is recorded by one detached job for that event.
-Off by default until the recall-latency measurement on the issue (#4035) is recorded.
+(changed in v3.16.0) Every transcript record goes through a queue on disk, and one sender works through it.
+See [Transcript queue](mcp.md#transcript-queue).
 
 (changed in v3.14.0) The file sink opens the file without following a symlink.
 The active path must be a regular file.

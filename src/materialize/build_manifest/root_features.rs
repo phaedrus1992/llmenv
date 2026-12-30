@@ -18,7 +18,7 @@ use crate::config::{Config, Features};
 /// The `root` struct is destructured exhaustively on purpose: adding a
 /// `Features` field fails to compile here until it's folded, so the manifest
 /// can't silently fall back out of sync.
-pub(super) fn fold_root_features(
+pub(crate) fn fold_root_features(
     root: Option<&crate::config::Features>,
     merged: Option<crate::config::Features>,
 ) -> Option<crate::config::Features> {
@@ -36,6 +36,8 @@ pub(super) fn fold_root_features(
         slippage,
         task_tracker,
         cd_guard,
+        launch_proxy,
+        sandbox,
     } = root.clone();
     let mut out = merged.unwrap_or_default();
 
@@ -51,26 +53,28 @@ pub(super) fn fold_root_features(
     out.slippage = slippage.or(out.slippage);
     out.task_tracker = task_tracker.or(out.task_tracker);
     out.cd_guard = cd_guard.or(out.cd_guard);
+    out.launch_proxy = launch_proxy.or(out.launch_proxy);
+    out.sandbox = sandbox.or(out.sandbox);
 
     Some(out)
 }
 
 /// Concatenate `lead` before `rest`, then dedup (first-seen order preserved).
-pub(super) fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> {
+pub(crate) fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> {
     lead.extend(rest);
     crate::util::dedup(&mut lead);
     lead
 }
 
 /// Whether `features` enables context-mode.
-pub(super) fn context_mode_on(features: Option<&Features>) -> bool {
+pub(crate) fn context_mode_on(features: Option<&Features>) -> bool {
     features
         .and_then(|f| f.context_mode.as_ref())
         .is_some_and(|c| c.enabled)
 }
 
 /// Whether context-mode is on after the root table and `merged`, the table of the merged bundles.
-pub(super) fn context_mode_with(config: &Config, merged: Option<&Features>) -> bool {
+pub(crate) fn context_mode_with(config: &Config, merged: Option<&Features>) -> bool {
     context_mode_on(fold_root_features(config.features.as_ref(), merged.cloned()).as_ref())
 }
 
@@ -78,11 +82,11 @@ pub(super) fn context_mode_with(config: &Config, merged: Option<&Features>) -> b
 ///
 /// # Errors
 /// The scopes cannot be read, or the bundles do not merge.
-pub(super) fn context_mode_of_config(config: &Config, config_dir: &Path) -> anyhow::Result<bool> {
+pub(crate) fn context_mode_of_config(config: &Config, config_dir: &Path) -> anyhow::Result<bool> {
     let env = crate::scope::matcher::Env::detect_for_config(config)?;
     let active = crate::scope::evaluate(config, &env);
-    let firing = super::firing_bundles(&config.bundle, &active, None);
-    let refs = super::build_bundle_refs(config_dir, &active, &firing);
+    let firing = crate::bundle_select::firing_bundles(&config.bundle, &active, None);
+    let refs = crate::bundle_select::build_bundle_refs(config_dir, &active, &firing);
     if refs.is_empty() {
         return Ok(config.context_mode_enabled());
     }
@@ -95,7 +99,7 @@ pub(super) fn context_mode_of_config(config: &Config, config_dir: &Path) -> anyh
 
 /// [`context_mode_of_config`] for doctor, which reports a merge failure in its own check. The
 /// answer then comes from `config.yaml` alone.
-pub(super) fn context_mode_for_doctor(config: &Config) -> bool {
+pub(crate) fn context_mode_for_doctor(config: &Config) -> bool {
     crate::paths::config_dir()
         .and_then(|dir| context_mode_of_config(config, &dir))
         .unwrap_or_else(|e| {

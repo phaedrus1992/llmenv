@@ -4,7 +4,7 @@
 /// itself or the state of the server.
 #[derive(Debug, thiserror::Error)]
 #[error("tool {name} reported an error: {text}")]
-pub(crate) struct ToolError {
-    pub(crate) name: String,
-    pub(crate) text: String,
+pub struct ToolError {
+    pub name: String,
+    pub text: String,
 }

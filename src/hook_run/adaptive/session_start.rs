@@ -115,7 +115,7 @@ pub(in crate::hook_run) async fn session_start(
             agent_notice::record(format!(
                 "llmenv: memory wake-up skipped: icm_wake_up failed ({}); the scope set still \
                  goes out. Fix: run `llmenv doctor` to check the memory server.",
-                mcp_health::tidy_reason(&format!("{e:#}"))
+                llmenv_mcp::stdio_rpc::tidy_reason(&format!("{e:#}"))
             ));
             let empty = own.is_empty() && budget.kept_keys().is_empty();
             if (outcome.all_failed() || scope_len == 0) && empty {

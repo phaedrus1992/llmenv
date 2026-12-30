@@ -117,6 +117,9 @@ impl MemoryEndpoint {
 pub(crate) fn default_memory_hook() -> MemoryHookSettings {
     MemoryHookSettings {
         wakeup_max_tokens: None,
+        session_start_budget_secs: None,
+        turn_start_budget_secs: None,
+        recall_cache_max_age_hours: None,
         adaptive_recall: true,
         failure_recall: true,
         default_type: None,
@@ -467,33 +470,34 @@ fn resolve_bundle_memory_host(
         return Ok((Vec::new(), std::collections::BTreeMap::new()));
     }
 
-    let disk_hit = crate::merge::merge_signature(&config.capabilities, &config.native, bundle_refs)
-        .inspect_err(|e| {
-            // `error!`, not `warn!` (#1139): the process's own `EnvFilter` is
-            // ERROR-only by default, same as the three detached children this
-            // diff fixes for the identical reason — a `warn!` here would be
-            // silently dropped, same as theirs was.
-            tracing::error!("failed to compute merge signature for cache lookup: {e}");
-        })
-        .ok()
-        .and_then(|key| {
-            let cache_dir = match crate::paths::expand_tilde(&config.cache.cache_dir) {
-                Ok(dir) => dir,
-                Err(e) => {
-                    // `error!`, not `warn!`: the default filter hides `warn!` (#1139). A skipped
-                    // lookup is a cache miss, and the merge runs without the cache.
-                    tracing::error!("merge cache lookup skipped: {e:#}");
-                    return None;
-                }
-            };
-            let cache_root = std::path::PathBuf::from(cache_dir);
-            crate::materialize::merge_cache::read_if_matching(&cache_root, &key)
-        });
+    let disk_hit =
+        crate::merge::merge_signature(&config.top_capabilities(), &config.native, bundle_refs)
+            .inspect_err(|e| {
+                // `error!`, not `warn!` (#1139): the process's own `EnvFilter` is
+                // ERROR-only by default, same as the three detached children this
+                // diff fixes for the identical reason — a `warn!` here would be
+                // silently dropped, same as theirs was.
+                tracing::error!("failed to compute merge signature for cache lookup: {e}");
+            })
+            .ok()
+            .and_then(|key| {
+                let cache_dir = match crate::paths::expand_tilde(&config.cache.cache_dir) {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        // `error!`, not `warn!`: the default filter hides `warn!` (#1139). A skipped
+                        // lookup is a cache miss, and the merge runs without the cache.
+                        tracing::error!("merge cache lookup skipped: {e:#}");
+                        return None;
+                    }
+                };
+                let cache_root = std::path::PathBuf::from(cache_dir);
+                crate::materialize::merge_cache::read_if_matching(&cache_root, &key)
+            });
     if let Some(hit) = disk_hit {
         return Ok(hit);
     }
 
-    let merged = crate::merge::merge(&config.capabilities, &config.native, bundle_refs)
+    let merged = crate::merge::merge(&config.top_capabilities(), &config.native, bundle_refs)
         .context("failed to merge bundle capabilities for memory-backend resolution")?;
     let mem = merged
         .capabilities
@@ -506,3 +510,101 @@ fn resolve_bundle_memory_host(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod every_entry_tests {
+    use super::*;
+
+    #[test]
+    fn inactive_bundles_that_disagree_give_every_memory_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, addr) in [("one", "10.0.0.1"), ("two", "10.0.0.2")] {
+            let folder = dir.path().join("bundles").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let body = format!(
+                "host:\n  icm:\n    addr: {addr}\nfeatures:\n  memory:\n    - server_host: icm\n      \
+                 port: 9092\n      when: [{name}]\n"
+            );
+            std::fs::write(folder.join("bundle.yaml"), body).unwrap();
+        }
+        let bare = dir.path().join("bundles").join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let body = "features:\n  memory:\n    - server_host: far\n      port: 9092\n      \
+                    when: [bare]\n";
+        std::fs::write(bare.join("bundle.yaml"), body).unwrap();
+        let far = dir.path().join("bundles").join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        std::fs::write(
+            far.join("bundle.yaml"),
+            "host:\n  far:\n    addr: 10.0.0.3\n",
+        )
+        .unwrap();
+        let config = crate::config::Config {
+            bundle: ["one", "two", "bare", "far"]
+                .iter()
+                .map(|name| crate::config::Bundle {
+                    name: (*name).to_string(),
+                    when: vec![(*name).to_string()],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let entries = every_memory_entry(&config, dir.path(), &active);
+        let addrs: Vec<&str> = entries
+            .iter()
+            .map(|(entry, host)| host[&entry.server_host].addr.as_str())
+            .collect();
+        assert_eq!(addrs, ["10.0.0.1", "10.0.0.2", "10.0.0.3"]);
+    }
+
+    #[test]
+    fn a_host_of_the_capabilities_table_serves_an_entry_of_an_inactive_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("bundles").join("off");
+        std::fs::create_dir_all(&folder).unwrap();
+        let body = "features:\n  memory:\n    - server_host: inner\n      port: 9092\n      \
+                    when: [off]\n";
+        std::fs::write(folder.join("bundle.yaml"), body).unwrap();
+        let mut config = crate::config::Config {
+            bundle: vec![crate::config::Bundle {
+                name: "off".to_string(),
+                when: vec!["off".to_string()],
+            }],
+            ..Default::default()
+        };
+        config.capabilities =
+            serde_yaml::from_str("host:\n  inner:\n    addr: 10.0.0.9\n").unwrap();
+        let active = crate::scope::ActiveScopes::default();
+        let entries = every_memory_entry(&config, dir.path(), &active);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].1.contains_key("inner"));
+    }
+
+    #[test]
+    fn the_hook_merge_knows_a_host_of_the_capabilities_table_with_no_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str("host:\n  inner:\n    addr: 10.0.0.9\n").unwrap(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let merged = merged_memory(&config, dir.path(), &active).unwrap();
+        assert!(merged.host.contains_key("inner"));
+    }
+
+    #[test]
+    fn the_hook_merge_reads_a_memory_entry_of_the_capabilities_table_with_no_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "features:\n  memory:\n    - server_host: inner\n      port: 9092\n      \
+                    when: [test]\n";
+        let config = crate::config::Config {
+            capabilities: serde_yaml::from_str(body).unwrap(),
+            ..Default::default()
+        };
+        let active = crate::scope::ActiveScopes::default();
+        let merged = merged_memory(&config, dir.path(), &active).unwrap();
+        assert_eq!(merged.memory.len(), 1);
+    }
+}

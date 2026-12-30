@@ -141,6 +141,44 @@ pub(crate) fn stale_summary_with(
     stale_summary_in(&tmp_root, rule, &in_use()?, now)
 }
 
+/// [`stale_summary_with`] over the `tmp` folder of each state folder of `tmp_dirs`, as one sum,
+/// with the error of each folder that could not be read. `in_use` runs one time at most.
+pub(crate) fn stale_summary_of(
+    tmp_dirs: &[PathBuf],
+    rule: AgeRule,
+    in_use: impl FnOnce() -> anyhow::Result<Vec<PathBuf>>,
+) -> (StaleSummary, Vec<String>) {
+    let mut in_use = Some(in_use);
+    let mut listed: Option<Result<Vec<PathBuf>, String>> = None;
+    let mut total = StaleSummary::default();
+    let mut errors = Vec::new();
+    for tmp in tmp_dirs {
+        let Some(state_dir) = tmp.parent() else {
+            continue;
+        };
+        let summary = stale_summary_with(state_dir, rule, || {
+            if let Some(list) = in_use.take() {
+                listed = Some(list().map_err(|e| format!("{e:#}")));
+            }
+            match &listed {
+                Some(Ok(open)) => Ok(open.clone()),
+                Some(Err(e)) => Err(anyhow::anyhow!("{e}")),
+                None => Ok(Vec::new()),
+            }
+        });
+        match summary {
+            Ok(summary) => {
+                total.count += summary.count;
+                total.bytes = total.bytes.saturating_add(summary.bytes);
+                total.bytes_partial |= summary.bytes_partial;
+                total.unreadable += summary.unreadable;
+            }
+            Err(e) => errors.push(format!("{}: {e:#}", tmp.display())),
+        }
+    }
+    (total, errors)
+}
+
 /// The summary for `tmp_root`, with the in-use list given by the caller, judged against `now`.
 ///
 /// # Errors

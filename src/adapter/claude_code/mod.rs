@@ -21,6 +21,7 @@ use hooks_sidecar::read_hooks_sidecar;
 use lsp_plugin::write_lsp_plugin;
 
 mod hook_purge;
+mod quarantine;
 use hook_events::{ADAPTIVE_RECALL_HOOK_EVENTS, BASELINE_HOOK_EVENTS, SESSION_LOG_HOOK_EVENTS};
 mod hooks_sidecar;
 pub(crate) mod retired;

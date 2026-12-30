@@ -165,7 +165,7 @@ pub struct Task {
 
 impl Task {
     /// The slug of the task that this one is a part of.
-    pub(crate) fn parent(&self) -> Option<&str> {
+    pub fn parent(&self) -> Option<&str> {
         self.parent.as_deref()
     }
 
@@ -478,7 +478,7 @@ pub fn add_task(
 }
 
 /// Adds a task for a step that comes up during work (#2902).
-pub(crate) fn add_step(
+pub fn add_step(
     state_dir: &Path,
     title: &str,
     session: SessionChoice<'_>,
@@ -673,11 +673,7 @@ fn touch_task_session(state_dir: &Path, task: &Task) {
     }
 }
 
-/// Delete a task outright (#905) — for a task that's being deliberately
-/// abandoned, not just reshuffled. Returns the deleted task. Doesn't touch
-/// other tasks' `parent`/`blocked_on` references to it, which already
-/// tolerate a dangling target the same way a deleted blocker does (see
-/// `start_task`'s warning path).
+/// Deletes one task. Its sub-tasks move to the queue, and a `blocked_on` that names it stays.
 pub fn delete_task<'a>(
     state_dir: &Path,
     target: impl Into<TaskTarget<'a>>,

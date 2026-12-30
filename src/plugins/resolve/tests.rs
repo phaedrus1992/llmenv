@@ -322,3 +322,60 @@ mod props {
         }
     }
 }
+
+fn redundant_context_mode_declaration_config() -> Config {
+    Config {
+        marketplace: vec![Marketplace {
+            name: "context-mode".into(),
+            source: "https://github.com/myfork/context-mode".into(),
+        }],
+        plugin_collection: vec![crate::config::PluginCollection {
+            name: "core".into(),
+            when: vec!["t".into()],
+            plugins: vec!["context-mode:context-mode".into()],
+        }],
+        features: Some(crate::config::Features {
+            context_mode: Some(crate::config::ContextMode {
+                enabled: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Config::default()
+    }
+}
+
+// #1551: regenerate is an interactive, user-invoked action — it should
+// still warn so the user notices the redundant declaration and can drop
+// it.
+#[test]
+fn redundant_context_mode_declaration_warns_on_the_regenerate_path() {
+    let cfg = redundant_context_mode_declaration_config();
+    let logs = crate::test_log_capture::capture_logs(|| {
+        resolve_plugins_with(&cfg, &tags(&["t"]), true, true).unwrap();
+    });
+    assert!(
+        logs.contains("WARN"),
+        "regenerate path must warn on a redundant context-mode declaration, got: {logs}"
+    );
+}
+
+// #1551: the statusline hot path runs on every `llmenv statusline`
+// invocation, not just `regenerate` — warning here would spam a user who
+// has raised their log level, on every render, for a config problem
+// `regenerate` already reported once.
+#[test]
+fn redundant_context_mode_declaration_is_quiet_on_the_statusline_hot_path() {
+    let cfg = redundant_context_mode_declaration_config();
+    let logs = crate::test_log_capture::capture_logs(|| {
+        resolve_plugins_with(&cfg, &tags(&["t"]), true, false).unwrap();
+    });
+    assert!(
+        !logs.contains("WARN"),
+        "statusline hot path must not warn on every render, got: {logs}"
+    );
+    assert!(
+        logs.contains("DEBUG"),
+        "statusline hot path should still log at debug level, got: {logs}"
+    );
+}

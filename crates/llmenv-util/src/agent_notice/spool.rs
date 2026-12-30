@@ -70,7 +70,7 @@ fn write_in(dir: &Path, notice: &str) -> std::io::Result<()> {
 /// Read the spooled notices under `state_dir` into this process's list, oldest first, and remove
 /// each file that was read. An entry that cannot be listed, read, or removed becomes a notice
 /// itself, so a broken spool is not silent.
-pub fn collect(state_dir: &Path) {
+pub fn collect(state_dir: &Path, session: Option<&str>) {
     let dir = state_dir.join(DIR);
     super::spool_check::report_unwritable(state_dir, &dir, session);
     let entries = match std::fs::read_dir(&dir) {

@@ -1,6 +1,8 @@
 //! The files that the opencode adapter writes, one step for each output (#4672).
 
 use std::collections::BTreeMap;
+
+use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 
 use super::models::{render_opencode_default_models, render_opencode_providers};
@@ -65,11 +67,17 @@ fn write_rules(
             anyhow::bail!("path traversal in rules file: {}", r.rel.display());
         }
         crate::adapter::skills::reject_hardcoded_config_path(&r.raw, &r.rel.to_string_lossy())?;
-        let dest = out.join(&r.rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        crate::paths::write_owner_only(&dest, r.raw.as_bytes())?;
+        // `write_file_through_dirs`, not `create_dir_all` + `write_owner_only`: `out` persists
+        // across renders (the agent's live config dir), and a prior render's directory could have
+        // been replaced by a symlink between calls. `create_dir_all` would follow it (#1341-class
+        // TOCTOU, #1427).
+        crate::paths::dirfd::write_file_through_dirs(
+            out,
+            &r.rel,
+            r.raw.as_bytes(),
+            rustix::fs::Mode::from(0o600),
+        )
+        .with_context(|| format!("writing rules file {}", r.rel.display()))?;
         instructions.push(out_abs.join(&r.rel).to_string_lossy().into_owned());
         owned.push(r.rel.clone());
     }
@@ -336,11 +344,13 @@ fn write_hooks(
         .map(|m| m.name.as_str())
         .chain(plugins.mcp.keys().map(String::as_str))
         .collect();
+    let (pre_tools, lifecycle) = super::registrations(manifest)?;
     owned.extend(hook_bridge::write(
         out,
         &all,
-        &hook_bridge::pre_tool_hook_tools(manifest),
+        &pre_tools,
         &mcp_servers,
+        &lifecycle,
         &manifest.capabilities.env,
     )?);
     Ok(())

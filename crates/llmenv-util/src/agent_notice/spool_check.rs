@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::hook_run::record_hash::hash_prefix;
+use crate::hash::hash_prefix;
 
 /// Tell the agent that `spool` cannot be written: one time for each engine session when a marker
 /// can be written in `state_dir`, and else at each call.
@@ -31,7 +31,7 @@ pub(crate) fn report_unwritable(state_dir: &Path, spool: &Path, session: Option<
 
 /// Create and remove one file in `spool`.
 fn probe(spool: &Path) -> std::io::Result<()> {
-    crate::paths::create_dir_owner_only(spool)?;
+    llmenv_paths::create_dir_owner_only(spool)?;
     let file = spool.join(format!("probe-{}", std::process::id()));
     std::fs::write(&file, b"")?;
     std::fs::remove_file(file)

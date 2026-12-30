@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::hook_run::checkpoint;
 use crate::hook_run::idempotency::Guard;
 use crate::hook_run::recall_breaker::write;
+use llmenv_config::MEMORY_MCP_NAME;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
 /// Payload fields the parent adds for idempotency (#2397). The child removes them before the ICM
