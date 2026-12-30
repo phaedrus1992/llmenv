@@ -18,7 +18,7 @@ serde_yaml = { package = "serde_yaml_ng", version = "=0.10.0" }
 # Reads the [package] and [tool.*] tables of scanned Cargo.toml and pyproject.toml files for
 # onboarding (#2785). No writer: onboarding never re-serializes a manifest.
 toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 tracing = "=0.1.45"
 proptest = "=1.12.0"
 pulldown-cmark = "=0.13.6"
@@ -36,7 +36,7 @@ reqwest = { version = "=0.13.5", default-features = false, features = ["rustls",
 # fork+exec'ing `kill`, which narrows the already-small window in which a
 # reaped pid could be recycled before the group-kill fires. rustix is already
 # in the tree transitively. No unsafe.
-rustix = { version = "=1.1.6", features = ["fs", "process", "system", "time"] }
+rustix = { version = "=1.1.7", features = ["fs", "process", "system", "time"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -82,7 +82,7 @@ toml = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter", "json"] }
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 anyhow = "=1.0.105"
 walkdir = { workspace = true }
 sha2 = { workspace = true }
