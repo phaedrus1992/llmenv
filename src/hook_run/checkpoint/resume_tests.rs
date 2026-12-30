@@ -389,6 +389,10 @@ fn a_gone_directory_job_stays_when_its_lock_file_cannot_be_opened() {
     let lock = path.with_extension("lock");
     std::fs::write(&lock, "").unwrap();
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root opens the file at mode 000, so the case cannot occur there.
+    if std::fs::File::open(&lock).is_ok() {
+        return;
+    }
     resume_pending(dir.path(), 100_000, |_, _| Ok(()));
     assert!(path.exists());
 }

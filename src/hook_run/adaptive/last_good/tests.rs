@@ -168,7 +168,7 @@ fn the_notice_counts_minutes_below_2_hours_and_hours_from_there() {
 }
 
 #[test]
-fn a_copy_of_a_few_thousand_bytes_is_saved_and_served() {
+fn a_copy_of_ten_thousand_bytes_is_saved_and_served() {
     let dir = tempfile::tempdir().unwrap();
     let text = "x".repeat(10_000);
     let mut good = open(dir.path(), NOW);
