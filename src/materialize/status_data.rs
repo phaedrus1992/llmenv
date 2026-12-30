@@ -38,6 +38,9 @@ use tasks::collect_tasks_from_state_dir;
 pub struct StatusData {
     pub scopes: Option<ScopesData>,
     pub plugins: Option<CountData>,
+    /// Whether context-mode was on in the merged config, so a live plugin count can use it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_mode: bool,
     pub mcps: Option<CountData>,
     pub icm: Option<IcmData>,
     /// Set when the ICM stats call failed or its reply had no count. The widget then keeps its
@@ -227,6 +230,7 @@ pub fn collect_status_data(
                 tags: active.tags.iter().cloned().collect(),
             }),
             plugins: collect_plugins(config, &active.tags, context_mode),
+            context_mode,
             mcps: collect_mcps(config, bundle_mcp, &active.tags),
             icm,
             icm_failed,
