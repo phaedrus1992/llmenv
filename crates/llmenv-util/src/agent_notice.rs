@@ -111,7 +111,8 @@ impl NoticeList {
 #[cfg(not(test))]
 static NOTICES: Mutex<NoticeList> = Mutex::new(NoticeList::new());
 
-// Tests share one process under `cargo test`, so each test thread has a list of its own.
+// The tests of this crate share one process under `cargo test`, so each thread has its own list.
+// The tests of the root crate share one list and rely on the one process per test of nextest.
 #[cfg(test)]
 thread_local! {
     static NOTICES: &'static Mutex<NoticeList> =

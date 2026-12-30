@@ -2268,7 +2268,7 @@ post_materialize:
 | `name`         | yes      | The name that errors show                                                |
 | `command`      | yes      | The program and its arguments. No shell reads them                       |
 | `when`         | no       | Tags, in `config.yaml` only. A bundle entry already has the bundle tags  |
-| `engines`      | no       | `claude_code`, `crush`, or `opencode`. Empty means every engine          |
+| `engines`      | no       | `claude_code`, `codex`, `crush`, or `opencode`. Empty means every engine |
 | `timeout_secs` | no       | 1 to 300. The default is 30                                              |
 
 The program comes from `PATH`.

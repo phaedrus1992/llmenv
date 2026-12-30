@@ -182,9 +182,8 @@ marketplaces are skipped (they're read in place).
 ## Inspecting
 
 ```bash
-llmenv status plugins         # plugins with their version and pin (added in v3.16.0)
+llmenv status plugins         # plugins with version and pin (added in v3.16.0), marking those the active scope selects
 llmenv status marketplaces    # marketplaces, marking those referenced by selected plugins
-llmenv status plugins         # plugins, marking those the active scope selects
 ```
 
 `llmenv doctor` flags plugin orphans: a collection no scope can select, a

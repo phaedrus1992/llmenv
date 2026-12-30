@@ -160,3 +160,11 @@ fn outcome_merge_adds_counts_and_texts() {
     );
     assert_eq!(a.text(), "[t] one\n[t] two");
 }
+
+#[test]
+fn the_fanout_cutoff_is_half_of_the_turn_budget() {
+    use super::{WAVE2_CUTOFF, wave2_cutoff};
+    assert_eq!(wave2_cutoff(Some(10)), Duration::from_secs(5));
+    assert_eq!(wave2_cutoff(None), WAVE2_CUTOFF);
+    assert_eq!(wave2_cutoff(Some(3)), WAVE2_CUTOFF);
+}

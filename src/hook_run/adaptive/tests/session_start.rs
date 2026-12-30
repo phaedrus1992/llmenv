@@ -284,3 +284,30 @@ async fn session_start_records_the_wake_up_and_project_calls() {
         .expect("session start wrote the ring");
     assert_eq!((health.calls, health.failed), (2, 2), "{health:?}");
 }
+
+#[tokio::test]
+async fn a_configured_session_budget_reaches_the_deadline() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(3)))
+        .mount(&server)
+        .await;
+    let mut f = fixture(&server);
+    f.client = McpHttpClient::test_new(server.uri(), Duration::from_secs(10)).unwrap();
+    let payload = json!({"source": "startup"});
+    let mut context = ctx(&f, &payload);
+    context.session_budget_secs = Some(1);
+    let out = session_start(
+        &context,
+        Action::WakeUp(crate::hook_run::action::WakeUpArgs::default()),
+        vec![tag_action("proj")],
+    )
+    .await
+    .unwrap()
+    .text();
+    let notices = crate::agent_notice::current().unwrap_or_default();
+    assert!(
+        out.contains("budget of 1 s") || notices.contains("budget of 1 s"),
+        "out: {out}\nnotices: {notices}"
+    );
+}
