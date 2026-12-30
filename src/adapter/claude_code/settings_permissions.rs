@@ -341,3 +341,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod served_icm_tests;

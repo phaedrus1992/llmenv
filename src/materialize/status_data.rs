@@ -73,12 +73,18 @@ pub struct ConfigStaleInputs<'a> {
 pub fn collect_status_data(
     config: &Config,
     active: &crate::scope::ActiveScopes,
-    throttle_configs: &[Throttle],
-    bundle_mcp: &[McpServer],
+    manifest: &crate::merge::MergedManifest,
     config_stale: Option<ConfigStaleInputs<'_>>,
     cache_root: &Path,
     hashing: HashingMode,
 ) -> StatusDataJson {
+    let throttle_configs = manifest.throttle.as_slice();
+    let bundle_mcp = manifest.capabilities.mcp.as_slice();
+    // The manifest holds the merged flag, so a bundle that enables context-mode counts.
+    let features = manifest.capabilities.features.as_ref();
+    let context_mode = features
+        .and_then(|f| f.context_mode.as_ref())
+        .is_some_and(|c| c.enabled);
     let (icm, icm_failed) = collect_icm();
     let (throttle, throttle_fault) = collect_throttle(throttle_configs, &active.tags);
     let (throttle_error, throttle_conflict) = match throttle_fault {
@@ -94,7 +100,7 @@ pub fn collect_status_data(
             scopes: Some(ScopesData {
                 tags: active.tags.iter().cloned().collect(),
             }),
-            plugins: collect_plugins(config, &active.tags),
+            plugins: collect_plugins(config, &active.tags, context_mode),
             mcps: collect_mcps(config, bundle_mcp, &active.tags),
             icm,
             icm_failed,
@@ -132,8 +138,12 @@ fn current_timestamp() -> String {
 /// Fail-fast resolver: a resolve error means at least one configured plugin
 /// reference is broken. There's no per-plugin error accumulation today, so
 /// this reports "1 error, 0 known-good" rather than fabricating a count.
-fn collect_plugins(config: &Config, active_tags: &BTreeSet<String>) -> Option<CountData> {
-    match crate::plugins::resolve::resolve_plugins(config, active_tags) {
+fn collect_plugins(
+    config: &Config,
+    active_tags: &BTreeSet<String>,
+    context_mode: bool,
+) -> Option<CountData> {
+    match crate::plugins::resolve::resolve_plugins_with(config, active_tags, context_mode) {
         Ok(resolved) => Some(CountData {
             total: resolved.plugins.len() as u64,
             errors: 0,
@@ -163,19 +173,15 @@ fn collect_mcps(
     bundle_mcp: &[McpServer],
     active_tags: &BTreeSet<String>,
 ) -> Option<CountData> {
-    let memory: &[_] = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
-    let top_level =
-        crate::mcp::resolve::resolve_mcps(&config.mcp, memory, &config.host, active_tags);
+    let memory = config.own_memory();
+    let top_level = crate::mcp::resolve::resolve_mcps(
+        &config.mcp,
+        &memory,
+        &config.top_capabilities().host,
+        active_tags,
+    );
     let bundle = crate::mcp::resolve::resolve_bundle_mcps(bundle_mcp, active_tags);
-    let codebase_memory_entries: &[_] = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
+    let codebase_memory_entries = config.own_codebase_memory();
     let codebase_memory = if codebase_memory_entries.is_empty() {
         Ok(Vec::new())
     } else {
@@ -186,7 +192,7 @@ fn collect_mcps(
             .map_err(|_| ())
             .and_then(|(project_root, state_dir)| {
                 crate::mcp::resolve::resolve_codebase_memory_entries(
-                    codebase_memory_entries,
+                    &codebase_memory_entries,
                     active_tags,
                     &project_root,
                     &state_dir,
@@ -301,6 +307,9 @@ fn collect_session_log(config: &Config) -> Option<u64> {
     };
     crate::session_log::count::count_records(&path)
 }
+
+#[cfg(test)]
+mod context_mode_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

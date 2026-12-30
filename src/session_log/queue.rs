@@ -1,24 +1,19 @@
-//! The local transcript queue (#4035).
+//! The record jobs that an older llmenv left in the checkpoint folder (#4035).
 //!
-//! A hook process writes one record job to the checkpoint folder and returns; it does not start
-//! a process for each event. One detached drainer records the queued jobs with one MCP session,
-//! paced, so the transcript calls do not compete with a recall in the same turn.
-//!
-//! The checkpoint is the queue. Its file is durable, and the job is deleted only after the record
-//! succeeds, so a crash loses nothing. The request id in the payload keeps a re-record from
-//! writing the same event twice.
+//! New events go to the queue of [`crate::session_log::transcript_queue`]. One detached drainer
+//! records the old jobs first, paced, and then runs the sender of the new queue. A job is deleted
+//! only after its record succeeds, and its request id keeps a re-record from writing it twice.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context as _;
 
-use crate::hook_run::checkpoint::{self, Checkpoint, JobKind};
+use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::mcp_client::McpHttpClient;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::{self, RecordPayload};
-use crate::session_log::event::SessionLogEvent;
 
 mod corrupt;
 mod manual;
@@ -51,39 +46,6 @@ const DRAIN_FAILED_NOTICE: &str = "llmenv: a queued session log record was not w
 const DRAIN_STATE_NOTICE: &str = "llmenv: a queued session log record was not written. Fix: run \
      `llmenv doctor` to check the llmenv installation and the state folder. The cause is in the \
      llmenv log.";
-
-/// Queue `ev` and start a drainer. Returns false when the job has no durable checkpoint, so the
-/// caller starts the per-event child and no event is lost. `true` means the job is queued; the
-/// drainer may start later, and a drainer that cannot start leaves the job for the next event or
-/// the next `SessionStart` resume.
-pub(crate) fn enqueue(session_id: &str, ev: &SessionLogEvent) -> bool {
-    let state_dir = checkpoint::spawner_state_dir();
-    enqueue_in(state_dir.as_deref(), session_id, ev, start_drainer)
-}
-
-/// [`enqueue`] with the state folder and the drainer start passed in, so a test can use a
-/// temporary folder and no child.
-fn enqueue_in(
-    state_dir: Option<&Path>,
-    session_id: &str,
-    ev: &SessionLogEvent,
-    start: impl FnOnce(&Path) -> bool,
-) -> bool {
-    let Some(state_dir) = state_dir else {
-        return false;
-    };
-    let queued = checkpoint::begin(
-        Some(state_dir),
-        JobKind::SessionLogRecord,
-        &detached::payload_for(session_id, ev),
-        Some(session_id),
-    )
-    .is_some();
-    if queued {
-        start(state_dir);
-    }
-    queued
-}
 
 /// Start one drainer when none runs. Returns true when a child started.
 pub(crate) fn start_drainer(state_dir: &Path) -> bool {
@@ -127,7 +89,7 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
         return Ok(());
     };
     let t0 = std::time::Instant::now();
-    let result = Recorder::new(state_dir)
+    let old_jobs = Recorder::new(state_dir)
         .map_err(state_failure)
         .and_then(|mut recorder| {
             drain_with(
@@ -137,6 +99,14 @@ pub(crate) fn run_drain(state_dir: &Path) -> anyhow::Result<()> {
                 &mut || std::thread::sleep(DRAIN_INTERVAL),
             )
         });
+    // The queue of this llmenv runs whatever the jobs of an older one gave.
+    let queue = crate::session_log::transcript_queue::drain::run(
+        state_dir,
+        crate::session_log::transcript_queue::drain::BUDGET,
+        crate::session_log::transcript_queue::drain::GROUP_AGE,
+    )
+    .map_err(state_failure);
+    let result = old_jobs.and_then(|recorded| queue.map(|_sent| recorded));
     crate::trace::emit_detached_trace(&crate::trace::DetachedJob {
         kind: "session-log-drain",
         request_id: None,
@@ -267,6 +237,9 @@ fn enter(checkpoint: &Checkpoint) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(cwd))
 }
 
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod payload_tests;
 #[cfg(test)]
 #[expect(clippy::expect_used, reason = "test code")]
 mod test_support;

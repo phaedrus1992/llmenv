@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `post_materialize` runs your own commands after llmenv writes an engine config folder, so a tool can add its hooks. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#post_materialize). ([#4502](https://github.com/phaedrus1992/llmenv/issues/4502))
+- A memory store of the agent that cannot reach the server is saved, and llmenv stores it later. ([#2804](https://github.com/phaedrus1992/llmenv/issues/2804))
+- When the memory server gives no answer at session start, llmenv now sends a saved copy of the last good memories and says how old it is. `recall_cache_max_age_hours` sets the age limit, 24 by default. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
+- `features.memory[].session_start_budget_secs` and `turn_start_budget_secs` set the time budgets of the memory recalls, for a slow memory server. ([#4038](https://github.com/phaedrus1992/llmenv/issues/4038))
+- A `plugin-collection` entry can pin one plugin to a major version, an exact version, or a commit, such as `applied-ai:nbl-dev@5`. See [Pin a plugin version](https://phaedrus1992.github.io/llmenv/docs/plugins#pin-a-plugin-version). [#4483]
+- `llmenv doctor` warns when Claude Code 2.1.347 or later does not read `~/.claude/CLAUDE.md` or `~/.claude/rules` in a llmenv session. See [Claude Code instructions in your home folder](https://phaedrus1992.github.io/llmenv/docs/engines#claude-code-home-instructions). [#4437]
+- The `doctor` transcript warnings name `icm transcript prune`, which icm 0.11.12 adds. [#4671]
+- `llmenv plugin-sync` warns when a plugin crosses a major version, the next agent session gets the same warning, and `llmenv status plugins` shows the version of each plugin. [#4483]
 - `llmenv memory consolidate <topic>` merges the old memories of a large topic into a few summaries. It shows the summaries first, writes a backup file before `--apply` changes anything, and `--restore` brings the memories back. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [feat:memory] [#4410]
 - `features.memory[].prune_after` sets how old a memory must be before `llmenv memory prune` deletes it, and `--all-projects` prunes every project. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 - `llmenv doctor` warns when ICM holds too many transcript messages, when its oldest transcript shows that the cleanup job does not run, and when a topic holds more than 100 memories. See [MCP](https://phaedrus1992.github.io/llmenv/docs/mcp#icm-growth). [feat:doctor] [#4410] [#3892]
@@ -20,12 +28,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The session log no longer records the old file of an edit or image data, and a long record stays valid JSON. ([#2908](https://github.com/phaedrus1992/llmenv/issues/2908))
+- Tool events that follow each other become one transcript record of 16 KB at most, so llmenv writes far fewer records to the memory server. ([#4183](https://github.com/phaedrus1992/llmenv/issues/4183))
+- Transcript records now go through a queue on disk, with one background sender, so a slow or dead memory server no longer delays or fails a hook, and events wait on disk for up to 7 days, 1 GB at most, through an outage. The agent gets one notice each hour while they wait, and `llmenv doctor` shows them. `session_log.transcript.queue` has no effect. See [Transcript queue](https://phaedrus1992.github.io/llmenv/docs/mcp#transcript-queue). ([#4493](https://github.com/phaedrus1992/llmenv/issues/4493), [#4341](https://github.com/phaedrus1992/llmenv/issues/4341), [#4469](https://github.com/phaedrus1992/llmenv/issues/4469))
+- The memory recall of a prompt or a new subagent sends a query of 200 characters at most, so it takes about half the time. ([#4412](https://github.com/phaedrus1992/llmenv/issues/4412), [#4195](https://github.com/phaedrus1992/llmenv/issues/4195))
+- A task that you add while another task of the session is in progress is now its sub-task, so a nested skill step does not wait behind its parent. A refused `task session finish` names the open sub-tasks of done tasks. ([#2902](https://github.com/phaedrus1992/llmenv/issues/2902))
 - `llmenv export` does not set `TMPDIR`, `TMP`, or `TEMP` now, so your shell keeps its own temp folder. It sets `LLMENV_TMPDIR`, Claude Code, Crush, and the shells of opencode use that folder. It also unsets a value that an earlier llmenv left in your shell. See [Engines](https://phaedrus1992.github.io/llmenv/docs/engines). [feat:export] [#4260]
 - `llmenv memory prune` deletes by age. It takes only `low` and `medium` memories that are older than `prune_after`, that have an ICM weight below 0.1, and that are not in a shared topic, and it writes a backup file first. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 - `auto_prune: true` needs `prune_after`, and it runs one time each day for a project. Without the key it deletes nothing and names the key. After a delete it prints the command that brings the memories back. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration#memory-prune). [feat:memory] [#3420]
 
 ### Fixed
 
+- `capabilities.features` of `config.yaml` now gets the same checks as `features`. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781))
+- opencode now starts a plugin MCP server in the working folder that the plugin names. ([#4758](https://github.com/phaedrus1992/llmenv/issues/4758))
+- A slow or failing memory server now gives one notice in a session, and one when it works again, not one on every hook. ([#4648](https://github.com/phaedrus1992/llmenv/issues/4648))
+- `llmenv drain` no longer prints an empty queue when another process removes a stuck job file during the run, and a resumed job keeps a change that it made just before. ([#4640](https://github.com/phaedrus1992/llmenv/issues/4640))
+- `llmenv drain` no longer reports an empty queue when a damaged record file with an unusual name stays. ([#4642](https://github.com/phaedrus1992/llmenv/issues/4642))
+- `llmenv drain` now names the jobs that it cannot check, with a fix, and the job lock cleanup logs the files that it cannot read. ([#4655](https://github.com/phaedrus1992/llmenv/issues/4655))
+- A second corrupt `settings.json` no longer replaces the saved copy of the first. ([#4643](https://github.com/phaedrus1992/llmenv/issues/4643))
+- A busy idempotency lock no longer gives the agent a notice that needs no action. ([#4649](https://github.com/phaedrus1992/llmenv/issues/4649))
+- `features.context_mode` in a `bundle.yaml` now adds the context-mode plugin. ([#4786](https://github.com/phaedrus1992/llmenv/issues/4786))
+- The session start keeps reporting an unreadable temp folder after `lsof` fails. ([#4794](https://github.com/phaedrus1992/llmenv/issues/4794))
+- A background job no longer waits without limit for a suspended process, or names a finished process as hung. A queue drainer that cannot start now gives a notice. ([#4656](https://github.com/phaedrus1992/llmenv/issues/4656), [#4646](https://github.com/phaedrus1992/llmenv/issues/4646))
+- A finished background job can no longer come back and run a second time. ([#4646](https://github.com/phaedrus1992/llmenv/issues/4646))
+- A queued job that another llmenv process finished is no longer reported as a lost record. ([#4666](https://github.com/phaedrus1992/llmenv/issues/4666))
+- The shell hook no longer exports on every prompt after you leave a project. ([#4685](https://github.com/phaedrus1992/llmenv/issues/4685))
+- The stale temp hint, `doctor`, and the cleanup now cover both temp folders, and an error in one no longer hides the other. ([#4668](https://github.com/phaedrus1992/llmenv/issues/4668))
+- A session start during `llmenv plugin-sync` no longer loses the new plugin versions or a warning. ([#4690](https://github.com/phaedrus1992/llmenv/issues/4690))
+- A resume no longer removes the job of a slow consolidation whose folder you deleted. ([#4699](https://github.com/phaedrus1992/llmenv/issues/4699))
+- A `native.claude_code.modelSettings` that is not a map of maps is now an error that names the key. llmenv could not remove such a value later. ([#4787](https://github.com/phaedrus1992/llmenv/issues/4787))
+- opencode now gets the MCP servers of your plugins, and hook matchers match their tools. llmenv read a file that no plugin ships. ([#4758](https://github.com/phaedrus1992/llmenv/issues/4758))
+- A `modelSettings` entry that you drop from `native.claude_code` now leaves `settings.json`. ([#4774](https://github.com/phaedrus1992/llmenv/issues/4774))
+- `capabilities.features.context_mode` in `config.yaml` now adds the context-mode plugin. ([#4782](https://github.com/phaedrus1992/llmenv/issues/4782))
+- `doctor` reports an orphan `codebase_memory` entry one time, and counts its tags as used. ([#4784](https://github.com/phaedrus1992/llmenv/issues/4784))
+- The `memory` and `codebase_memory` entries of `capabilities.features` in `config.yaml` now work when no bundle is active, and the hooks, the statusline, and `doctor` read them. The `read_once`, `repeat_detect`, `slippage`, `task_tracker`, and `cd_guard` settings there also apply with no bundle. ([#4781](https://github.com/phaedrus1992/llmenv/issues/4781), [#4783](https://github.com/phaedrus1992/llmenv/issues/4783))
+- Hooks, `mcp-ls`, the statusline, and `doctor` also know the hosts of `capabilities.host`. ([#4776](https://github.com/phaedrus1992/llmenv/issues/4776))
+
+- A memory entry can name a host of `capabilities.host` or of the top-level `host:` table on every path. ([#4773](https://github.com/phaedrus1992/llmenv/issues/4773))
+- A key that you remove from `native.claude_code` now also leaves an existing `settings.json`, so a weaker sandbox setting does not stay in force. A key from before this release must be removed by hand one time, and llmenv names a `sandbox` key in that state. ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700))
+- A memory entry of a bundle can name a host of the top-level `host:` table of `config.yaml`. ([#4746](https://github.com/phaedrus1992/llmenv/issues/4746))
+- opencode gets the MCP servers of a plugin also when your own config declares no server. ([#4672](https://github.com/phaedrus1992/llmenv/issues/4672))
+- A background job that cannot write its notices is no longer silent: the next hook tells the agent. ([#3634](https://github.com/phaedrus1992/llmenv/issues/3634))
+- A scope recall that the circuit breaker skipped now runs again on a later prompt, not only at the next session start. ([#4593](https://github.com/phaedrus1992/llmenv/issues/4593))
+- The ICM permission tiers name `icm_memoir_set_ontology` and `icm_memoir_unlink`, so they follow the ICM permission policy, and both ask first. ([#2763](https://github.com/phaedrus1992/llmenv/issues/2763))
+- The transcript drain removes a queued job file that is a link to no file, logs a record with no readable event time, and no longer removes a job that cannot run while a record process holds it. ([#4641](https://github.com/phaedrus1992/llmenv/issues/4641))
+- A failed write of the record of `env` names now reaches the agent, and the empty `LLMENV_TMPDIR` notice says how to export again. ([#4669](https://github.com/phaedrus1992/llmenv/issues/4669))
 - The temp folder stays under a custom `LLMENV_STATE_DIR` after `llmenv export`. A later run in that shell moved it to the default state folder. `llmenv clean` also no longer follows a `tmp` folder that is a link. [fix:export] [#4667]
 - Skip the per-prompt memory recall for messages that the engine sends itself, such as a finished background task or a subagent reply. The recall searched for task ids and file paths, so it added noise and load on the memory server. See [Configuration](https://phaedrus1992.github.io/llmenv/docs/configuration). [fix:hooks] [#4647]
 - Read the memories again in `llmenv memory list`, `diff`, and `prune`. ICM 0.11 answers the blank query that they sent with nothing, so all three saw an empty store. They now read one topic at a time and say which memories ICM did not return. See [Commands](https://phaedrus1992.github.io/llmenv/docs/commands#memory). [fix:memory] [#4621]

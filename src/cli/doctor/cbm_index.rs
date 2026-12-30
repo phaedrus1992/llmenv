@@ -142,11 +142,7 @@ pub(super) fn run_doctor_cbm_index(
     config: &crate::config::Config,
     active: &crate::scope::ActiveScopes,
 ) {
-    let entries = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
+    let entries = config.own_codebase_memory();
     let mut active_entries = entries
         .iter()
         .filter(|cm| cm.when.iter().any(|t| active.tags.contains(t)));

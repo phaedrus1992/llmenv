@@ -51,23 +51,8 @@ pub struct ResolvedMcp {
     pub always_load: Option<bool>,
 }
 
-/// Settings that `hook_run` reads from the active `features.memory` entry.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MemoryHookSettings {
-    /// Token budget for the `icm_wake_up` call (#1216).
-    pub(crate) wakeup_max_tokens: Option<u32>,
-    /// Whether adaptive recall is on (#2249).
-    pub(crate) adaptive_recall: bool,
-    /// Whether a failed tool call recalls memories about its error (#3897).
-    pub(crate) failure_recall: bool,
-    /// Type marker for stored chunks without their own marker (R1). Carried
-    /// here so a bundle-declared entry's default applies too.
-    pub(crate) default_type: Option<llmenv_config::MemoryType>,
-    /// Importance marker for stored chunks without their own marker (R3).
-    pub(crate) default_importance: Option<llmenv_config::ImportanceLevel>,
-    /// The topics that the per-turn recall reads across every project (#2950).
-    pub(crate) global_topics: Vec<String>,
-}
+mod memory_hook;
+pub use memory_hook::MemoryHookSettings;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedKind {
@@ -311,6 +296,9 @@ fn resolve_memory(
         // hook_run's dispatch pipeline can pass it explicitly to icm_wake_up.
         memory_hook: Some(MemoryHookSettings {
             wakeup_max_tokens: mem.wakeup_max_tokens,
+            session_start_budget_secs: mem.session_start_budget_secs,
+            turn_start_budget_secs: mem.turn_start_budget_secs,
+            recall_cache_max_age_hours: mem.recall_cache_max_age_hours,
             adaptive_recall: mem.adaptive_recall,
             failure_recall: mem.failure_recall,
             default_type: mem.default_type,
@@ -648,6 +636,9 @@ mod tests {
             resolved[0].memory_hook,
             Some(MemoryHookSettings {
                 wakeup_max_tokens: Some(750),
+                session_start_budget_secs: None,
+                turn_start_budget_secs: None,
+                recall_cache_max_age_hours: None,
                 adaptive_recall: false,
                 failure_recall: false,
                 default_type: Some(llmenv_config::MemoryType::Semantic),

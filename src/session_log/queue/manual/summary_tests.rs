@@ -1,3 +1,4 @@
+use super::super::corrupt::Tally;
 use std::path::Path;
 
 use serde_json::json;
@@ -8,7 +9,6 @@ use crate::hook_run::job_lock;
 use super::super::pending::Scan;
 use super::super::tests::failed;
 use super::super::{Drained, Stopped, drain_reporting};
-use super::leftover::Files;
 use super::tests::{drain_unfinished, mode, queue_many, queued, text, with_report};
 use super::{conclude, run_on_demand_with, summarize};
 
@@ -19,9 +19,11 @@ fn scan(jobs: usize, removed: usize, stuck: usize) -> Scan {
         jobs: (0..jobs)
             .map(|i| (format!("job-{i}.json").into(), job.clone()))
             .collect(),
-        removed,
-        stuck,
-        kept: 0,
+        files: Tally {
+            removed,
+            stuck,
+            kept: 0,
+        },
     }
 }
 
@@ -74,7 +76,7 @@ fn a_paused_drain_counts_the_queued_records_as_the_report_does() {
     };
     let mut result = Ok(());
     let out = with_report(|report| {
-        result = conclude(report, Ok(done), Ok(scan(1, 0, 0)), Files::default());
+        result = conclude(report, Ok(done), Ok(scan(1, 0, 0)), Tally::default());
     });
 
     let error = format!("{:#}", result.unwrap_err());
@@ -86,7 +88,10 @@ fn a_paused_drain_counts_the_queued_records_as_the_report_does() {
 #[test]
 fn an_unreadable_file_that_the_run_could_not_remove_is_counted_when_the_final_read_fails() {
     let done = Drained {
-        unreadable_stuck: 1,
+        unreadable: Tally {
+            stuck: 1,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let out = with_report(|report| {
@@ -94,7 +99,7 @@ fn an_unreadable_file_that_the_run_could_not_remove_is_counted_when_the_final_re
             report,
             Ok(done),
             Err(anyhow::anyhow!("no folder")),
-            Files::default(),
+            Tally::default(),
         );
     });
 
@@ -209,7 +214,7 @@ fn a_pause_with_an_empty_queue_is_not_reported_as_a_pause() {
         paused: true,
         ..Drained::default()
     };
-    let out = with_report(|report| summarize(report, &done, Files::default(), Some(0)));
+    let out = with_report(|report| summarize(report, &done, Tally::default(), Some(0)));
     assert!(out.contains("Queue empty. Records written: 0."), "{out}");
     assert!(!out.contains("paused"), "{out}");
 }
@@ -227,7 +232,7 @@ fn a_failed_count_after_a_drain_still_reports_what_the_drain_did() {
             report,
             Ok(done),
             Err(anyhow::anyhow!("no folder")),
-            Files::default(),
+            Tally::default(),
         );
     });
 
@@ -256,7 +261,7 @@ fn a_failed_count_after_a_failed_drain_keeps_the_error_of_the_drain() {
             report,
             Err(stopped),
             Err(anyhow::anyhow!("no folder")),
-            Files::default(),
+            Tally::default(),
         );
     });
 
@@ -399,15 +404,18 @@ fn a_job_that_another_process_finished_is_not_counted_as_held() {
 #[test]
 fn the_report_names_the_unreadable_files_of_both_reads_and_of_the_run() {
     let done = Drained {
-        unreadable: 2,
+        unreadable: Tally {
+            removed: 2,
+            ..Tally::default()
+        },
         ..Drained::default()
     };
     let mut result = Ok(());
     let out = with_report(|report| {
         // One file from the read before the drain, 2 from the run, and 4 from the read after it.
-        let first = Files {
-            lost: 1,
-            ..Files::default()
+        let first = Tally {
+            removed: 1,
+            ..Tally::default()
         };
         result = conclude(report, Ok(done), Ok(scan(0, 4, 0)), first);
     });

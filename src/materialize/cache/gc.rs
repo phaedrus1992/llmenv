@@ -77,6 +77,11 @@ pub fn gc(
             report.record_failure(p.clone(), "the entry has no file name".into());
             continue;
         };
+        // The pins age by their last use, not by their last write, so `sweep_pins` handles them.
+        if name == crate::plugins::pins::PINS_DIR || name == crate::plugins::pins::ASSEMBLED_DIR {
+            report.kept += 1;
+            continue;
+        }
         // In Normal mode, a top-level dir matching the current generation version
         // is a container for per-shape leaf dirs. Walk into it and age-check each
         // shape individually instead of treating the whole generation as a unit.
@@ -265,6 +270,26 @@ mod tests {
     use super::*;
     use crate::materialize::expiry::AgeRule;
     use std::time::Duration;
+
+    /// #4483: the pins age by their last use, so the general cleanup leaves them alone.
+    #[test]
+    fn the_cleanup_keeps_the_pin_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = [
+            crate::plugins::pins::PINS_DIR,
+            crate::plugins::pins::ASSEMBLED_DIR,
+        ];
+        for name in folders {
+            std::fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        let rule = AgeRule::new(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(20));
+        let report = gc(dir.path(), rule, HashingMode::Strict, false).unwrap();
+        for name in folders {
+            assert!(dir.path().join(name).is_dir(), "{name}");
+        }
+        assert_eq!(report.kept, folders.len());
+    }
 
     /// #4238: a dry run reports an unreadable cache root and keeps its mode. A real run heals it.
     #[cfg(unix)]

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bench-recall report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["query_chars", "db_bytes", "rounds", "allow_writes", "results"],
+  "properties": {
+    "query_chars": { "type": "integer", "minimum": 1 },
+    "db_bytes": { "type": ["integer", "null"], "minimum": 1 },
+    "rounds": { "type": "integer", "minimum": 1 },
+    "allow_writes": { "type": "boolean" },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clients",
+          "kind",
+          "samples",
+          "p50_ms",
+          "p95_ms",
+          "max_ms",
+          "failures",
+          "over_budget"
+        ],
+        "properties": {
+          "clients": { "type": "integer", "minimum": 1 },
+          "kind": {
+            "enum": [
+              "connect",
+              "wake_up",
+              "main_recall",
+              "fanout",
+              "store",
+              "transcript",
+              "turn_main",
+              "turn_all"
+            ]
+          },
+          "samples": { "type": "integer", "minimum": 1 },
+          "p50_ms": { "type": ["number", "null"], "minimum": 0 },
+          "p95_ms": { "type": ["number", "null"], "minimum": 0 },
+          "max_ms": { "type": ["number", "null"], "minimum": 0 },
+          "failures": { "type": "integer", "minimum": 0 },
+          "over_budget": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

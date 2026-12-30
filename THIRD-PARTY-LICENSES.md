@@ -1126,22 +1126,22 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [cc 1.15.0](https://github.com/rust-lang/cc-rs)
+- [cc 1.16.0](https://github.com/rust-lang/cc-rs)
 - [cfg-if 1.0.5](https://github.com/rust-lang/cfg-if)
 - [cmake 0.1.58](https://github.com/rust-lang/cmake-rs)
 - [find-msvc-tools 0.1.18](https://github.com/rust-lang/cc-rs)
 - [jobserver 0.1.36](https://github.com/rust-lang/jobserver-rs)
-- [js-sys 0.3.107](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys)
+- [js-sys 0.3.108](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys)
 - [openssl-probe 0.2.2](https://github.com/rustls/openssl-probe)
 - [pkg-config 0.3.34](https://github.com/rust-lang/pkg-config-rs)
 - [socket2 0.6.7](https://github.com/rust-lang/socket2)
 - [wait-timeout 0.2.1](https://github.com/alexcrichton/wait-timeout)
-- [wasm-bindgen-futures 0.4.80](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures)
-- [wasm-bindgen-macro-support 0.2.130](https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support)
-- [wasm-bindgen-macro 0.2.130](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro)
-- [wasm-bindgen-shared 0.2.130](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared)
-- [wasm-bindgen 0.2.130](https://github.com/wasm-bindgen/wasm-bindgen)
-- [web-sys 0.3.107](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys)
+- [wasm-bindgen-futures 0.4.81](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures)
+- [wasm-bindgen-macro-support 0.2.131](https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support)
+- [wasm-bindgen-macro 0.2.131](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro)
+- [wasm-bindgen-shared 0.2.131](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared)
+- [wasm-bindgen 0.2.131](https://github.com/wasm-bindgen/wasm-bindgen)
+- [web-sys 0.3.108](https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys)
 
 ```
 Copyright (c) 2014 Alex Crichton
@@ -1305,13 +1305,13 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [bitflags 2.13.2](https://github.com/bitflags/bitflags)
+- [bitflags 2.13.3](https://github.com/bitflags/bitflags)
 - [getopts 0.2.24](https://github.com/rust-lang/getopts)
 - [log 0.4.35](https://github.com/rust-lang/log)
 - [num-traits 0.2.19](https://github.com/rust-num/num-traits)
 - [regex-automata 0.4.19](https://github.com/rust-lang/regex)
 - [regex-syntax 0.8.12](https://github.com/rust-lang/regex)
-- [regex 1.13.1](https://github.com/rust-lang/regex)
+- [regex 1.13.2](https://github.com/rust-lang/regex)
 
 ```
 Copyright (c) 2014 The Rust Project Developers
@@ -2075,7 +2075,7 @@ THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [sha2 0.11.1](https://github.com/RustCrypto/hashes)
+- [sha2 0.11.3](https://github.com/RustCrypto/hashes)
 
 ```
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -2282,6 +2282,7 @@ DEALINGS IN THE SOFTWARE.
 
 Used by:
 - [signal-hook-registry 1.4.9](https://github.com/vorner/signal-hook)
+- [signal-hook 0.4.7](https://github.com/vorner/signal-hook)
 
 ```
 Copyright (c) 2017 tokio-jsonrpc developers
@@ -2860,8 +2861,8 @@ Used by:
 - [tracing-core 0.1.37](https://github.com/tokio-rs/tracing)
 - [tracing-log 0.2.0](https://github.com/tokio-rs/tracing)
 - [tracing-serde 0.2.1](https://github.com/tokio-rs/tracing)
-- [tracing-subscriber 0.3.23](https://github.com/tokio-rs/tracing)
-- [tracing 0.1.44](https://github.com/tokio-rs/tracing)
+- [tracing-subscriber 0.3.24](https://github.com/tokio-rs/tracing)
+- [tracing 0.1.45](https://github.com/tokio-rs/tracing)
 
 ```
 Copyright (c) 2019 Tokio Contributors
@@ -3206,7 +3207,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [hyper-util 0.1.22](https://github.com/hyperium/hyper-util)
+- [hyper-util 0.1.23](https://github.com/hyperium/hyper-util)
 
 ```
 Copyright (c) 2023-2025 Sean McArthur
@@ -3266,12 +3267,12 @@ Used by:
 - [anstyle-parse 1.0.1](https://github.com/rust-cli/anstyle.git)
 - [anstyle-query 1.1.6](https://github.com/rust-cli/anstyle.git)
 - [anstyle-wincon 3.0.12](https://github.com/rust-cli/anstyle.git)
-- [anstyle 1.0.14](https://github.com/rust-cli/anstyle.git)
+- [anstyle 1.0.15](https://github.com/rust-cli/anstyle.git)
 - [assert_cmd 2.2.2](https://github.com/assert-rs/assert_cmd.git)
-- [clap 4.6.7](https://github.com/clap-rs/clap)
-- [clap_builder 4.6.7](https://github.com/clap-rs/clap)
-- [clap_complete 4.6.11](https://github.com/clap-rs/clap)
-- [clap_derive 4.6.7](https://github.com/clap-rs/clap)
+- [clap 4.6.10](https://github.com/clap-rs/clap)
+- [clap_builder 4.6.10](https://github.com/clap-rs/clap)
+- [clap_complete 4.6.12](https://github.com/clap-rs/clap)
+- [clap_derive 4.6.9](https://github.com/clap-rs/clap)
 - [clap_lex 1.1.2](https://github.com/clap-rs/clap)
 - [colorchoice 1.0.6](https://github.com/rust-cli/anstyle.git)
 - [is_terminal_polyfill 1.70.2](https://github.com/polyfill-rs/is_terminal_polyfill)
@@ -3281,7 +3282,7 @@ Used by:
 - [predicates 3.1.4](https://github.com/assert-rs/predicates-rs)
 - [serde_spanned 1.1.3](https://github.com/toml-rs/toml)
 - [termtree 0.5.1](https://github.com/rust-cli/termtree)
-- [toml 1.2.1+spec-1.1.0](https://github.com/toml-rs/toml)
+- [toml 1.2.3+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_datetime 1.1.3+spec-1.1.0](https://github.com/toml-rs/toml)
 - [toml_parser 1.1.7+spec-1.1.0](https://github.com/toml-rs/toml)
 
@@ -3395,7 +3396,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## MIT License (MIT)
 
 Used by:
-- [ipnet 2.12.2](https://github.com/krisprice/ipnet)
+- [ipnet 2.12.3](https://github.com/krisprice/ipnet)
 
 ```
 Copyright 2017 Juniper Networks, Inc.
@@ -3447,7 +3448,7 @@ DEALINGS IN THE SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [if-addrs 0.15.0](https://github.com/messense/if-addrs)
+- [if-addrs 0.16.0](https://github.com/messense/if-addrs)
 
 ```
 Copyright 2018 MaidSafe.net limited.
@@ -3705,7 +3706,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Used by:
 - [tokio-util 0.7.20](https://github.com/tokio-rs/tokio)
-- [tokio 1.54.2](https://github.com/tokio-rs/tokio)
+- [tokio 1.55.0](https://github.com/tokio-rs/tokio)
 
 ```
 MIT License
@@ -3820,7 +3821,7 @@ SOFTWARE.
 ## MIT License (MIT)
 
 Used by:
-- [anyhow 1.0.104](https://github.com/dtolnay/anyhow)
+- [anyhow 1.0.105](https://github.com/dtolnay/anyhow)
 - [atomic-waker 1.1.2](https://github.com/smol-rs/atomic-waker)
 - [displaydoc 0.2.7](https://github.com/yaahc/displaydoc)
 - [dyn-clone 1.0.20](https://github.com/dtolnay/dyn-clone)
@@ -3833,11 +3834,11 @@ Used by:
 - [pin-project-lite 0.2.19](https://github.com/taiki-e/pin-project-lite)
 - [portable-atomic-util 0.2.8](https://github.com/taiki-e/portable-atomic-util)
 - [portable-atomic 1.15.0](https://github.com/taiki-e/portable-atomic)
-- [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2)
+- [proc-macro2 1.0.113](https://github.com/dtolnay/proc-macro2)
 - [quote 1.0.47](https://github.com/dtolnay/quote)
 - [ref-cast-impl 1.0.27](https://github.com/dtolnay/ref-cast)
 - [ref-cast 1.0.27](https://github.com/dtolnay/ref-cast)
-- [rustix 1.1.6](https://github.com/bytecodealliance/rustix)
+- [rustix 1.1.7](https://github.com/bytecodealliance/rustix)
 - [rustversion 1.0.23](https://github.com/dtolnay/rustversion)
 - [semver 1.0.28](https://github.com/dtolnay/semver)
 - [serde 1.0.230](https://github.com/serde-rs/serde)
@@ -3847,9 +3848,9 @@ Used by:
 - [serde_json 1.0.157](https://github.com/serde-rs/json)
 - [simd_cesu8 1.2.1](https://github.com/seancroach/simd_cesu8)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
-- [syn 3.0.10](https://github.com/dtolnay/syn)
-- [thiserror-impl 2.0.21](https://github.com/dtolnay/thiserror)
-- [thiserror 2.0.21](https://github.com/dtolnay/thiserror)
+- [syn 3.0.12](https://github.com/dtolnay/syn)
+- [thiserror-impl 2.0.24](https://github.com/dtolnay/thiserror)
+- [thiserror 2.0.24](https://github.com/dtolnay/thiserror)
 - [unicode-ident 1.0.27](https://github.com/dtolnay/unicode-ident)
 - [unsafe-libyaml 0.2.11](https://github.com/dtolnay/unsafe-libyaml)
 - [wasi 0.11.1+wasi-snapshot-preview1](https://github.com/bytecodealliance/wasi)
@@ -4060,11 +4061,12 @@ THE SOFTWARE.
 
 Used by:
 - [aho-corasick 1.1.5](https://github.com/BurntSushi/aho-corasick)
-- [globset 0.4.21](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
+- [globset 0.4.22](https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
 - [jiff-core 1.1.1](https://github.com/BurntSushi/jiff)
 - [jiff 1.1.1](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.4](https://github.com/BurntSushi/memchr)
-- [walkdir 2.5.0](https://github.com/BurntSushi/walkdir)
+- [walkdir 2.5.1](https://github.com/BurntSushi/walkdir)
+- [walkdir 3.1.1](https://github.com/BurntSushi/walkdir)
 
 ```
 The MIT License (MIT)
@@ -4249,7 +4251,7 @@ THE SOFTWARE.
 
 Used by:
 - [console 0.16.8](https://github.com/console-rs/console)
-- [dialoguer 0.12.0](https://github.com/console-rs/dialoguer)
+- [dialoguer 0.12.1](https://github.com/console-rs/dialoguer)
 
 ```
 The MIT License (MIT)

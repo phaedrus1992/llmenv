@@ -113,6 +113,13 @@ pub(super) fn run_doctor_recall_health(use_color: bool, state_dir: &Path) {
         now,
     );
     print_check(line, &pass, &warn, &info);
+    // The unreadable file already has its line above.
+    if let Ok(failed) = recall_health::failed_since(state_dir, now - 86_400)
+        && failed > 0
+    {
+        let text = format!("{failed} kept memory recall calls failed in the last day");
+        print_check((CheckLevel::Info, text), &pass, &warn, &info);
+    }
 }
 
 #[cfg(test)]

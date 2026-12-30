@@ -4,6 +4,7 @@ expression: files
 ---
 - ".llmenv-env.json"
 - ".llmenv-hooks.json"
+- ".llmenv-native-keys.json"
 - ".llmenv-plugin-paths.json"
 - CLAUDE.md
 - settings.json

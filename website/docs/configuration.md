@@ -637,6 +637,13 @@ native:
 Putting a modeled-feature key (`permissions`, `hooks`) here is a hard error — use
 the `native_<feature>` siblings under `capabilities:` instead.
 
+llmenv removes a key from `settings.json` when you drop it from `native.claude_code`.
+This also removes a value that another tool wrote to that key later, such as `/statusline`,
+because llmenv records the names of its keys and not their values.
+A dropped `modelSettings` field goes only while it still holds the value that llmenv wrote,
+so a value from `/effort` stays. (added in v3.16.0)
+`modelSettings` must be a map with one map for each model, or llmenv refuses the config. (added in v3.16.0)
+
 ### Deleting a key with `null`
 
 Setting a key to `null` removes it from the generated config entirely, so the
@@ -841,6 +848,9 @@ features:
 | `default_topics` | no | Documentation only; preserved across round-trips |
 | `mcp_permissions` | no | Per-tier permission override for the ICM MCP's tools — see [`mcp_permissions`](#featuresmcp_permissions) below |
 | `wakeup_max_tokens` | no | Token budget for the `SessionStart` wake-up call, `20`-`4000` (added in v3.8.0) |
+| `session_start_budget_secs` | no | Time budget of the recalls of a session start, `1`-`20` (added in v3.16.0) |
+| `turn_start_budget_secs` | no | Time budget of the recalls of a prompt and of a subagent start, `1`-`20` (added in v3.16.0) |
+| `recall_cache_max_age_hours` | no | How old the saved session start may be when the memory server gives no answer, `0`-`168`, default `24`. Needs `adaptive_recall`. `0` turns it off (added in v3.16.0) |
 | `adaptive_recall` | no | Per-session adaptive recall, `true` or `false`, default `true` (added in v3.12.0) |
 | `failure_recall` | no | Whether a failed tool call recalls memories about its error, `true` or `false`, default `true`. Needs `adaptive_recall` (added in v3.15.0) |
 | `global_topics` | no | Topics that the per-prompt recall reads from every project, default `[preferences, errors-resolved]` (added in v3.13.0) |
@@ -1287,6 +1297,9 @@ context-mode plugin automatically — marketplace, plugin registration, durable
 `CONTEXT_MODE_DATA_DIR` state dir, and MCP permission grants — replacing the
 manual `plugin-collection` / `state` / `native_permissions` boilerplate.
 
+You can set it in `config.yaml` or in a `bundle.yaml` of a bundle that fires (changed in v3.16.0).
+The root `features:` table of `config.yaml` wins.
+
 ```yaml
 features:
   context_mode:
@@ -1547,17 +1560,10 @@ So a transcript can be kept past `retention_days` after such a change, and no lo
 | `enabled` | no | Enable/disable the ICM transcript sink; default `true` |
 | `level` | no | Minimum event level (`info`, `debug`, `trace`); default `info` |
 | `retention_days` | no | Stale file-sink transcripts on disk are best-effort removed when older than this many days; `null` = disabled; must be >= 1 |
-| `queue` | no | (added in v3.15.0) Queue transcript records in the local state folder and record them with one detached drainer, paced, instead of one detached child for each event; default `false` |
+| `queue` | no | (changed in v3.16.0) No effect. Every record goes through the queue on disk. You can remove the key |
 
-(queue added in v3.15.0) The queue keeps the transcript calls off the turn.
-A hook writes the record to a durable local job file and returns, and one
-drainer records the queued events in order at a bounded rate, so a transcript
-call does not compete with a recall in the same turn. A record that fails stays
-in the queue, and the next event starts the drainer again; a record that fails
-three times is dropped with a notice, so one job cannot block the queue. An
-event larger than 64 KiB bypasses the queue and is recorded by one detached
-job for that event. Off by default until the recall-latency measurement on the
-issue (#4035) is recorded.
+(changed in v3.16.0) Every transcript record goes through a queue on disk, and one sender works through it.
+See [Transcript queue](mcp.md#transcript-queue).
 
 `retention_days: 0` is a config error (`transcript.retention_days must be >= 1`).
 In this shape, `file` is also a mapping (`FileSinkConfig: enabled, level, path`) and the
@@ -2048,6 +2054,9 @@ with `/`, `~`, `./`, or `../` is a path.
 A `plugin-collection` fires by tag like a bundle; its plugins are
 `<marketplace>:<plugin>` references. See [Plugins](plugins.md).
 
+(added in v3.16.0) A reference can end in `@<pin>` to hold that plugin at a version or a commit.
+See [Pin a plugin version](plugins.md#pin-a-plugin-version).
+
 A marketplace `name` must match `[A-Za-z0-9._-]+`, must not be `.` or `..`, and must not start with `-`.
 The names `claude-plugins-official`, `claude-code-plugins`, `claude-code-marketplace`, `anthropic-marketplace`, and `anthropic-plugins` are reserved.
 They need a GitHub `source` in the `anthropics` org.
@@ -2170,6 +2179,50 @@ style `name` that collides with a first-class skill, a reserved built-in
 skill name, or a skill projected from an installed plugin is rejected at
 materialize time, instead of silently overwriting or being shadowed by that
 skill.
+
+## `post_materialize:`
+
+(added in v3.16.0)
+
+Commands that llmenv runs after it writes an engine config folder, so a tool can add its own hooks or settings.
+Put the list in `config.yaml` or in a `bundle.yaml`.
+
+```yaml
+post_materialize:
+  - name: herdr
+    when: [user-ranger]
+    engines: [claude_code]
+    command: ["herdr", "integration", "install", "claude"]
+    timeout_secs: 30
+```
+
+| Field          | Required | Notes                                                                    |
+|----------------|----------|--------------------------------------------------------------------------|
+| `name`         | yes      | The name that errors show                                                |
+| `command`      | yes      | The program and its arguments. No shell reads them                       |
+| `when`         | no       | Tags, in `config.yaml` only. A bundle entry already has the bundle tags  |
+| `engines`      | no       | `claude_code`, `crush`, or `opencode`. Empty means every engine          |
+| `timeout_secs` | no       | 1 to 300. The default is 30                                              |
+
+The program comes from `PATH`.
+A program path with a `/` is relative to the folder of the file that declares it: the bundle folder, or the llmenv config folder.
+The command also runs in that folder, not in the folder of your shell.
+
+The commands run one at a time: first those of `config.yaml`, then those of the bundles in merge order.
+They run after each build of the folder, after llmenv wrote its files.
+Each `llmenv export` writes the folder, so each export runs the commands: a command MUST be safe to run again, and SHOULD be fast.
+The config folder variable of the engine, such as `CLAUDE_CONFIG_DIR`, names the folder.
+`LLMENV_ENGINE` and `LLMENV_PROJECT` are set too.
+Command output goes to stderr.
+
+A command that fails, is missing, or passes its time limit stops the build of that engine.
+The error names the command, the folder, the exit status, and the last 20 lines of output.
+The folder keeps the files of llmenv, and the next build runs the commands again.
+
+A command runs with your rights.
+A project `.llmenv.yaml` cannot set this list.
+Its tags and `enable_bundles` can turn on an entry or a bundle that you declare.
+Ctrl-C stops the running command with llmenv.
 
 ## Project markers
 

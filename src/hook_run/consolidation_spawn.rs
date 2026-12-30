@@ -1,6 +1,7 @@
 //! The detached `llmenv consolidation-run` child that a session end starts (#1133, #2396).
 
 use super::{checkpoint, detached_child_log_path, redirect_stderr_to_detached_log};
+use crate::hook_run::HookEvent;
 
 /// The `llmenv consolidation-run` child, before its stderr log and process
 /// group are set.
@@ -62,4 +63,12 @@ pub(super) fn post_session_consolidation_in(state_dir: Option<&std::path::Path>)
         ));
     }
     // Not waited on: the child is process-group-detached and outlives us.
+}
+
+/// True for the event that ends a session and so starts consolidation.
+/// Claude Code's `SessionEnd` arrives as `session_end`, and no adapter emits
+/// `post_session`, so consolidation keyed on `PostSession` alone never ran
+/// (#2355). One event per session end means one child per session end.
+pub(super) fn starts_consolidation(event: HookEvent) -> bool {
+    matches!(event, HookEvent::SessionEnd | HookEvent::PostSession)
 }

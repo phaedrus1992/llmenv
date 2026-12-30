@@ -8,14 +8,18 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::session_ledger::hash_prefix;
-use super::session_state::{lock_state_file, prune_orphan_locks, prune_stale_json_files};
+use super::session_state::{prune_orphan_locks, prune_stale_json_files, try_lock_state_file};
 
 /// Ids kept per key. The oldest id goes first.
 const MAX_IDS: usize = 1000;
 const STALE_DAYS: u64 = 7;
 const LABEL: &str = "idempotency seen-set";
+/// A hook must not stall the agent on a busy set, so the wait ends after about 200 ms.
+const LOCK_WAIT: Duration = Duration::from_millis(200);
+const LOCK_POLL: Duration = Duration::from_millis(10);
 
 /// A stable id for one event: the first 16 hex characters of the SHA-256 over `parts`. Each part
 /// is length-prefixed, so `["ab", "c"]` and `["a", "bc"]` differ.
@@ -42,10 +46,31 @@ impl SeenStore {
         }
     }
 
+    /// The lock of the set of `key`. `None` when it cannot be taken. A busy lock goes to the log
+    /// only: tools that run at once share the set, the fallback is safe, and the agent has nothing
+    /// to do (#4649).
+    fn lock(&self, key: &str) -> Option<std::fs::File> {
+        let start = Instant::now();
+        loop {
+            match try_lock_state_file(&self.dir, key, LABEL) {
+                Ok(Some(file)) => return Some(file),
+                Ok(None) if start.elapsed() < LOCK_WAIT => std::thread::sleep(LOCK_POLL),
+                Ok(None) => {
+                    tracing::warn!("the {LABEL} of {key} stays locked, so this hook skips it");
+                    return None;
+                }
+                Err(why) => {
+                    crate::agent_notice::record_logged(why);
+                    return None;
+                }
+            }
+        }
+    }
+
     /// Whether `id` was recorded under `key`. A busy lock, an unsafe `key`, or an unreadable
     /// file reads as "not seen": the call then runs, which is the safe side for a lost record.
     fn contains(&self, key: &str, id: &str) -> bool {
-        let Some(_lock) = lock_state_file(&self.dir, key, LABEL) else {
+        let Some(_lock) = self.lock(key) else {
             return false;
         };
         self.read(key)
@@ -55,7 +80,7 @@ impl SeenStore {
     /// Record `id` under `key`, dropping the oldest id past [`MAX_IDS`]. Fail-soft: the call that
     /// the id guards has already succeeded, so a failed write is logged and dropped.
     fn record(&self, key: &str, id: &str) {
-        let Some(_lock) = lock_state_file(&self.dir, key, LABEL) else {
+        let Some(_lock) = self.lock(key) else {
             return;
         };
         // A corrupt file starts a fresh set; an unreadable one is left alone.

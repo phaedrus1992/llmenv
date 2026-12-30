@@ -356,3 +356,17 @@ fn a_finished_job_leaves_no_lock_file_from_the_resume() {
 }
 
 mod drain_and_age;
+mod restart;
+
+/// #4646: a drainer that cannot start is told, because the queued records then wait.
+#[test]
+fn a_drainer_that_cannot_start_raises_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = cp(JobKind::SessionLogRecord, 1);
+    job.started_at = 1000;
+    write(dir.path(), &job).unwrap();
+
+    resume_pending(dir.path(), 100_000, |_, _| anyhow::bail!("no process"));
+
+    crate::agent_notice::assert_noticed(&["the queue drainer did not start"]);
+}

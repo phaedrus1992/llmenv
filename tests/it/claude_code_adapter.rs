@@ -1642,6 +1642,7 @@ fn materialize_writes_installed_plugins_json_for_external_plugins() {
             collection: "col".into(),
             install_path: Some(payload_dir.to_string_lossy().into_owned()),
             git_commit_sha: Some("deadbeef1234567890abcdef".into()),
+            pin: None,
         },
         ResolvedPlugin {
             marketplace: "my-market".into(),
@@ -1649,6 +1650,7 @@ fn materialize_writes_installed_plugins_json_for_external_plugins() {
             collection: "col".into(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         },
     ];
 
@@ -2130,4 +2132,42 @@ fn diagnose_skill_absent_when_diagnose_command_off() {
         !tmp.path().join("skills/diagnose").exists(),
         "skills/diagnose must NOT exist when diagnose_command is false"
     );
+}
+
+/// #4438: the `native` block is the way to set the sandbox, so each key must arrive as written.
+#[test]
+fn native_sandbox_keys_reach_settings_json() {
+    let sandbox = serde_json::json!({
+        "enabled": true,
+        "filesystem": {"allowRead": ["~/.ssh/known_hosts"]},
+        "credentials": {"preset": "none"},
+        "allowNewRepositories": true,
+        "bwrapPath": "/usr/bin/bwrap",
+        "socatPath": "/usr/bin/socat",
+        "allowManagedExcludedCommandsOnly": true,
+    });
+    let mut native = empty_native();
+    native.insert(
+        "claude_code".to_string(),
+        serde_yaml::to_value(serde_json::json!({ "sandbox": sandbox })).expect("yaml"),
+    );
+    let m = merge(
+        &llmenv::config::Capabilities::default(),
+        &native,
+        &[fixture_bundle("base")],
+    )
+    .expect("merge");
+    let tmp = tempdir().expect("tempdir");
+
+    ClaudeCodeAdapter
+        .materialize(&m, tmp.path())
+        .expect("materialize");
+    // A second render keeps the block too.
+    ClaudeCodeAdapter
+        .materialize(&m, tmp.path())
+        .expect("materialize again");
+
+    let settings = std::fs::read_to_string(tmp.path().join("settings.json")).expect("settings");
+    let parsed: serde_json::Value = serde_json::from_str(&settings).expect("parse");
+    assert_eq!(parsed["sandbox"], sandbox);
 }

@@ -154,7 +154,7 @@ async fn a_failed_scope_call_ends_the_fallback_for_this_turn() {
     let server = failing_server().await;
     let f = fixture(&server);
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a"), tag_action("b"), tag_action("c")],
         &mut budget,
@@ -197,23 +197,6 @@ async fn waves_count_every_failed_call() {
     assert!(outcome.all_failed(), "{outcome:?}");
     // The project recall, the global topics, and one keyword fanout.
     assert_eq!(outcome.calls, 3);
-}
-
-#[test]
-fn outage_notice_only_when_every_call_failed() {
-    let mut outcome = Outcome::default();
-    assert_eq!(outage_notice("turn_start", &outcome), None);
-    outcome.calls = 3;
-    outcome.failed = 2;
-    assert_eq!(outage_notice("turn_start", &outcome), None);
-    outcome.failed = 3;
-    assert_eq!(
-        outage_notice("turn_start", &outcome).as_deref(),
-        Some(
-            "llmenv: memory turn_start recall skipped: all 3 ICM calls failed. Fix: run \
-                 `llmenv doctor` to check the memory server."
-        )
-    );
 }
 
 #[tokio::test]
@@ -267,7 +250,7 @@ fn slow_ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'
 static SKIP_NOTICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
-async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
+async fn a_main_recall_past_the_cutoff_skips_the_fanouts_with_no_notice() {
     let _turn = SKIP_NOTICE_TURN.lock().await;
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -290,7 +273,7 @@ async fn a_main_recall_past_the_cutoff_skips_the_fanouts_and_tells_the_agent() {
     turn_start(&slow_ctx(&f, &turn), vec![]).await.unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     assert!(
-        notices.contains("extra memory recall(s) were skipped"),
+        !notices.contains("extra memory recall(s) were skipped"),
         "{notices}"
     );
 }
@@ -332,7 +315,7 @@ async fn a_scope_run_past_its_deadline_makes_no_call_and_says_so() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::ZERO)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,
@@ -354,9 +337,9 @@ async fn a_scope_run_inside_its_deadline_is_complete_and_has_no_notice() {
     f.client = f
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::session_start()));
+        .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,
@@ -373,9 +356,9 @@ async fn a_failed_scope_call_inside_its_deadline_is_a_failure_and_not_a_cut() {
     f.client = f
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::session_start()));
+        .with_recall_deadline(Some(Deadline::session_start(None)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a"), tag_action("b"), tag_action("c")],
         &mut budget,
@@ -395,7 +378,7 @@ async fn an_empty_scope_set_past_its_deadline_is_not_a_cut() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::ZERO)));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) =
+    let (outcome, unrun, _) =
         run_scope(&ctx(&f, &json!({"prompt": "hi"})), Vec::new(), &mut budget).await;
     assert!(outcome.complete(), "{outcome:?}");
     assert_eq!(unrun, None);
@@ -414,7 +397,7 @@ async fn a_scope_call_cut_by_the_budget_is_not_a_server_failure() {
         .clone()
         .with_recall_deadline(Some(Deadline::expiring_in(Duration::from_millis(100))));
     let mut budget = RecallBudget::new(RECALL_BUDGET_BYTES, std::collections::BTreeSet::new());
-    let (outcome, unrun) = run_scope(
+    let (outcome, unrun, _) = run_scope(
         &ctx(&f, &json!({"prompt": "hi"})),
         vec![tag_action("a")],
         &mut budget,
@@ -456,10 +439,7 @@ async fn a_slow_server_cannot_hold_a_turn_past_the_turn_start_budget() {
         "the turn waited {waited:?}"
     );
     let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(
-        notices.contains("turn start recall budget of 3 s"),
-        "{notices}"
-    );
+    assert!(!notices.contains("recall budget"), "{notices}");
 }
 
 #[tokio::test]

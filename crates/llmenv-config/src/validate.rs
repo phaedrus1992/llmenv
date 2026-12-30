@@ -6,10 +6,12 @@ use super::PermissionRule;
 mod arb_cache;
 mod cache;
 mod hooks;
+mod models;
 pub use hooks::validate_hooks;
 mod permissions;
 mod scope_match;
 mod servers;
+pub use models::validate_native_model_settings;
 mod widgets;
 #[cfg(test)]
 use cache::is_safe_cache_dir;
@@ -31,6 +33,8 @@ use super::{
 
 #[derive(Debug, Error)]
 pub enum ValidateError {
+    #[error("{0} must be a map. Each entry under it must be a map of settings.")]
+    ModelSettingsShape(String),
     #[error("duplicate scope id: {0}")]
     DuplicateScopeId(String),
     #[error("bundle {0} has no when: tags")]
@@ -89,6 +93,8 @@ pub enum ValidateError {
          clamps to this range; llmenv fails fast instead of silently truncating)"
     )]
     MemoryWakeupMaxTokensInvalid(u32),
+    #[error("memory: {0} ({1}) must be between {2}")]
+    MemoryRecallRange(&'static str, u32, &'static str),
     #[error(transparent)]
     MemoryPruneAfterInvalid(#[from] crate::PruneAfterError),
     #[error("features.codebase_memory entry has no `when` tags")]
@@ -153,10 +159,18 @@ pub enum ValidateError {
     DuplicatePluginCollectionName(String),
     #[error("plugin-collection {0} has no when: tags")]
     PluginCollectionNoTags(String),
-    #[error(
-        "plugin-collection {collection}: invalid plugin '{plugin}' (must be '<marketplace>:<plugin>')"
-    )]
-    InvalidPluginRef { collection: String, plugin: String },
+    #[error("plugin-collection {collection}: invalid plugin '{plugin}': {reason}")]
+    InvalidPluginRef {
+        collection: String,
+        plugin: String,
+        reason: super::PluginRefError,
+    },
+    #[error("plugin-collection {collection}: cannot pin '{plugin}', because {fix}")]
+    UnpinnablePlugin {
+        collection: String,
+        plugin: String,
+        fix: &'static str,
+    },
     #[error(
         "plugin-collection {collection}: plugin '{plugin}' references unknown marketplace '{marketplace}'"
     )]
@@ -536,12 +550,17 @@ impl Config {
                 return Err(ValidateError::DuplicatePluginCollectionName(c.name.clone()));
             }
             for plugin in &c.plugins {
-                let Some((marketplace, _)) = super::split_plugin_ref(plugin) else {
-                    return Err(ValidateError::InvalidPluginRef {
+                let entry = super::parse_plugin_ref(plugin).map_err(|reason| {
+                    ValidateError::InvalidPluginRef {
                         collection: c.name.clone(),
                         plugin: plugin.clone(),
-                    });
-                };
+                        reason,
+                    }
+                })?;
+                let marketplace = entry.marketplace;
+                if entry.pin.is_some() {
+                    self.check_pinnable(&c.name, plugin, marketplace)?;
+                }
                 if !seen_marketplace_names.contains(marketplace) {
                     return Err(ValidateError::UnknownPluginMarketplace {
                         collection: c.name.clone(),
@@ -552,6 +571,32 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    /// llmenv pins a plugin by putting its own folder in place of the marketplace folder. That
+    /// is not possible for a marketplace of Anthropic, and a local folder has no tags (#4483).
+    fn check_pinnable(
+        &self,
+        collection: &str,
+        plugin: &str,
+        marketplace: &str,
+    ) -> Result<(), ValidateError> {
+        let fix = if super::is_reserved_official_marketplace(marketplace) {
+            "Claude Code takes this marketplace from GitHub only. Fix: remove the pin"
+        } else if self
+            .marketplace
+            .iter()
+            .any(|m| m.name == marketplace && m.classify_source() == super::MarketplaceSource::Path)
+        {
+            "the marketplace is a local folder. Fix: check out the version there, or remove the pin"
+        } else {
+            return Ok(());
+        };
+        Err(ValidateError::UnpinnablePlugin {
+            collection: collection.to_owned(),
+            plugin: plugin.to_owned(),
+            fix,
+        })
     }
 
     /// Every widget `display` must be a preset that the widget accepts (#3059).
@@ -594,10 +639,9 @@ impl Config {
 
     fn validate_mcps(&self) -> Result<(), ValidateError> {
         servers::validate_mcp_servers(&self.mcp)?;
-        servers::validate_hosts(&self.host)?;
-        self.features
-            .as_ref()
-            .map_or(Ok(()), |f| servers::validate_features(f, &self.host))
+        servers::validate_hosts(&self.top_capabilities().host)?;
+        let tables = [self.features.as_ref(), self.capabilities.features.as_ref()];
+        servers::validate_feature_tables(tables, &self.top_capabilities().host)
     }
 
     fn validate_lsp(&self) -> Result<(), ValidateError> {
@@ -632,18 +676,6 @@ impl Config {
                         m.id.clone(),
                     ));
                 }
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_default_models(&self) -> Result<(), ValidateError> {
-        for (role, r#ref) in &self.capabilities.default_models {
-            if role.is_empty() {
-                return Err(ValidateError::DefaultModelEmptyRole);
-            }
-            if r#ref.provider.is_empty() || r#ref.model.is_empty() {
-                return Err(ValidateError::DefaultModelEmptyRef(role.clone()));
             }
         }
         Ok(())

@@ -1,6 +1,10 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 mod cache;
+mod features_empty;
+mod post_materialize;
+mod top_capabilities;
+pub use post_materialize::PostMaterialize;
 mod hooks;
 mod memory_defaults;
 mod permissions;
@@ -12,7 +16,7 @@ pub use cache::{Cache, HashingMode, TaskRetention};
 pub use hooks::{
     Hook, HookHandler, HookHandlerKind, HookOnFailure, MAX_HOOK_TIMEOUT_SECS, dedup_hooks,
 };
-use memory_defaults::{default_adaptive_recall, default_failure_recall, default_global_topics};
+use memory_defaults::*;
 pub use permissions::{
     NativePermissionRules, PermissionMode, PermissionPreset, PermissionRule, Permissions,
 };
@@ -203,6 +207,10 @@ pub struct Config {
     /// Status line widget configuration (`statusline:` section).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statusline: Option<StatuslineConfig>,
+    /// Commands that run after llmenv writes an engine config folder, before the commands of the
+    /// bundles (#4502).
+    #[serde(default)]
+    pub post_materialize: Vec<PostMaterialize>,
 }
 
 /// Per-sink log level for session-log events. Each level includes all events
@@ -273,9 +281,7 @@ pub struct TranscriptSinkConfig {
     /// (default) means no reaping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u64>,
-    /// Queue transcript records in the local state folder and drain them with one
-    /// detached job, instead of one detached job for each event (#4035). Off by
-    /// default until the recall-latency measurement on the issue is recorded.
+    /// No effect since 3.16.0: every record goes through the queue. The key stays valid.
     #[serde(default)]
     pub queue: bool,
 }
@@ -344,12 +350,6 @@ impl SessionLog {
         self.transcript
             .as_ref()
             .is_some_and(|t| t.enabled && level <= t.level)
-    }
-
-    /// Whether transcript records go through the local queue (#4035).
-    #[must_use]
-    pub fn transcript_queue(&self) -> bool {
-        self.transcript.as_ref().is_some_and(|t| t.queue)
     }
 
     #[must_use]
@@ -584,6 +584,9 @@ pub struct Capabilities {
     /// tag-intersected like a list — there is only one default per role.
     #[serde(default)]
     pub default_models: std::collections::BTreeMap<String, ModelRef>,
+    /// Commands that run after llmenv writes an engine config folder (#4502).
+    #[serde(default)]
+    pub post_materialize: Vec<PostMaterialize>,
 }
 
 /// Effort settings for one model (#2144). Values are validated in `validate.rs`.
@@ -624,26 +627,7 @@ impl Capabilities {
             && self.host.is_empty()
             && self.model_providers.is_empty()
             && self.default_models.is_empty()
-    }
-}
-
-impl Features {
-    /// True when no feature flag is set — the single source of truth for
-    /// which fields count, shared by `Capabilities::is_empty()` and
-    /// `merge_capabilities`'s features-gate so the two can't drift out of
-    /// sync (#1025 — this bug class had already bitten three times:
-    /// `throttle`, `task_tracker`, `codebase_memory`).
-    pub fn is_empty(&self) -> bool {
-        self.memory.is_empty()
-            && self.throttle.is_empty()
-            && self.codebase_memory.is_empty()
-            && self.read_once.is_none()
-            && self.repeat_detect.is_none()
-            && self.slippage.is_none()
-            && self.context_mode.is_none()
-            && self.upgrade.is_none()
-            && self.task_tracker.is_none()
-            && self.cd_guard.is_none()
+            && self.post_materialize.is_empty()
     }
 }
 
@@ -747,11 +731,6 @@ pub enum McpTransport {
     Stdio,
     Http,
     Sse,
-}
-
-/// Default bind host for the memory server proxy.
-fn default_listen_host() -> String {
-    "127.0.0.1".to_string()
 }
 
 /// context-mode built-in feature toggle. Loaded as a Claude Code *plugin*
@@ -1111,14 +1090,6 @@ pub struct RetentionConfig {
     pub procedural: Option<String>,
 }
 
-fn default_retention_episodic() -> Option<String> {
-    Some("30d".to_string())
-}
-
-fn default_retention_procedural() -> Option<String> {
-    Some("365d".to_string())
-}
-
 /// llmenv's memory backend topology. One host (`server_host`) runs the daemon
 /// locally over stdio (wrapped in `mcp-proxy` to expose it on the network);
 /// every other selected host connects to it as an HTTP client at
@@ -1190,6 +1161,18 @@ pub struct Memory {
     /// instead of being silently truncated by icm.
     #[serde(default)]
     pub wakeup_max_tokens: Option<u32>,
+    /// The time budget of the recall calls of a session start, in seconds (#4038). Unset means
+    /// 5 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_start_budget_secs: Option<u32>,
+    /// The time budget of the recall calls of a prompt and of a subagent start, in seconds
+    /// (#4038). Unset means 3 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_start_budget_secs: Option<u32>,
+    /// How old the saved session start may be when the memory server gives no answer, in hours
+    /// (#4593). Unset means 24. 0 turns the saved copy off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_cache_max_age_hours: Option<u32>,
     /// Per-session adaptive recall (#2249). When `true`, the hooks send each memory one
     /// time per model context and pick per-turn memories from session activity. `false`
     /// restores the stateless per-turn recall.
@@ -1218,6 +1201,13 @@ pub struct Memory {
 /// `crate::merge`, and the proptest generator) so the bound can't drift
 /// between them.
 pub const WAKEUP_MAX_TOKENS_RANGE: std::ops::RangeInclusive<u32> = 20..=4000;
+
+/// Valid range for the two recall budget keys of [`Memory`]. The upper limit stays below the
+/// 30 s that Claude Code gives a prompt hook.
+pub const RECALL_BUDGET_SECS_RANGE: std::ops::RangeInclusive<u32> = 1..=20;
+
+/// Valid range for [`Memory::recall_cache_max_age_hours`]. The upper limit is one week.
+pub const RECALL_CACHE_MAX_AGE_HOURS_RANGE: std::ops::RangeInclusive<u32> = 0..=168;
 
 /// A local, tag-activated `codebase-memory-mcp` server. Unlike `Memory`
 /// (ICM), this resolves to a **local stdio** MCP entry, not a network
@@ -1669,18 +1659,6 @@ pub struct PluginCollection {
     pub plugins: Vec<String>,
 }
 
-/// Split a `<marketplace>:<plugin>` identifier into its two halves. Returns
-/// `None` when the string is not exactly one non-empty marketplace and one
-/// non-empty plugin separated by a single `:`.
-#[must_use]
-pub fn split_plugin_ref(s: &str) -> Option<(&str, &str)> {
-    let (marketplace, plugin) = s.split_once(':')?;
-    if marketplace.is_empty() || plugin.is_empty() || plugin.contains(':') {
-        return None;
-    }
-    Some((marketplace, plugin))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
@@ -1950,22 +1928,6 @@ force_for_plugin: true
         assert_eq!(github_owner_repo("not a url"), None);
     }
 
-    #[test]
-    fn split_plugin_ref_roundtrips() {
-        assert_eq!(
-            split_plugin_ref("superpowers:caveman"),
-            Some(("superpowers", "caveman"))
-        );
-    }
-
-    #[test]
-    fn split_plugin_ref_rejects_malformed() {
-        assert_eq!(split_plugin_ref("nocolon"), None);
-        assert_eq!(split_plugin_ref(":plugin"), None);
-        assert_eq!(split_plugin_ref("market:"), None);
-        assert_eq!(split_plugin_ref("a:b:c"), None);
-    }
-
     proptest! {
         #[test]
         fn prop_git_scheme_sources_classified_git(
@@ -1995,25 +1957,6 @@ force_for_plugin: true
         fn prop_classify_source_never_panics(source in ".{0,60}") {
             // The classifier must total over arbitrary input.
             let _ = classify_source(&source);
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_roundtrip(
-            market in "[a-z0-9_-]{1,15}",
-            plugin in "[a-z0-9_-]{1,15}",
-        ) {
-            let s = format!("{market}:{plugin}");
-            prop_assert_eq!(split_plugin_ref(&s), Some((market.as_str(), plugin.as_str())));
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_no_colon_is_none(s in "[a-z0-9_-]{0,30}") {
-            prop_assert_eq!(split_plugin_ref(&s), None);
-        }
-
-        #[test]
-        fn prop_split_plugin_ref_never_panics(s in ".{0,60}") {
-            let _ = split_plugin_ref(&s);
         }
 
         #[test]

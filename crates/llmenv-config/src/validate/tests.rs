@@ -2,6 +2,9 @@ use super::arb_cache::arb_cache;
 use super::*;
 use crate::CodebaseMemory;
 
+mod servers;
+use servers::{arb_marketplace, arb_mcp_server, arb_plugin_collection, arb_throttle};
+
 #[test]
 fn a_widget_display_outside_its_presets_is_rejected_with_the_allowed_values() {
     let err = check_widget_display("usage_5h", "clock_24H")
@@ -273,97 +276,6 @@ fn arb_capabilities() -> impl Strategy<Value = Capabilities> {
                     native,
                     ..Default::default()
                 }
-            },
-        )
-}
-
-fn arb_transport() -> impl Strategy<Value = McpTransport> {
-    prop_oneof![
-        Just(McpTransport::Stdio),
-        Just(McpTransport::Http),
-        Just(McpTransport::Sse),
-    ]
-}
-
-fn arb_mcp_server() -> impl Strategy<Value = McpServer> {
-    (
-        arb_string(),
-        prop::collection::vec(arb_string(), 0..3),
-        arb_transport(),
-        arb_opt_string(),
-        prop::collection::vec(arb_string(), 0..3),
-        prop::collection::btree_map(arb_string(), arb_string(), 0..3),
-        arb_opt_string(),
-        prop::collection::btree_map(arb_string(), arb_string(), 0..3),
-        any::<bool>(),
-        prop::collection::vec(arb_string(), 0..3),
-        prop::option::of(0u32..100_000),
-    )
-        .prop_map(
-            |(
-                name,
-                when,
-                transport,
-                command,
-                args,
-                env,
-                url,
-                headers,
-                disabled,
-                disabled_tools,
-                timeout,
-            )| McpServer {
-                always_load: None,
-                name,
-                when,
-                transport,
-                command,
-                args,
-                env,
-                url,
-                headers,
-                disabled,
-                disabled_tools,
-                timeout,
-            },
-        )
-}
-
-fn arb_marketplace() -> impl Strategy<Value = Marketplace> {
-    (arb_string(), arb_string()).prop_map(|(name, source)| Marketplace { name, source })
-}
-
-fn arb_plugin_collection() -> impl Strategy<Value = PluginCollection> {
-    (
-        arb_string(),
-        prop::collection::vec(arb_string(), 0..3),
-        prop::collection::vec(
-            (arb_string(), arb_string()).prop_map(|(m, p)| format!("{m}:{p}")),
-            0..3,
-        ),
-    )
-        .prop_map(|(name, when, plugins)| PluginCollection {
-            name,
-            when,
-            plugins,
-        })
-}
-
-fn arb_throttle() -> impl Strategy<Value = Throttle> {
-    (
-        prop_oneof![Just("umans".to_string())], // only known backends
-        prop::collection::vec(arb_string(), 1..3), // at least 1 tag (valid)
-        1u64..120,
-        1u64..300,
-        1u64..50,
-    )
-        .prop_map(
-            |(backend, when, cache_ttl, max_wait, soft_threshold)| Throttle {
-                backend,
-                when,
-                cache_ttl,
-                max_wait,
-                soft_threshold,
             },
         )
 }
@@ -644,6 +556,7 @@ fn arb_config() -> impl Strategy<Value = Config> {
                     init: Default::default(),
                     session_log,
                     statusline: None,
+                    post_materialize: Vec::new(),
                     lsp: vec![],
                     skills: vec![],
                 }
@@ -693,6 +606,7 @@ proptest! {
             init: Default::default(),
             session_log: None,
             statusline: None,
+            post_materialize: Vec::new(),
             lsp: vec![],
             skills: vec![],
         };
@@ -739,6 +653,7 @@ proptest! {
             init: Default::default(),
             session_log: None,
             statusline: None,
+            post_materialize: Vec::new(),
             lsp: vec![],
             skills: vec![],
         };
@@ -775,6 +690,7 @@ proptest! {
             init: Default::default(),
             session_log: None,
             statusline: None,
+            post_materialize: Vec::new(),
             lsp: vec![],
             skills: vec![],
         };
@@ -808,6 +724,7 @@ proptest! {
             init: Default::default(),
             session_log: None,
             statusline: None,
+            post_materialize: Vec::new(),
             lsp: vec![],
             skills: vec![],
         };
@@ -853,6 +770,7 @@ fn test_valid_config_passes_validation() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -891,6 +809,7 @@ fn test_invalid_cidr_prefix_too_large() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -929,6 +848,7 @@ fn test_invalid_cidr_malformed() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -965,6 +885,7 @@ fn test_mcp_named_icm_is_rejected() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1003,6 +924,7 @@ fn config_with_throttle(throttle: Vec<crate::Throttle>) -> Config {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     }
@@ -1072,6 +994,7 @@ fn config_with_memory_and_host(
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     }
@@ -1225,6 +1148,7 @@ fn config_with_codebase_memory(codebase_memory: Vec<crate::CodebaseMemory>) -> C
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     }
@@ -1396,6 +1320,7 @@ fn mcp_env_reserved_key_rejected() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1436,6 +1361,7 @@ fn mcp_env_llmenv_prefix_rejected() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1476,6 +1402,7 @@ fn mcp_env_invalid_var_name_rejected() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1518,6 +1445,7 @@ fn test_invalid_mac_incomplete() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1556,6 +1484,7 @@ fn test_invalid_mac_invalid_hex() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1592,6 +1521,7 @@ fn test_invalid_hostname_starts_with_hyphen() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1628,6 +1558,7 @@ fn test_invalid_hostname_ends_with_hyphen() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1664,6 +1595,7 @@ fn test_invalid_hostname_double_dot() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1702,6 +1634,7 @@ fn test_invalid_hostname_label_too_long() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1741,6 +1674,7 @@ fn test_invalid_cidr_leading_zero_octet() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1777,6 +1711,7 @@ fn test_invalid_hostname_label_ends_with_hyphen() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1813,6 +1748,7 @@ fn test_invalid_hostname_label_starts_with_hyphen() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1844,6 +1780,7 @@ fn test_cache_dir_with_traversal() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1877,6 +1814,7 @@ fn test_cache_dir_trailing_parent_no_slash() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1908,6 +1846,7 @@ fn test_cache_dir_with_null_byte() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1933,6 +1872,7 @@ fn test_cache_dir_valid() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -1964,6 +1904,7 @@ fn test_cache_retention_zero() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -2015,6 +1956,7 @@ fn test_cache_retention_valid() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -2046,6 +1988,7 @@ fn test_cache_retention_none() {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     };
@@ -2140,6 +2083,7 @@ fn config_with_marketplace(name: &str, source: &str) -> Config {
         init: Default::default(),
         session_log: None,
         statusline: None,
+        post_materialize: Vec::new(),
         lsp: vec![],
         skills: vec![],
     }
@@ -3921,5 +3865,56 @@ proptest! {
         } else {
             prop_assert!(result.is_ok(), "{:?}", result);
         }
+    }
+}
+
+fn validate_with_entry(marketplace: &str, source: &str, entry: &str) -> Result<(), ValidateError> {
+    let yaml = format!(
+        "marketplace:\n  - name: {marketplace}\n    source: {source}\nplugin-collection:\n  - name: \
+         c\n    when: [t]\n    plugins: [\"{entry}\"]\n"
+    );
+    let config: crate::Config = serde_yaml::from_str(&yaml).unwrap();
+    config.validate()
+}
+
+#[test]
+fn a_pin_is_refused_on_a_reserved_marketplace_and_on_a_local_folder() {
+    let git = "https://example.com/m.git";
+    assert!(validate_with_entry("m", git, "m:p@5").is_ok());
+    assert!(validate_with_entry("m", "/srv/m", "m:p").is_ok());
+    let official = "https://github.com/anthropics/claude-plugins-official";
+    for (name, source) in [("claude-plugins-official", official), ("m", "/srv/m")] {
+        let err = validate_with_entry(name, source, &format!("{name}:p@5")).unwrap_err();
+        assert!(matches!(err, ValidateError::UnpinnablePlugin { .. }));
+    }
+}
+
+#[test]
+fn a_pin_with_no_known_form_names_the_three_forms() {
+    let err = validate_with_entry("m", "https://example.com/m.git", "m:p@6.1").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("m:p@6.1"));
+    assert!(text.contains("40 or 64"));
+}
+
+#[test]
+fn a_recall_budget_is_accepted_from_1_to_20_seconds() {
+    let validate = |session: u32| {
+        let mut mem = arb_memory_entry("h", vec!["t".to_string()]);
+        mem.session_start_budget_secs = Some(session);
+        let host = std::collections::BTreeMap::from([(
+            "h".to_string(),
+            crate::HostEntry {
+                addr: "127.0.0.1".to_string(),
+            },
+        )]);
+        config_with_memory_and_host(vec![mem], host).validate()
+    };
+    for accepted in [1, 20] {
+        assert!(validate(accepted).is_ok(), "{accepted}");
+    }
+    for refused in [0, 21] {
+        let error = validate(refused).unwrap_err().to_string();
+        assert!(error.contains(&format!("session_start_budget_secs ({refused})")));
     }
 }

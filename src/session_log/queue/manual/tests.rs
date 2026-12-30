@@ -7,7 +7,7 @@ use crate::hook_run::job_lock;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 
-use super::super::pending::pending_records;
+use super::super::pending::pending_counted;
 use super::super::tests::{failed, queue_at_with_id};
 use super::super::{DRAIN_LOCK, MAX_DRAIN_PER_RUN};
 use super::run_on_demand_with;
@@ -23,7 +23,7 @@ pub(super) fn queue_many(dir: &Path, count: usize) -> Vec<PathBuf> {
 }
 
 pub(super) fn queued(dir: &Path) -> usize {
-    pending_records(dir).unwrap().len()
+    pending_counted(dir).unwrap().jobs.len()
 }
 
 pub(super) fn text(out: Vec<u8>) -> String {

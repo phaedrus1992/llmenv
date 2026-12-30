@@ -6,11 +6,17 @@ use crate::paths;
 use crate::scope::ActiveScopes;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
+use consumed_tags::all_consumed_tags;
+use root_features::fold_root_features;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod checkpoint_arg;
+mod consumed_tags;
+mod env_collect;
+mod root_features;
 use checkpoint_arg::{checked_checkpoint, read_job_payload};
+use env_collect::collect_env_vars;
 mod clean;
 mod config_keys;
 use config_keys::warn_unknown_config_keys;
@@ -32,6 +38,7 @@ use shell_names::{completion_filename, detect_shell};
 use sync_cmd::run_sync;
 mod plugin_check;
 mod plugin_payloads;
+mod plugin_versions;
 mod post_materialize;
 use plugin_check::check_selected_plugins;
 use plugin_payloads::sync_plugin_payloads;
@@ -320,9 +327,7 @@ enum Command {
     },
     /// Record one session-log event into an ICM transcript session.
     ///
-    /// Internal plumbing: this is the detached-child entrypoint
-    /// `session_log::detached::spawn_record` launches so a hook process can
-    /// return immediately instead of blocking on the transcript MCP call. Not
+    /// Internal plumbing: only a process of an llmenv older than 3.16.0 starts it. Not
     /// meant to be invoked directly. Reads the `{session_id, event}` JSON
     /// payload from stdin (the session id travels in the payload rather than
     /// as a CLI argument so it isn't visible in the process table).
@@ -1484,44 +1489,16 @@ fn materialize_from_manifest(
         previous_manifest,
         adapter_owned: &adapter_owned,
     })?;
+    let built = crate::post_materialize::Built {
+        adapter,
+        adapter_root: &adapter_root,
+        folder: &cache_path,
+        hash: &rendered.hash,
+    };
+    crate::post_materialize::run_after_build(&built, manifest, active)?;
 
     let env_vars = collect_env_vars(adapter, manifest, config, &adapter_root, &cache_path)?;
     Ok(Some((cache_path, env_vars)))
-}
-
-/// The env vars that the adapter wants exported: the adapter's own, the Claude Code version, the
-/// bundle `env` map, and the durable state folders of Claude Code.
-fn collect_env_vars(
-    adapter: &dyn AgentAdapter,
-    manifest: &MergedManifest,
-    config: &Config,
-    adapter_root: &Path,
-    cache_path: &Path,
-) -> anyhow::Result<Vec<(String, String)>> {
-    // The state dir is a stable sibling of the hashed config dir, so the adapter can set
-    // per-hash temp vars (#630) and durable plugin/env-var relocation vars (#632 / #175 / #490).
-    let state_dir = crate::materialize::state::state_dir(adapter_root);
-    let mut env_vars = adapter.env_vars(cache_path, &state_dir)?;
-    // Claude Code does not export its version to the hooks, so llmenv passes it (#2898).
-    if adapter.name() == "claude-code" {
-        env_vars.extend(crate::adapter::claude_code::version::env_vars());
-    }
-    // A later contributor overrides an earlier one (enforced by merge_capabilities precedence).
-    for (key, value) in &manifest.capabilities.env {
-        env_vars.push((key.clone(), value.clone()));
-    }
-    if adapter.name() == ClaudeCodeAdapter.name() {
-        env_vars.extend(claude_state_env(
-            config,
-            adapter_root,
-            &state_dir,
-            cache_path,
-        )?);
-    }
-    // Defense-in-depth (#67): validate var names at the source, not only at the final emission
-    // loop, so no path can smuggle a name that breaks the `export NAME=...` shell contract.
-    reject_invalid_var_names(&env_vars)?;
-    Ok(env_vars)
 }
 
 /// The durable state env vars of Claude Code, which are emitted for that engine only: emitting
@@ -1534,11 +1511,9 @@ fn claude_state_env(
     adapter_root: &Path,
     state_dir: &Path,
     cache_path: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    let state_cfg = crate::materialize::state::effective_state_config(
-        &config.state,
-        config.context_mode_enabled(),
-    );
+    let state_cfg = crate::materialize::state::effective_state_config(&config.state, context_mode);
     crate::materialize::state::ensure_state_dirs(&state_cfg, state_dir)
         .context("creating durable state directories")?;
     inherit_claude_state(adapter_root, state_dir, cache_path);
@@ -1643,7 +1618,10 @@ fn booted_hash(
     cache_path: &Path,
 ) -> Option<String> {
     match previous {
-        Ok(manifest) => manifest.as_ref().map(|m| m.content_hash.clone()),
+        Ok(manifest) => manifest
+            .as_ref()
+            .map(|m| m.content_hash.clone())
+            .filter(|h| !h.is_empty()),
         Err(e) => {
             tracing::warn!(
                 "could not read cache manifest at {}: {e}",
@@ -1816,7 +1794,6 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     // Write llmenv-status.json (#836 Task 11) before the manifest is written so
     // the file exists on disk by the time write_cache_manifest's reconciliation
     // pass runs, and so it can be added to the owned set below.
-    let throttle_configs: &[crate::config::Throttle] = manifest.throttle.as_slice();
     let config_stale = Some(crate::materialize::ConfigStaleInputs {
         booted_hash: booted_hash.as_deref(),
         current_hash: rendered_hash,
@@ -1824,8 +1801,7 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     let status_data = crate::materialize::collect_status_data(
         config,
         active,
-        throttle_configs,
-        &manifest.capabilities.mcp,
+        manifest,
         config_stale,
         adapter_root,
         config.cache.hashing,
@@ -1919,7 +1895,8 @@ fn manifest_from_refs(
     refs: &[crate::merge::BundleRef],
 ) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
-        crate::merge::merge(&config.capabilities, &config.native, refs)?;
+        crate::merge::merge(&config.top_capabilities(), &config.native, refs)?;
+    crate::post_materialize::add_from_config(config, &mut manifest)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
         .capabilities
@@ -1952,7 +1929,7 @@ fn resolve_manifest_mcps(
 
     // Bundle host contributions first; a top-level entry wins on collision.
     let mut all_host = manifest.capabilities.host.clone();
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         all_host.insert(k.clone(), v.clone());
     }
 
@@ -2035,7 +2012,8 @@ fn write_bundle_merge_cache(
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    let key = match crate::merge::merge_signature(&config.capabilities, &config.native, refs) {
+    let key = match crate::merge::merge_signature(&config.top_capabilities(), &config.native, refs)
+    {
         Ok(key) => key,
         Err(e) => {
             tracing::error!("failed to compute merge signature for cache: {e}");
@@ -2062,11 +2040,14 @@ fn resolve_manifest_plugins(
     host_tags: &BTreeSet<String>,
     refresh_marketplaces: bool,
 ) -> anyhow::Result<()> {
-    let resolved =
-        crate::plugins::resolve::resolve_plugins(config, host_tags).context("resolving plugins")?;
+    let context_mode =
+        root_features::context_mode_with(config, manifest.capabilities.features.as_ref());
+    let resolved = crate::plugins::resolve::resolve_plugins_with(config, host_tags, context_mode)
+        .context("resolving plugins")?;
     manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
     let refresh = refresh_marketplaces && config.cache.remote_sync;
     manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
+    plugin_payloads::put_pins_in_place(cache_root, manifest);
     Ok(())
 }
 
@@ -2088,64 +2069,6 @@ fn resolve_manifest_throttle(
     manifest.throttle = crate::throttle::resolve_active_throttle(&all_throttle, host_tags)
         .context("resolving throttle config")?;
     Ok(())
-}
-
-/// Fold the root-level `config.features` into a merged manifest's
-/// `capabilities.features`.
-///
-/// `build_manifest` gives `merge()` only `config.capabilities`, so a `features:`
-/// block at the *root* of `config.yaml` never reaches
-/// `manifest.capabilities.features` — yet renderers gate on the manifest
-/// (slippage, the built-in `llmenv` skill reference docs, the task-tracker
-/// hooks, the `context_mode.mcp_permissions` override). Without this fold those
-/// root settings are silently dropped (#987). Root config is the
-/// highest-precedence contributor, so its scalars win and its list entries lead.
-///
-/// The `root` struct is destructured exhaustively on purpose: adding a
-/// `Features` field fails to compile here until it's folded, so the manifest
-/// can't silently fall back out of sync.
-fn fold_root_features(
-    root: Option<&crate::config::Features>,
-    merged: Option<crate::config::Features>,
-) -> Option<crate::config::Features> {
-    let Some(root) = root else {
-        return merged;
-    };
-    let crate::config::Features {
-        memory,
-        throttle,
-        codebase_memory,
-        context_mode,
-        upgrade,
-        read_once,
-        repeat_detect,
-        slippage,
-        task_tracker,
-        cd_guard,
-    } = root.clone();
-    let mut out = merged.unwrap_or_default();
-
-    // Lists: root entries lead, then the merged ones, deduped.
-    out.memory = concat_dedup(memory, out.memory);
-    out.throttle = concat_dedup(throttle, out.throttle);
-    out.codebase_memory = concat_dedup(codebase_memory, out.codebase_memory);
-    // Scalars: the root value wins when set, else keep the merged one.
-    out.context_mode = context_mode.or(out.context_mode);
-    out.upgrade = upgrade.or(out.upgrade);
-    out.read_once = read_once.or(out.read_once);
-    out.repeat_detect = repeat_detect.or(out.repeat_detect);
-    out.slippage = slippage.or(out.slippage);
-    out.task_tracker = task_tracker.or(out.task_tracker);
-    out.cd_guard = cd_guard.or(out.cd_guard);
-
-    Some(out)
-}
-
-/// Concatenate `lead` before `rest`, then dedup (first-seen order preserved).
-fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> {
-    lead.extend(rest);
-    crate::util::dedup(&mut lead);
-    lead
 }
 
 /// `llmenv check-stale`: warn when the booted agent config has drifted (#196).
@@ -2228,6 +2151,8 @@ fn booted_content_hash() -> anyhow::Result<Option<String>> {
                 .ok()
                 .flatten()
                 .map(|m| m.content_hash)
+                // Empty while commands run, and after a failed one: no baseline.
+                .filter(|h| !h.is_empty())
         }))
 }
 
@@ -3002,7 +2927,7 @@ fn run_context(bundle_filter: Option<&str>, why: bool, use_color: bool) -> anyho
     print_bundles(&bundles_to_show, &firing_names, &active, why, use_color);
 
     let bundle_refs = build_bundle_refs(&config_dir, &active, &firing);
-    let manifest = crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)?;
+    let manifest = crate::merge::merge(&config.top_capabilities(), &config.native, &bundle_refs)?;
     print_manifest_hooks(&manifest);
     Ok(())
 }
@@ -3225,25 +3150,6 @@ fn all_emitted_tags(config: &Config) -> HashSet<String> {
     out
 }
 
-/// Tags consumed by any configured bundle, MCP server, or the memory backend.
-/// A scope whose tags are consumed by any of these is reachable, not an orphan.
-fn all_consumed_tags(config: &Config) -> HashSet<String> {
-    config
-        .bundle
-        .iter()
-        .flat_map(|b| b.when.iter().cloned())
-        .chain(config.mcp.iter().flat_map(|m| m.when.iter().cloned()))
-        .chain(
-            config
-                .features
-                .as_ref()
-                .iter()
-                .flat_map(|f| f.memory.iter())
-                .flat_map(|m| m.when.iter().cloned()),
-        )
-        .collect()
-}
-
 /// Bundle names referenced via marker `enable_bundles` in the currently
 /// active scopes.
 ///
@@ -3385,11 +3291,7 @@ fn export_local_memory_entry(
                  entries can start the local mcp-proxy: {e:#}. Fix or remove the failing \
                  bundle.yaml, then run `llmenv doctor`."
             );
-            config
-                .features
-                .as_ref()
-                .map(|f| f.memory.clone())
-                .unwrap_or_default()
+            config.own_memory()
         }
     };
     find_local_memory_entry(&memory, active).cloned()
@@ -3429,13 +3331,17 @@ fn run_plugin_sync() -> anyhow::Result<()> {
     let config = Config::load(&config_path)?;
     let cache_root = PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
 
-    if config.marketplace.is_empty() && !config.context_mode_enabled() {
+    let context_mode = root_features::context_mode_of_config(&config, &paths::config_dir()?)?;
+    if config.marketplace.is_empty() && !context_mode {
         eprintln!("No marketplaces configured.");
         return Ok(());
     }
 
-    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
-    check_selected_plugins(&cache_root, &sync, &resolved.plugins)
+    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root, context_mode)?;
+    let pins = plugin_versions::sync_pins(&cache_root, &sync, &resolved);
+    let checked = check_selected_plugins(&cache_root, &sync, &resolved.plugins);
+    plugin_versions::report_versions(&cache_root, &sync, &resolved);
+    checked.and(pins)
 }
 
 /// Select the plugins with the same host tags and resolver as the render path, and sync their
@@ -3443,10 +3349,12 @@ fn run_plugin_sync() -> anyhow::Result<()> {
 fn select_and_sync_plugins(
     config: &Config,
     cache_root: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<(MarketplaceSync, crate::plugins::resolve::ResolvedPlugins)> {
     let env = crate::scope::matcher::Env::detect_for_config(config)?;
     let active = crate::scope::evaluate(config, &env);
-    let resolved = crate::plugins::resolve::resolve_plugins(config, &active.non_project_tags())
+    let tags = active.non_project_tags();
+    let resolved = crate::plugins::resolve::resolve_plugins_with(config, &tags, context_mode)
         .context("resolving plugins")?;
     let sync = sync_selected_marketplaces(cache_root, &resolved.marketplaces)?;
     Ok((sync, resolved))
@@ -3815,6 +3723,7 @@ fn write_completion_file(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::root_features::concat_dedup;
 
     #[test]
     fn sync_plugin_payloads_drops_a_plugin_missing_from_its_manifest() {
@@ -3834,6 +3743,7 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }];
         let kept = super::sync_plugin_payloads(cache.path(), plugins);
         assert!(
@@ -4002,14 +3912,14 @@ mod tests {
         assert_eq!(compress_agents_md(input), expected);
     }
 
-    fn bundle(name: &str, when: &[&str]) -> Bundle {
+    pub(super) fn bundle(name: &str, when: &[&str]) -> Bundle {
         Bundle {
             name: name.to_string(),
             when: when.iter().map(|s| s.to_string()).collect(),
         }
     }
 
-    fn active_scope(
+    pub(super) fn active_scope(
         kind: &'static str,
         tags: &[&str],
         enable_bundles: &[&str],
@@ -4028,7 +3938,7 @@ mod tests {
         }
     }
 
-    fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
+    pub(super) fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
         let tags = scopes.iter().flat_map(|s| s.tags.iter().cloned()).collect();
         ActiveScopes {
             scopes,
@@ -5027,6 +4937,7 @@ mod tests {
             source: String::new(),
             install_location: None,
             head: None,
+            live_location: None,
         }
     }
 
@@ -5262,6 +5173,15 @@ mod tests {
     }
 
     #[test]
+    fn export_uses_a_capabilities_memory_entry_when_a_bundle_cannot_be_read() {
+        let (root, mut config) = bundle_memory_server_fixture(Some("features: ["));
+        let yaml = "features:\n  memory:\n    - {server_host: srv, port: 7878, when: [mem]}\n";
+        config.capabilities = serde_yaml::from_str(yaml).unwrap();
+        let mem = export_local_memory_entry(&config, root.path(), &active_as_server());
+        assert_eq!(mem.map(|m| m.port), Some(7878));
+    }
+
+    #[test]
     fn local_memory_server_bind_defaults_to_loopback() {
         // Default listen_host must be 127.0.0.1 — backward-compatible loopback.
         let config = memory_config("127.0.0.1", 7878);
@@ -5365,6 +5285,7 @@ mod tests {
             source: src.to_string_lossy().into_owned(),
             install_location: None,
             head: None,
+            live_location: None,
         };
 
         let result = sync_marketplaces(&config, cache.path(), vec![rm], false);

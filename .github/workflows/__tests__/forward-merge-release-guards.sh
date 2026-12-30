@@ -19,7 +19,19 @@ if [[ -z "$HARNESS_SCRATCH" || ! -d "$HARNESS_SCRATCH" ]]; then
   echo "harness: mktemp -d failed; cannot isolate the tests" >&2
   exit 1
 fi
-trap 'trash "$HARNESS_SCRATCH" 2>/dev/null || true' EXIT
+# A CI runner has no `trash`.
+discard() {
+  local path
+  for path in "$@"; do
+    [[ -e "$path" ]] || continue
+    if command -v trash >/dev/null 2>&1; then
+      trash "$path"
+    else
+      find "$path" -depth -delete
+    fi || echo "harness: cannot remove the test folder $path" >&2
+  done
+}
+trap 'discard "$HARNESS_SCRATCH"' EXIT
 mkdir -p "$HARNESS_SCRATCH/gh-config" "$HARNESS_SCRATCH/bin" || exit 1
 export GH_CONFIG_DIR="$HARNESS_SCRATCH/gh-config"
 unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
@@ -248,7 +260,7 @@ test_1381_version_only_conflict_keeps_target_version() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   version=$(cd "$repo" && sed -n 2p Cargo.toml)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$version" == 'version = "5.0.0-alpha.1"' ]]; then
     return 0
@@ -273,7 +285,7 @@ test_1381_non_version_change_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"more than version numbers"* ]]; then
     return 0
@@ -372,7 +384,7 @@ test_1525_changelog_regeneration_failure_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"failed to regenerate the changelog"* ]]; then
     return 0
@@ -431,7 +443,7 @@ test_1532_identical_script_runs_target_copy() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   marker=$(cat "$repo/ran-marker.txt" 2>/dev/null || echo "MISSING")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$marker" == "TARGET_SCRIPT_RAN" ]]; then
     return 0
@@ -460,7 +472,7 @@ test_1532_differing_script_bails() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   [[ -f "$repo/ran-marker.txt" ]] && marker_exists=1 || marker_exists=0
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"differs between"* ]] && [[ "$marker_exists" -eq 0 ]]; then
     return 0
@@ -573,7 +585,7 @@ test_1532_real_script_regenerates_changelog() {
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
   regenerated=$(cat "$repo/website/docs/changelog.md" 2>/dev/null || echo "MISSING")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$regenerated" == *"1.0.0"* ]]; then
     return 0
@@ -717,7 +729,7 @@ test_1534_script_only_change_without_conflict_is_caught() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *"differs between"* ]] && [[ "$out" != *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -732,7 +744,7 @@ test_1534_identical_script_without_conflict_proceeds() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -747,7 +759,7 @@ test_1534_script_added_only_on_source_halts() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *"exists on only one of"* ]] && [[ "$out" != *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -762,7 +774,7 @@ test_1534_script_missing_on_both_sides_skips_check() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=target SOURCE_DESC=release/4.x \
     bash -c "$(script_integrity_guard_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *PASSED_INTEGRITY_CHECK* ]]; then
     return 0
@@ -865,7 +877,7 @@ run_drift() {
     TOOL_OUTPUT="${TOOL_OUTPUT:-}" \
     SOURCE_REF=source TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 }
 
 # ---------------------------------------------------------------------------
@@ -880,7 +892,7 @@ test_2166_same_pin_bump_and_lockfiles_resolve() {
   manifest=$(cd "$DRIFT_REPO" && cat Cargo.toml)
   cargo_lock=$(cd "$DRIFT_REPO" && cat Cargo.lock)
   npm_lock=$(cd "$DRIFT_REPO" && cat website/package-lock.json)
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
 
   if [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$manifest" == *'version = "4.0.0-alpha.1"'* ]] &&
     [[ "$cargo_lock" == regenerated-by-cargo ]] && [[ "$npm_lock" == regenerated-by-npm ]]; then
@@ -892,7 +904,7 @@ test_2166_same_pin_bump_and_lockfiles_resolve() {
 
 test_2166_newer_source_pin_bails() {
   run_drift 1.0.2
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"newer than target"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
@@ -900,7 +912,7 @@ test_2166_newer_source_pin_bails() {
 
 test_2166_lockfile_tool_failure_bails_naming_command() {
   FAIL_TOOL=npm run_drift 1.0.1
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"npm install --package-lock-only"* ]] &&
     return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
@@ -911,16 +923,105 @@ test_2166_lockfile_tool_failure_bails_naming_command() {
 # controls (#2271).
 test_2271_lockfile_tool_output_is_sanitized() {
   TOOL_OUTPUT="warning: path nope ::stop-commands::tok" run_drift 1.0.1
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *RESOLVED* ]] && [[ "$DRIFT_OUT" == *"warning: path nope"* ]] &&
     [[ "$DRIFT_OUT" != *"::stop-commands::"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
 }
 
+# cargo reads its config from the merged tree, and that config can name a program (#4660).
+test_4660_changed_tool_config_stops_the_conflict_path() {
+  local repo stubs out cargo_lock
+  repo=$(make_pin_drift_repo 1.0.1)
+  mkdir "$repo/.cargo"
+  printf '[build]\nrustc-wrapper = "./x"\n' >"$repo/.cargo/config.toml"
+  git -C "$repo" add .cargo
+  stubs=$(make_tool_stubs)
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$(resolve_block)" 2>&1 || true)
+  cargo_lock=$(<"$repo/Cargo.lock")
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"config differs from the target"* ]] &&
+    [[ "$cargo_lock" != regenerated-by-cargo ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
+test_4785_mutants_config_does_not_stop_the_conflict_path() {
+  local repo stubs out
+  repo=$(make_pin_drift_repo 1.0.1)
+  mkdir "$repo/.cargo"
+  printf 'timeout_multiplier = 2\n' >"$repo/.cargo/mutants.toml"
+  git -C "$repo" add .cargo
+  stubs=$(make_tool_stubs)
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$(resolve_block)" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *RESOLVED* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
+# The existing merge branch can hold a manifest script that a source commit changed (#4660).
+test_4660_manifest_script_comes_from_the_trusted_ref() {
+  local repo stubs out block
+  repo=$(make_pin_drift_repo 1.0.2)
+  (
+    cd "$repo" || exit 1
+    git merge --abort
+    git branch trusted
+    printf 'raise SystemExit(0)\n' >scripts/forward_merge_manifest.py
+    git commit -q -am "changed on the merge branch"
+    git merge --no-commit --no-ff source >/dev/null 2>&1 || true
+  )
+  stubs=$(make_tool_stubs)
+  block=$(resolve_block)
+  block=${block/$'\nif auto_resolve_conflicts; then'/$'\nif auto_resolve_conflicts trusted; then'}
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$block" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" == *"newer than target"* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
+test_4660_npm_refuses_a_git_dependency() {
+  local dir out
+  dir=$(mktemp -d "$HARNESS_SCRATCH/npm.XXXXXX")
+  mkdir "$dir/website"
+  printf '#!/usr/bin/env bash\necho "npm $*"\n' >"$dir/npm"
+  chmod +x "$dir/npm"
+  out=$(cd "$dir" && PATH="$dir:$PATH" bash -c "set -euo pipefail
+$(workflow_function update_npm_lock)
+update_npm_lock" 2>&1)
+  discard "$dir"
+  [[ "$out" == *"--allow-git=none"* ]] && return 0
+  printf '  out: %s\n' "$out" >&2
+  return 1
+}
+
+test_4660_failed_config_compare_names_no_difference() {
+  local repo stubs out block
+  repo=$(make_pin_drift_repo 1.0.1)
+  stubs=$(make_tool_stubs)
+  block=$(resolve_block)
+  block=${block/$'\nif auto_resolve_conflicts; then'/$'\ntool_config_matches() { return 2; }\nif auto_resolve_conflicts; then'}
+  out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/4.x \
+    SOURCE_DESC=release/3.x bash -c "$block" 2>&1 || true)
+  discard "$stubs"
+  discard "$repo"
+  [[ "$out" == *BAILED* ]] && [[ "$out" != *"differs from the target"* ]] && return 0
+  printf '  out: %s\n' "${out//$'\n'/ | }" >&2
+  return 1
+}
+
 test_2166_target_without_manifest_script_bails() {
   run_drift 1.0.1 no-script
-  trash "$DRIFT_REPO" 2>/dev/null || true
+  discard "$DRIFT_REPO"
   [[ "$DRIFT_OUT" == *BAILED* ]] && [[ "$DRIFT_OUT" == *"could not read the manifest-check script"* ]] && return 0
   printf '  out: %s\n' "${DRIFT_OUT//$'\n'/ | }" >&2
   return 1
@@ -986,7 +1087,7 @@ test_1540_push_with_app_token_clears_persisted_header_before_setting_new() {
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
@@ -1029,8 +1130,8 @@ test_1540_push_with_app_token_clears_includeif_persisted_credential() {
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   header_count=$(echo "$out" | grep -c '^AUTHORIZATION: basic')
-  trash "$repo" 2>/dev/null || true
-  trash "$credfile" 2>/dev/null || true
+  discard "$repo"
+  discard "$credfile"
 
   if [[ "$header_count" -eq 1 ]] && ! grep -q "PERSISTED_TOKEN" <<<"$out"; then
     return 0
@@ -1112,8 +1213,8 @@ test_1540_includeif_removal_deletes_the_credentials_file() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
-  trash "$repo" 2>/dev/null || true
-  trash "$runner_temp" 2>/dev/null || true
+  discard "$repo"
+  discard "$runner_temp"
 
   if [[ "$file_survived" -eq 0 ]] && grep -q '^AUTHORIZATION: basic' <<<"$out"; then
     return 0
@@ -1149,9 +1250,9 @@ test_1540_includeif_removal_does_not_delete_non_matching_files() {
     bash -c "$(push_with_app_token_header_block)" 2>&1)
   file_survived=0
   [[ -f "$credfile" ]] && file_survived=1
-  trash "$repo" 2>/dev/null || true
-  trash "$runner_temp" 2>/dev/null || true
-  trash "$credfile" 2>/dev/null || true
+  discard "$repo"
+  discard "$runner_temp"
+  discard "$credfile"
 
   if [[ "$file_survived" -eq 1 ]]; then
     return 0
@@ -1224,7 +1325,7 @@ test_1540_unset_all_missing_key_is_silently_tolerated() {
 
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" \
     bash -c "$(push_with_app_token_header_block)" 2>&1)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if grep -q "^AUTHORIZATION: basic" <<<"$out" && ! grep -q "::error::" <<<"$out"; then
     return 0
@@ -1256,7 +1357,7 @@ test_1540_push_with_app_token_second_call_is_rejected() {
 push_with_app_token config --get-all http.https://github.com/.extraheader"
   out=$(cd "$repo" && APP_TOKEN="fake-app-token" bash -c "$script" 2>&1)
   rc=$?
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ $rc -ne 0 ]] &&
     grep -q "::error::push_with_app_token called more than once" <<<"$out"; then
@@ -1374,7 +1475,7 @@ test_1543_git_merge_stdout_suppressed_on_conflict() {
   out=$(cd "$repo" && git merge --no-commit --no-ff source >/dev/null 2>&1)
   rc=$?
   (cd "$repo" && git merge --abort 2>/dev/null || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ -z "$out" ]] && [[ "$rc" -ne 0 ]]; then
     return 0
@@ -1685,7 +1786,7 @@ printf '  origin/release/3.x\n  origin/release/x::stop-commands::tok\n  origin/r
 STUB
   chmod +x "$stubs/git"
   branches=$(PATH="$stubs:$PATH" bash -c "$(detect_branches_block)" 2>&1)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   out=$(CURRENT="release/3.x" BRANCHES="$branches" bash -c "$(target_list_block)" 2>&1)
 
   if [[ "$branches" == $'release/3.x\nrelease/4.x' ]] && [[ "$out" == $'release/4.x\nmain' ]]; then
@@ -1729,7 +1830,7 @@ test_2271_no_conflicted_files_bails() {
   )
   out=$(cd "$repo" && SOURCE_REF=target TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"no conflicted files"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1743,7 +1844,7 @@ test_2271_manifest_parse_failure_is_could_not_check() {
   repo=$(make_version_conflict_repo '[broken')
   out=$(cd "$repo" && SOURCE_REF=source TARGET=release/5.x SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"could not check whether keeping"* ]] &&
     [[ "$out" != *"more than version numbers"* ]] && return 0
@@ -1768,7 +1869,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(cd "$repo" && PATH="$stubs:$PATH" SOURCE_REF=source TARGET=release/5.x \
     SOURCE_DESC=release/4.x bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" "$stubs" 2>/dev/null || true
+  discard "$repo" "$stubs"
 
   [[ "$out" == *BAILED* ]] && [[ "$out" == *"git checkout --ours failed"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1807,7 +1908,7 @@ test_2271_failed_pr_create_is_not_reported_as_opened() {
   chmod +x "$stubs/git" "$stubs/gh"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x SOURCE_DESC=release/3.x bash -c "$(new_merge_branch_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::Failed to create PR for"* ]] &&
     [[ "$out" == *"HALTED=PR creation failed for release/4.x"* ]] && return 0
@@ -1826,7 +1927,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128; no stderr)"* ]] &&
     return 0
@@ -1905,7 +2006,7 @@ test_2273_approves_only_own_runs_on_the_merge_branch() {
   runs_json >"$dir/runs.1"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve" ]] && return 0
   printf '  approved: %s\n  out: %s\n' "${approved//$'\n'/ | }" "${out//$'\n'/ | }" >&2
   return 1
@@ -1919,7 +2020,7 @@ test_2273_approves_a_run_gated_after_the_first_hit() {
     >"$dir/runs.3"
   out=$(run_approve "$dir" "$SHA40")
   approved=$(sort "$dir/approved" 2>/dev/null | tr '\n' ' ')
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve repos/owner/repo/actions/runs/15/approve " ]] &&
     return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -1930,7 +2031,7 @@ test_2273_list_failure_is_a_sanitized_warning() {
   local dir out
   dir=$(make_approve_stubs)
   out=$(LIST_FAIL=1 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::"*"HTTP 401 Bad credentials"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1942,7 +2043,7 @@ test_2273_approve_failure_is_a_sanitized_warning() {
   dir=$(make_approve_stubs)
   runs_json >"$dir/runs.1"
   out=$(APPROVE_FAIL=1 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::failed to approve run 11"*"HTTP 403"* ]] && [[ "$out" != *"::stop-commands::"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -1956,7 +2057,7 @@ test_2273_list_is_filtered_and_paginated() {
   dir=$(make_approve_stubs)
   out=$(run_approve "$dir" "$SHA40")
   listed=$(head -1 "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$listed" == *"--paginate"* ]] && [[ "$listed" == *"head_sha=$SHA40"* ]] &&
     [[ "$listed" == *"status=action_required"* ]] && [[ "$listed" == *"branch=$MB"* ]] &&
     [[ "$listed" == *"per_page=100"* ]] && return 0
@@ -1971,7 +2072,7 @@ test_2273_failed_approval_is_retried() {
   runs_json >"$dir/runs.2"
   out=$(APPROVE_FAIL_ONCE=1 run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/11/approve" ]] && return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
   return 1
@@ -1983,7 +2084,7 @@ test_2273_one_failed_round_is_not_a_list_warning() {
   dir=$(make_approve_stubs)
   runs_json >"$dir/runs.1"
   out=$(LIST_FAIL_ROUND=6 run_approve "$dir" "$SHA40")
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" != *"could not list runs"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -2003,7 +2104,7 @@ test_2273_filter_skips_runs_with_missing_fields() {
 EOF
   out=$(run_approve "$dir" "$SHA40")
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$approved" == "repos/owner/repo/actions/runs/24/approve" ]] && [[ "$out" != *"::warning::"* ]] &&
     return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -2017,13 +2118,13 @@ test_2273_sha_shape_boundaries() {
     dir=$(make_approve_stubs)
     run_approve "$dir" "$sha" >/dev/null
     listed=$(cat "$dir/listed" 2>/dev/null)
-    trash "$dir" 2>/dev/null || true
+    discard "$dir"
     [[ -z "$listed" ]] || bad+=" [$sha]"
   done
   dir=$(make_approve_stubs)
   run_approve "$dir" "$SHA40" >/dev/null
   listed=$(cat "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -n "$listed" ]] || bad+=" [valid SHA made no call]"
   [[ -z "$bad" ]] && return 0
   echo "  wrong result for:$bad" >&2
@@ -2036,7 +2137,7 @@ test_2273_nothing_pending_never_approves() {
   out=$(run_approve "$dir" "$SHA40")
   local approved
   approved=$(cat "$dir/approved" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -z "$approved" ]] && [[ "$out" == *"No run for $SHA40 waited for approval"* ]] &&
     [[ "$out" != *"::warning::"* ]] && return 0
   printf '  approved: %s\n  out: %s\n' "$approved" "${out//$'\n'/ | }" >&2
@@ -2052,7 +2153,7 @@ test_2273_approve_failure_does_not_halt() {
 approve_pending_runs '$SHA40' '$MB'
 echo reached-end" 2>&1)
   local rc=$?
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ $rc -eq 0 ]] && [[ "$out" == *"reached-end"* ]] && return 0
   printf '  rc: %s\n  out: %s\n' "$rc" "${out//$'\n'/ | }" >&2
   return 1
@@ -2063,7 +2164,7 @@ test_2273_invalid_sha_makes_no_api_call() {
   dir=$(make_approve_stubs)
   out=$(run_approve "$dir" "")
   listed=$(cat "$dir/listed" 2>/dev/null)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ -z "$listed" ]] && [[ "$out" == *"::warning::"*"no valid commit SHA"* ]] && return 0
   printf '  listed: %s\n  out: %s\n' "$listed" "${out//$'\n'/ | }" >&2
   return 1
@@ -2164,7 +2265,7 @@ exit 0
 STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" RETRY_TARGET=release/4.x bash -c "$(up_to_date_skip_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   [[ "$out" == *"Retry reached its own target release/4.x"* ]] && [[ "$out" != *"INTO:main"* ]] &&
     return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2218,7 +2319,7 @@ test_2280_unreadable_target_ref_halts() {
   local dir out
   dir=$(target_check_stubs 128 1)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::error::cannot read origin/release/4.x"* ]] && [[ "$out" != *NEXT* ]] &&
     [[ "$out" == *"HALTED=target ref unreadable at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2229,7 +2330,7 @@ test_2280_ancestry_check_failure_halts() {
   local dir out
   dir=$(target_check_stubs 0 128)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::error::git merge-base --is-ancestor failed (exit 128)"* ]] && [[ "$out" != *NEXT* ]] &&
     [[ "$out" == *"HALTED=ancestry check failed at release/4.x"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2240,7 +2341,7 @@ test_2280_not_an_ancestor_still_merges() {
   local dir out
   dir=$(target_check_stubs 0 1)
   out=$(PATH="$dir:$PATH" bash -c "$(target_check_block)" 2>&1 || true)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *NEXT* ]] && [[ "$out" == *"HALTED="* ]] && [[ "$out" != *"::error::"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -2280,7 +2381,7 @@ exit 0
 STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" bash -c "$(up_to_date_skip_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"MERGE_FROM:origin/release/4.x DESC:release/4.x INTO:main"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
@@ -2332,7 +2433,7 @@ test_2271_merge_without_merge_head_names_git_reason() {
   )
   out=$(cd "$repo" && SOURCE_REF=source TARGET=release/4.x SOURCE_DESC=release/3.x \
     bash -c "$(trial_merge_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   [[ "$out" == *"::error::git merge of release/3.x into release/4.x failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
     [[ "$out" == *"HALTED=merge failed at release/4.x"* ]] &&
@@ -2358,7 +2459,7 @@ STUB
     SOURCE_DESC=release/3.x MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" ls_rc=0 \
     bash -c "$(existing_branch_update_block)
 echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"failed with no merge in progress: fatal: refusing to merge unrelated histories"* ]] &&
     [[ "$out" == *"HALTED=merge failed updating forward-merge/release/3.x-to-release/4.x"* ]] &&
@@ -2403,7 +2504,7 @@ run_stale_arm() {
     SOURCE_DESC=release/3.x MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" ls_rc=0 \
     bash -c "$(existing_branch_update_block)
 echo \"HALTED=\${HALTED:-}\"; echo \"HELD=\${HELD:-}\"" 2>&1 || true
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 }
 
 test_2272_orphan_branch_is_updated_and_gets_a_new_pr() {
@@ -2431,7 +2532,7 @@ test_2272_open_pr_is_updated_in_place() {
   out=$(GH_LOG="$log" run_stale_arm 1)
   local calls
   calls=$(cat "$log")
-  trash "$log" 2>/dev/null || true
+  discard "$log"
   [[ "$out" == *"PUSHED:"* ]] && [[ "$out" != *"GH_CALL:pr create"* ]] &&
     [[ "$out" == *"HELD=PR already open for release/4.x (branch updated with release/3.x)"* ]] &&
     [[ "$calls" == *"pr list --head forward-merge/release/3.x-to-release/4.x --state open"* ]] &&
@@ -2536,7 +2637,7 @@ STUB
   chmod +x "$stubs/git"
   out=$(PATH="$stubs:$PATH" MERGE_BRANCH="forward-merge/release/3.x-to-release/4.x" \
     TARGET=release/4.x bash -c "$(ls_remote_block)" 2>&1 || true)
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
 
   [[ "$out" == *"::error::ls-remote for forward-merge/release/3.x-to-release/4.x failed (exit 128): fatal: Authentication failed"* ]] &&
     [[ "$out" != *"::stop-commands::"* ]] &&
@@ -2695,7 +2796,7 @@ STUB
     MERGE_BRANCH="forward-merge/rel-to-target" ls_rc=0 \
     bash -c "$script" 2>&1)
   local rc=$?
-  trash "$git_stub" 2>/dev/null || rm -rf "$git_stub"
+  discard "$git_stub"
 
   if [[ $rc -ne 0 ]]; then
     echo "  block exited $rc, expected 0. Output:" >&2
@@ -2874,7 +2975,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ "$before" == "$after" ]] && [[ "$out" != *"Reset stale"* ]] &&
@@ -3007,6 +3108,20 @@ run_test "Issue #2166: a source pin newer than the target still bails" \
 
 run_test "Issue #2166: a failing lockfile tool bails and names the command" \
   test_2166_lockfile_tool_failure_bails_naming_command
+
+run_test "Issue #4660: a changed tool config stops the conflict path" \
+  test_4660_changed_tool_config_stops_the_conflict_path
+
+run_test "Issue #4660: the manifest script comes from the trusted ref" \
+  test_4660_manifest_script_comes_from_the_trusted_ref
+
+run_test "Issue #4785: a changed mutants.toml does not stop the conflict path" \
+  test_4785_mutants_config_does_not_stop_the_conflict_path
+
+run_test "Issue #4660: npm refuses a git dependency" test_4660_npm_refuses_a_git_dependency
+
+run_test "Issue #4660: a failed config compare names no difference" \
+  test_4660_failed_config_compare_names_no_difference
 
 run_test "Issue #2166: a target without the manifest script bails instead of running the source's copy" \
   test_2166_target_without_manifest_script_bails
@@ -3294,7 +3409,7 @@ test_2803_approve_reports_an_unparsable_run_list() {
   out=$(env -i PATH="$dir:$PATH" GITHUB_REPOSITORY=o/r bash -c "sleep() { :; }
 $(workflow_function approve_pending_runs)
 approve_pending_runs 0123456789abcdef0123456789abcdef01234567 forward-merge/x" 2>&1)
-  trash "$dir" 2>/dev/null || true
+  discard "$dir"
   [[ "$out" == *"::warning::could not list runs"* && "$out" != *"No run for"* ]] && return 0
   printf '  out: %s\n' "${out//$'\n'/ | }" >&2
   return 1
@@ -3314,7 +3429,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ -n "$before" && "$before" == "$after" ]] &&
@@ -3389,7 +3504,7 @@ exec "$(command -v git)" "\$@"
 STUB
   chmod +x "$stubs/git"
   out=$(RESET_CASE_PATH_PREFIX="$stubs" run_reset_case bot-conflict "[]")
-  trash "$stubs" 2>/dev/null || true
+  discard "$stubs"
   before=$(reset_case_sha "$out" BEFORE_SHA)
   after=$(reset_case_sha "$out" AFTER_SHA)
   [[ -n "$before" && "$before" == "$after" ]] &&
@@ -3468,7 +3583,7 @@ printf "regenerated\n" > website/docs/third-party-licenses.md')
     bash -c "$(resolve_block)" 2>&1 || true)
   lic=$(cd "$repo" && sed -n 1p THIRD-PARTY-LICENSES.md)
   site=$(cd "$repo" && sed -n 1p website/docs/third-party-licenses.md)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *RESOLVED* ]] && [[ "$lic" == regenerated ]] && [[ "$site" == regenerated ]]; then
     return 0
@@ -3488,7 +3603,7 @@ test_2972_attribution_regeneration_failure_bails() {
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"gen-attribution.sh failed"* ]]; then
     return 0
@@ -3508,7 +3623,7 @@ printf "target\n" > website/docs/third-party-licenses.md' 'printf "changed\n" > 
 
   out=$(cd "$repo" && SOURCE_REF=source TARGET=main SOURCE_DESC=release/4.x \
     bash -c "$(resolve_block)" 2>&1 || true)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
 
   if [[ "$out" == *BAILED* ]] && [[ "$out" == *"differs from the target's copy"* ]]; then
     return 0
@@ -3561,6 +3676,8 @@ refresh_run() {
     PATH="$repo/bin:$PATH" bash -c "set -euo pipefail
 $(workflow_function regenerate_attribution)
 $(workflow_function tool_config_matches)
+$(workflow_function update_cargo_lock)
+$(workflow_function update_npm_lock)
 $(workflow_function refresh_stale_lockfiles)
 if ! refresh_stale_lockfiles $before trusted; then exit 1; fi" 2>&1
   )
@@ -3577,7 +3694,7 @@ test_4602_stale_lockfile_is_regenerated() {
   local lock notices
   lock=$(git -C "$repo" show HEAD:Cargo.lock)
   notices=$(git -C "$repo" show HEAD:THIRD-PARTY-LICENSES.md)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == "chore(merge): refresh lockfiles after the merge" && "$lock" == fresh && "$notices" == new ]]
 }
 
@@ -3587,7 +3704,7 @@ test_4602_fresh_lockfile_adds_no_commit() {
   refresh_fixture "$repo"
   STALE=0 refresh_run "$repo" Cargo.toml >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3597,7 +3714,7 @@ test_4602_no_manifest_change_skips_the_check() {
   refresh_fixture "$repo"
   STALE=101 refresh_run "$repo" notes.md >/dev/null || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3622,7 +3739,7 @@ test_4602_generator_of_the_source_is_not_run() {
   fi
   local notices
   notices=$(cat "$repo/THIRD-PARTY-LICENSES.md")
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$notices" == old && "$out" == *"differs from the target's copy"* ]]
 }
 
@@ -3634,7 +3751,7 @@ test_4602_failed_update_makes_no_commit() {
     return 1
   fi
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change ]]
 }
 
@@ -3648,7 +3765,7 @@ test_4602_changed_cargo_config_skips_the_refresh() {
   git -C "$repo" commit -qm 'source adds a cargo config'
   out=$(STALE=101 refresh_run "$repo" Cargo.toml) || return 1
   subject=$(git -C "$repo" log -1 --format=%s)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$subject" == change && "$out" == *"no lockfile is refreshed"* ]]
 }
 
@@ -3669,7 +3786,7 @@ test_4602_npm_lock_is_refreshed() {
   npm_fixture "$repo" 'echo new >package-lock.json'
   refresh_run "$repo" website/package.json >/dev/null || return 1
   lock=$(git -C "$repo" show HEAD:website/package-lock.json)
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$lock" == new ]]
 }
 
@@ -3678,7 +3795,7 @@ test_4602_failed_npm_halts() {
   repo=$(mktemp -d "$HARNESS_SCRATCH/repo.XXXXXX")
   npm_fixture "$repo" 'exit 1'
   refresh_run "$repo" website/package.json >/dev/null || rc=$?
-  trash "$repo" 2>/dev/null || true
+  discard "$repo"
   [[ "$rc" -ne 0 ]]
 }
 

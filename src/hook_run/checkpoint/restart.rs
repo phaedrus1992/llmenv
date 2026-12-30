@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Checkpoint, MAX_ATTEMPTS, describe, save};
+use super::{Checkpoint, MAX_ATTEMPTS, describe, update};
 
 /// The jobs that could not be resumed, in two batches that each give one notice (#4197).
 pub(super) struct RestartFailures {
@@ -30,12 +30,9 @@ pub(super) fn restart(
     spawn: &mut impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
     failed: &mut RestartFailures,
 ) -> bool {
-    let mut bumped = checkpoint.clone();
-    bumped.attempts += 1;
-    bumped.started_at = now;
-    if !save_if_unfinished(path, &bumped, failed) {
+    let Some(bumped) = bump_if_unfinished(path, checkpoint, now, failed) else {
         return false;
-    }
+    };
     if let Err(e) = spawn(&bumped, path) {
         failed.not_started.add(
             format!(
@@ -50,12 +47,17 @@ pub(super) fn restart(
     true
 }
 
-/// Save `bumped` over the checkpoint at `path`, unless the job finished or is running. The job
+/// Count one more try on the checkpoint at `path` and restart its clock, unless the job finished or is running. The job
 /// holds its lock while it runs and removes its checkpoint before it lets go, so under the lock a
 /// missing file means the job finished since the pass listed it, and a save would write the
 /// finished job back for a later session to run again (#4232). A job that holds the lock is alive,
 /// so it is left alone. The lock is released before the job starts, because the job takes it.
-fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFailures) -> bool {
+fn bump_if_unfinished(
+    path: &Path,
+    listed: &Checkpoint,
+    now: u64,
+    failed: &mut RestartFailures,
+) -> Option<Checkpoint> {
     use crate::hook_run::job_lock;
     let not_resumed = |failed: &mut RestartFailures, what: &str, e: &anyhow::Error| {
         failed.not_saved.add(
@@ -66,22 +68,22 @@ fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFail
             path.display().to_string(),
         );
     };
-    let lock = match job_lock::of_checkpoint(path, bumped) {
+    let lock = match job_lock::of_checkpoint(path, listed) {
         Ok(lock) => lock,
         Err(e) => {
             not_resumed(failed, "its lock has no place", &e);
-            return false;
+            return None;
         }
     };
-    let held = match job_lock::take(&lock, bumped.kind) {
+    let held = match job_lock::take(&lock, listed.kind) {
         Ok(Some(held)) => held,
         Ok(None) => {
-            job_lock::note_busy(&lock, bumped.kind);
-            return false;
+            job_lock::note_busy(&lock, listed.kind);
+            return None;
         }
         Err(e) => {
             not_resumed(failed, "its lock cannot be taken", &e);
-            return false;
+            return None;
         }
     };
     match path.try_exists() {
@@ -93,7 +95,7 @@ fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFail
                 job_lock::remove_if_finished(path);
             }
             drop(held);
-            return false;
+            return None;
         }
         Err(e) => {
             not_resumed(
@@ -101,14 +103,21 @@ fn save_if_unfinished(path: &Path, bumped: &Checkpoint, failed: &mut RestartFail
                 "its checkpoint cannot be checked",
                 &anyhow::Error::from(e),
             );
-            return false;
+            return None;
         }
     }
-    let saved = save(path, bumped);
+    // The file can change between the listing and this lock, so the try is counted on the file
+    // as it is now.
+    let mut stored = None;
+    let saved = update(path, |current| {
+        current.attempts = current.attempts.saturating_add(1);
+        current.started_at = now;
+        stored = Some(current.clone());
+    });
     drop(held);
     if let Err(e) = saved {
         not_resumed(failed, "its checkpoint cannot be saved", &e);
-        return false;
+        return None;
     }
-    true
+    stored
 }

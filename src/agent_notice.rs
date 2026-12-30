@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 mod batch;
 mod spool;
+mod spool_check;
 pub(crate) use batch::Batch;
 pub(crate) use spool::start as start_spool;
 
@@ -96,7 +97,22 @@ impl NoticeList {
 }
 
 /// Notices raised in this process.
+#[cfg(not(test))]
 static NOTICES: Mutex<NoticeList> = Mutex::new(NoticeList::new());
+
+// Tests share one process under `cargo test`, so each test thread has a list of its own.
+#[cfg(test)]
+thread_local! {
+    static NOTICES: &'static Mutex<NoticeList> =
+        Box::leak(Box::new(Mutex::new(NoticeList::new())));
+}
+
+fn notices() -> &'static Mutex<NoticeList> {
+    #[cfg(not(test))]
+    return &NOTICES;
+    #[cfg(test)]
+    return NOTICES.with(|list| *list);
+}
 
 /// Add a notice for the agent. See `NoticeList::record`. A detached child that spools also writes
 /// the notice to the spool, so the next hook run carries it (#3398).
@@ -104,7 +120,7 @@ pub(crate) fn record(notice: impl Into<String>) -> bool {
     let notice = clean(&notice.into());
     // A repeat of a notice in this process is not written to the spool again, so it does not use
     // up the reads of the next hook run (#3507).
-    let fresh = NOTICES
+    let fresh = notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .record(notice.clone());
@@ -139,7 +155,7 @@ pub(crate) fn assert_noticed(parts: &[&str]) {
 /// Every notice of this process, one per line, or `None` when there is none. The list stays set,
 /// so every call returns the same notices.
 pub(crate) fn current() -> Option<String> {
-    NOTICES
+    notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .current()
@@ -147,9 +163,9 @@ pub(crate) fn current() -> Option<String> {
 
 /// [`current`] after the notices that detached children spooled under the state folder are read
 /// in, for the hook output (#3398). A state folder that cannot be found leaves the spool unread.
-pub(crate) fn current_with_children() -> Option<String> {
+pub(crate) fn current_with_children(session: Option<&str>) -> Option<String> {
     match crate::paths::state_dir() {
-        Ok(state_dir) => spool::collect(&state_dir),
+        Ok(state_dir) => spool::collect(&state_dir, session),
         Err(e) => no_state_folder("the notices of detached jobs are not read", &e),
     }
     current()
@@ -196,7 +212,11 @@ pub(crate) const DETACHED_JOB_NOTICE: &str = "llmenv: a detached job failed. Fix
 pub fn record_detached_job_failure(error: &anyhow::Error) {
     tracing::error!(error = %format!("{error:#}"), "a detached job failed");
     // A job that already noticed its own failure is not noticed twice.
-    if spool::active() && !JOB_NOTICED.load(std::sync::atomic::Ordering::SeqCst) {
+    // An open breaker is the outage that a hook already told (#4648).
+    let breaker_open = error
+        .chain()
+        .any(|cause| cause.is::<crate::hook_run::recall_breaker::Skipped>());
+    if spool::active() && !breaker_open && !JOB_NOTICED.load(std::sync::atomic::Ordering::SeqCst) {
         record(DETACHED_JOB_NOTICE);
     }
 }
@@ -219,7 +239,7 @@ pub(crate) fn mark_job_noticed() {
 /// Drop the notices that contain `text`, so a test sees only the notices of its own run.
 #[cfg(test)]
 pub(crate) fn forget_containing(text: &str) {
-    NOTICES
+    notices()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .notices

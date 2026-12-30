@@ -1,3 +1,4 @@
+use quarantine::quarantine_unparseable_settings;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -20,6 +21,7 @@ use hooks_sidecar::read_hooks_sidecar;
 use lsp_plugin::write_lsp_plugin;
 
 mod hook_purge;
+mod quarantine;
 pub(crate) use hook_events::lifecycle_hook_registrations;
 use hook_events::{ADAPTIVE_RECALL_HOOK_EVENTS, BASELINE_HOOK_EVENTS, SESSION_LOG_HOOK_EVENTS};
 mod hooks_sidecar;
@@ -36,6 +38,7 @@ mod guard_hooks;
 mod hook_events;
 mod hook_json;
 mod lsp_plugin;
+mod passthrough;
 mod settings_hooks;
 mod settings_managed;
 mod settings_permissions;
@@ -1145,6 +1148,8 @@ fn persist_settings(
         &manifest.capabilities,
     )?;
 
+    let native = passthrough::Passthrough::prepare(out, &settings_value);
+
     // #991: the hooks llmenv is rendering this round, captured before reconcile
     // consumes `settings_value`. Persisted to a sidecar so the *next* reconcile
     // can tell an llmenv-owned hook that was dropped from config (must be purged)
@@ -1175,10 +1180,12 @@ fn persist_settings(
         prev_owned_hooks.as_ref(),
         prev_plugin_paths.as_ref(),
     )?;
+    native.apply(&mut reconciled);
     env.apply(&mut reconciled);
     model_effort.apply(&mut reconciled)?;
     let json_str = serde_json::to_string_pretty(&reconciled)?;
 
+    native.persist_union(out);
     crate::paths::write_user_file_atomic(&settings_path, json_str.as_bytes()).with_context(
         || {
             format!(
@@ -1190,6 +1197,7 @@ fn persist_settings(
 
     model_effort.persist(out)?;
     env.persist(out);
+    native.persist(out);
 
     write_hooks_sidecar(&hooks_sidecar, rendered_hooks);
     write_plugin_paths_sidecar(&plugin_paths_sidecar, &rendered_plugin_paths);
@@ -1297,35 +1305,6 @@ fn dedup_hooks_doc(hooks: &mut serde_json::Value) {
     }
 }
 
-/// Move a `settings.json` that is not valid JSON aside, so the render that replaces it does not
-/// destroy the keys that Claude Code or a plugin wrote there. The file is renamed to
-/// `settings.json.corrupt`; a rename that fails stops the render rather than overwrite the file.
-fn quarantine_unparseable_settings(
-    path: &Path,
-    parse_error: &serde_json::Error,
-) -> anyhow::Result<()> {
-    // #2883: move the link target aside, not the link, so a dotfiles-managed link stays.
-    let path = crate::paths::resolve_user_link(path)?;
-    let path = path.as_path();
-    let mut backup = path.as_os_str().to_owned();
-    backup.push(".corrupt");
-    let backup = std::path::PathBuf::from(backup);
-    std::fs::rename(path, &backup).map_err(|e| {
-        anyhow::anyhow!(
-            "{} is not valid JSON ({parse_error}) and cannot be moved aside to {}: {e}. Fix or \
-             remove the file.",
-            path.display(),
-            backup.display()
-        )
-    })?;
-    eprintln!(
-        "warning: {} is not valid JSON ({parse_error}). It was moved to {} and replaced.",
-        path.display(),
-        backup.display()
-    );
-    Ok(())
-}
-
 /// Merge llmenv's freshly-rendered settings (`fresh`) onto whatever already
 /// exists at `path`, preserving foreign in-session state (#175, #196).
 ///
@@ -1372,7 +1351,7 @@ fn reconcile_settings(
         tracing::info!("removed stale advisorSize from settings.json; llmenv renders advisorModel");
     }
 
-    passthrough_native_keys(merged_obj, fresh_obj);
+    passthrough::write_through(merged_obj, fresh_obj);
 
     Ok(merged)
 }
@@ -1450,18 +1429,6 @@ fn merge_hooks_value(
     // merge_json only dedups byte-identical entries; the strip-then-dedup pass converges entries
     // that differ by null-vs-absent keys across render generations (#977).
     dedup_hooks_doc(existing);
-}
-
-/// Write through the keys that llmenv computed but does not model, such as a `native` fragment.
-fn passthrough_native_keys(
-    merged_obj: &mut serde_json::Map<String, serde_json::Value>,
-    fresh_obj: &serde_json::Map<String, serde_json::Value>,
-) {
-    for (key, val) in fresh_obj {
-        if !LLMENV_OWNED_SETTINGS_KEYS.contains(&key.as_str()) {
-            merged_obj.insert(key.clone(), val.clone());
-        }
-    }
 }
 
 /// Normalize a hook entry for equality comparison — a clone with null-valued
@@ -1850,6 +1817,7 @@ mod tests {
             source: source.into(),
             install_location: install.map(Into::into),
             head: None,
+            live_location: None,
         }
     }
 
@@ -3008,6 +2976,7 @@ mod tests {
                 collection: "context_mode (built-in)".into(),
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             }],
             ..Default::default()
         }
@@ -5691,6 +5660,7 @@ mod tests {
                     collection: "test".into(),
                     install_path,
                     git_commit_sha: None,
+                    pin: None,
                 })
                 .collect();
 
@@ -5733,6 +5703,7 @@ mod tests {
                 collection: "test".into(),
                 install_path: Some(install_dir.to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             }],
             ..Default::default()
         };
@@ -6439,6 +6410,7 @@ mod tests {
             collection: "test-collection".to_string(),
             install_path: Some(install_path.to_string()),
             git_commit_sha: Some("deadbeef".to_string()),
+            pin: None,
         }
     }
 
@@ -6718,9 +6690,11 @@ mod tests {
         "icm_memoir_add_concept",
         "icm_memoir_refine",
         "icm_memoir_link",
-        // DESTRUCTIVE (2)
+        // DESTRUCTIVE (4)
         "icm_memory_forget",
         "icm_memory_forget_topic",
+        "icm_memoir_unlink",
+        "icm_memoir_set_ontology",
     ];
 
     /// Snapshot of every tool exported by the context-mode plugin (without

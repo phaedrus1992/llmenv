@@ -4,12 +4,8 @@ use super::{CorruptJobs, FileFate};
 use crate::hook_run::checkpoint::{self, JobKind};
 use crate::session_log::queue::test_support::mode;
 
-fn no_counts(jobs: &CorruptJobs) -> bool {
-    jobs.files_removed == 0 && jobs.files_stuck == 0 && jobs.files_kept == 0
-}
-
 #[test]
-fn a_file_that_reads_now_is_left_alone_and_not_counted() {
+fn a_file_that_reads_now_stays_and_counts_as_kept() {
     let dir = tempfile::tempdir().unwrap();
     // The first read failed, and a writer replaced the file with a valid job after that.
     let job = checkpoint::begin(
@@ -21,10 +17,9 @@ fn a_file_that_reads_now_is_left_alone_and_not_counted() {
     .unwrap();
     let mut jobs = CorruptJobs::new();
 
-    assert_eq!(jobs.settle(&job), FileFate::Untouched);
+    assert_eq!(jobs.settle(&job), FileFate::Kept);
 
     assert!(job.exists(), "a file that reads now stays");
-    assert!(no_counts(&jobs));
 }
 
 #[test]
@@ -40,5 +35,31 @@ fn an_unreadable_file_of_another_kind_is_not_counted_as_kept() {
     mode(&job, 0o600);
     assert_eq!(fate, FileFate::Untouched);
     assert!(job.exists(), "a file of another kind stays");
-    assert!(no_counts(&jobs), "this drain does not own the file");
+}
+
+/// #4642: the file stays, and the drain still says that work is left.
+#[test]
+fn a_bad_file_with_the_record_prefix_and_another_key_counts_as_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = dir.path().join("session-log-record-a-b.json");
+    std::fs::write(&job, "not json").unwrap();
+    let mut jobs = CorruptJobs::new();
+
+    assert_eq!(jobs.settle(&job), FileFate::Kept);
+
+    assert!(job.exists());
+}
+
+/// The notice names the file, because a check of the folder permissions does not fix it.
+#[test]
+fn a_damaged_record_with_another_key_is_named_in_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = dir.path().join("session-log-record-c-d.json");
+    std::fs::write(&job, "not json").unwrap();
+
+    let mut jobs = CorruptJobs::new();
+    jobs.settle(&job);
+    drop(jobs);
+
+    crate::agent_notice::assert_noticed(&["session-log-record-c-d.json", "inspect the file"]);
 }

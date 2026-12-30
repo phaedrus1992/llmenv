@@ -13,7 +13,7 @@ use super::{
 /// Start the child for one stale checkpoint, with the inputs and the working directory of the
 /// first run. The memory backend and the project come from that directory, so a checkpoint whose
 /// directory is gone is not run: it would store into the project of the session that resumes it.
-pub(super) fn respawn_job(
+pub(crate) fn respawn_job(
     cp: &checkpoint::Checkpoint,
     path: &std::path::Path,
 ) -> anyhow::Result<()> {

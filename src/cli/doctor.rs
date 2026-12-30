@@ -826,7 +826,7 @@ pub(super) fn run_doctor(
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
-    let cm_enabled = config.context_mode_enabled();
+    let cm_enabled = super::root_features::context_mode_for_doctor(&config);
     eprintln!("{pass} Configuration loaded from {}", config_path.display());
 
     // Check that config parses
@@ -1210,9 +1210,9 @@ pub(super) fn run_doctor(
         let doctor_bundle_caps = {
             let refs = super::build_bundle_refs(&config_dir, &active, &doctor_firing);
             if refs.is_empty() {
-                crate::config::Capabilities::default()
+                config.top_capabilities()
             } else {
-                crate::merge::merge(&config.capabilities, &config.native, &refs)
+                crate::merge::merge(&config.top_capabilities(), &config.native, &refs)
                     .context("failed to merge bundle capabilities for orphan check")?
                     .capabilities
             }
@@ -1223,34 +1223,33 @@ pub(super) fn run_doctor(
         }
 
         let mut merged_host_for_doctor = doctor_bundle_caps.host.clone();
-        for (k, v) in &config.host {
+        for (k, v) in &config.top_capabilities().host {
             merged_host_for_doctor.insert(k.clone(), v.clone());
         }
 
-        // Check top-level memory entries
-        if let Some(features) = &config.features {
-            for mem in &features.memory {
-                let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
-                if !has_emitted_tag {
-                    eprintln!(
-                        "{warn} orphan memory (server_host '{}'): no scope emits its tags",
-                        mem.server_host
-                    );
-                    orphan_count += 1;
-                }
-                if !merged_host_for_doctor.contains_key(&mem.server_host) {
-                    eprintln!(
-                        "{warn} memory: server_host '{}' has no entry in the host: table",
-                        mem.server_host
-                    );
-                    orphan_count += 1;
-                }
+        // Check the memory entries of config.yaml
+        let own_memory = config.own_memory();
+        for mem in &own_memory {
+            let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
+            if !has_emitted_tag {
+                eprintln!(
+                    "{warn} orphan memory (server_host '{}'): no scope emits its tags",
+                    mem.server_host
+                );
+                orphan_count += 1;
+            }
+            if !merged_host_for_doctor.contains_key(&mem.server_host) {
+                eprintln!(
+                    "{warn} memory: server_host '{}' has no entry in the host: table",
+                    mem.server_host
+                );
+                orphan_count += 1;
             }
         }
 
         // Check bundle-contributed memory entries
         if let Some(features) = &doctor_bundle_caps.features {
-            for mem in &features.memory {
+            for mem in features.memory.iter().filter(|m| !own_memory.contains(m)) {
                 let has_emitted_tag = mem.when.iter().any(|t| emitted.contains(t));
                 if !has_emitted_tag {
                     eprintln!(
@@ -1296,7 +1295,7 @@ pub(super) fn run_doctor(
 
         // Plugin orphans
         {
-            use crate::config::split_plugin_ref;
+            use crate::config::parse_plugin_ref;
 
             let mut referenceable: HashSet<&str> = HashSet::new();
             for c in &config.plugin_collection {
@@ -1312,7 +1311,7 @@ pub(super) fn run_doctor(
                     referenceable.extend(
                         c.plugins
                             .iter()
-                            .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m)),
+                            .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace)),
                     );
                 }
             }
@@ -1407,12 +1406,7 @@ pub(super) fn run_doctor(
         }
     }
 
-    if let Some(check) = claude_config_dir::config_dir_version_check(
-        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
-        crate::adapter::claude_code::version::detected().as_deref(),
-    ) {
-        print_check(check, &pass, &warn, &super::doctor_info(use_color));
-    }
+    claude_config_dir::print_checks(&pass, &warn, &super::doctor_info(use_color));
 
     run_doctor_token_efficiency(
         use_color,

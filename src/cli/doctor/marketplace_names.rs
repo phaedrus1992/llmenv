@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::config::{Config, split_plugin_ref};
+use crate::config::{Config, parse_plugin_ref};
 use crate::plugins::cache;
 use crate::util::display_safe;
 
@@ -49,12 +49,11 @@ pub(super) fn referenced_marketplaces(config: &Config) -> HashSet<&str> {
         .plugin_collection
         .iter()
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| match split_plugin_ref(p) {
-            Some((marketplace, _)) => Some(marketplace),
-            None => {
+        .filter_map(|p| match parse_plugin_ref(p) {
+            Ok(entry) => Some(entry.marketplace),
+            Err(reason) => {
                 tracing::warn!(
-                    "plugin reference '{}' has no marketplace part, so it keeps no clone. Fix: \
-                     write it as <marketplace>:<plugin>.",
+                    "plugin reference '{}' keeps no clone: {reason}",
                     display_safe(p)
                 );
                 None

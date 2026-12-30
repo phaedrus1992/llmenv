@@ -92,13 +92,13 @@ A run ends when nothing is ready, when each server with waiting events failed or
 ### What goes away
 
 - `spawn_record` and the use of the hidden command `session-log-record`. The command stays for one release, because a process of the old version can still start it.
-- `session_log.transcript.queue` has no effect. The key stays valid, and `llmenv doctor` says that it can go.
+- `session_log.transcript.queue` has no effect. The key stays valid, and `llmenv doctor` says that it can go when it is `true`.
 - A session start no longer resumes `session-log-record` jobs one by one.
 
 ### Old jobs
 
-The new version writes no `session-log-record` job. The sender and `llmenv drain` first finish the jobs that the old version left, with the code of #4503 and its rules. When the transcript of an old job is gone from ICM, the job is dropped with the notice of today.
-The sender also removes each `session-log-record-*.lock` file whose job file is gone.
+The new version writes no `session-log-record` job. The sender and `llmenv drain` finish the jobs that the old version left, and then the queue, also when a job fails, with the code of #4503 and its rules. When the transcript of an old job is gone from ICM, the job is dropped with the notice of today.
+The age prune of a session start removes each `session-log-record-*.lock` file after 7 days.
 The links of the new version are in a new file, `transcript-links.json`, with the session and the server key as the key. When it has no link, the sender reads the old `transcript-sessions.json`, but never writes it, because the old version would call the new form corrupt.
 Old and new processes therefore do not damage the files of each other. When both run in one session during an upgrade, that session can get two transcripts. This is accepted.
 `llmenv drain` works on both, and its counts name both.
@@ -152,8 +152,8 @@ The hook only writes to the queue, so ICM cannot fail it.
 
 **Transcript start.** Today the hook starts the transcript in ICM at session start. When that call fails, no event of the session is recorded for 10 minutes. The sender does it instead:
 
-1. It looks up the link for the pair of engine session and server key. With no link, it writes the pending marker, starts the transcript, and saves the link. One session that uses two servers gets one transcript on each.
-2. The start runs under the write breaker, like a record. When it fails, the sender removes the pending marker, the events stay in the queue, and a later run tries again. The breaker limits how often that happens. #4469 therefore needs no back-off steps, and the failed marker goes away.
+1. It looks up the link for the pair of engine session and server key. With no link, it starts the transcript and saves the link. No marker is needed, because one sender runs at a time. One session that uses two servers gets one transcript on each.
+2. The start runs under the write breaker, like a record. When it fails, the events stay in the queue, and a later run tries again. The breaker limits how often that happens. #4469 therefore needs no back-off steps, and the failed marker goes away.
 3. When a start times out, ICM can still create the transcript. That leaves an empty one, which the cleanup job of the data cleanup design removes after 7 days.
 4. When ICM says that a transcript no longer exists, the sender removes the link and starts a new one for the same record.
 
@@ -179,7 +179,7 @@ After the outage, one notice says that the queue is empty again. `llmenv doctor`
 A background process gives its notices to the agent through the folder `notice_spool`. When that folder cannot be written, nobody hears about it.
 
 - Each hook that starts a background process first checks that it can create and remove a file in `notice_spool`. On a failure, the hook gives the notice itself, with the folder and the cause, one time for each session. The background process still starts.
-- `checked_checkpoint` also writes its message to the detached log file when no state folder exists. When the log file cannot be opened either, the process exits with an error code. The parent does not wait for it, so the check above is the real signal.
+- A process with no state folder writes no log, because the detached log file is in that folder. The parent hook has the same environment, and it tells the agent that the state folder is not usable.
 
 ## Part 5: a failed memory store of the agent (#2804)
 

@@ -19,9 +19,13 @@ fn corrupt_removed_notice(count: usize, example: &str) -> String {
     )
 }
 
+fn files_word(count: usize) -> &'static str {
+    if count == 1 { "file" } else { "files" }
+}
+
 /// The one notice for the queued job files that cannot be read and cannot be removed (#4226).
 fn corrupt_stuck_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
+    let files = files_word(count);
     format!(
         "llmenv: {count} queued session log job {files} cannot be read, and cannot be removed. \
          The first is {example}, and the llmenv log lists each one. Fix: run `llmenv doctor` to \
@@ -29,9 +33,20 @@ fn corrupt_stuck_notice(count: usize, example: &str) -> String {
     )
 }
 
+/// The one notice for the bad files with the record prefix that no drain sends or removes.
+fn foreign_notice(count: usize, example: &str) -> String {
+    let files = files_word(count);
+    format!(
+        "llmenv: {count} job {files} named like a session log record cannot be read, and no drain \
+         sends or removes them. The first is {example}, and the llmenv log lists each one. Fix: \
+         inspect the file, then remove it or run `llmenv drain` with the llmenv build that wrote \
+         it."
+    )
+}
+
 /// The one notice for the queued job files that cannot be read now and stay queued.
 fn kept_notice(count: usize, example: &str) -> String {
-    let files = if count == 1 { "file" } else { "files" };
+    let files = files_word(count);
     format!(
         "llmenv: {count} queued session log job {files} cannot be read now, so the {files} stay \
          queued. The first is {example}, and the llmenv log lists each one. Fix: run `llmenv \
@@ -45,12 +60,29 @@ pub(super) struct CorruptJobs {
     removed: crate::agent_notice::Batch,
     stuck: crate::agent_notice::Batch,
     kept: crate::agent_notice::Batch,
-    /// The job files that this pass removed.
-    pub(super) files_removed: usize,
-    /// The job files that this pass could not remove.
-    pub(super) files_stuck: usize,
-    /// The job files that this pass could not read and left in the queue.
-    pub(super) files_kept: usize,
+    foreign: crate::agent_notice::Batch,
+}
+
+/// How many job files that cannot be read had each outcome.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Tally {
+    /// The content is bad, and the file is removed.
+    pub(super) removed: usize,
+    /// The content is bad, and the file cannot be removed.
+    pub(super) stuck: usize,
+    /// The file cannot be read now, and stays queued.
+    pub(super) kept: usize,
+}
+
+impl Tally {
+    pub(super) fn add(&mut self, fate: FileFate) {
+        match fate {
+            FileFate::Removed => self.removed += 1,
+            FileFate::Stuck => self.stuck += 1,
+            FileFate::Kept => self.kept += 1,
+            FileFate::Untouched => {}
+        }
+    }
 }
 
 /// What `CorruptJobs::settle` did with a job file.
@@ -72,9 +104,7 @@ impl CorruptJobs {
             removed: crate::agent_notice::Batch::new(corrupt_removed_notice),
             stuck: crate::agent_notice::Batch::new(corrupt_stuck_notice),
             kept: crate::agent_notice::Batch::new(kept_notice),
-            files_removed: 0,
-            files_stuck: 0,
-            files_kept: 0,
+            foreign: crate::agent_notice::Batch::new(foreign_notice),
         }
     }
 
@@ -93,10 +123,22 @@ impl CorruptJobs {
                     error = %format!("{e:#}"),
                     "a job file of another kind cannot be read, and stays"
                 );
-                FileFate::Untouched
+                // A damaged record can carry such a name, so a drain must not call the queue
+                // empty.
+                if has_record_prefix(path) {
+                    let example = path.display().to_string();
+                    self.foreign.add(
+                        format!("the job file {example} cannot be read: {e:#}"),
+                        example,
+                    );
+                    FileFate::Kept
+                } else {
+                    FileFate::Untouched
+                }
             }
-            Err(e) if is_corrupt(&e) => {
-                // The counts and the notice of this value record whether the file is gone.
+            // A link to no file never reads, so it goes like a file with bad content.
+            Err(e) if is_corrupt(&e) || (path.is_symlink() && leads_nowhere(path)) => {
+                // The notice of this value says whether the file is gone.
                 if self.drop_file(path, &format!("{e:#}")) {
                     FileFate::Removed
                 } else {
@@ -104,7 +146,6 @@ impl CorruptJobs {
                 }
             }
             Err(e) => {
-                self.files_kept += 1;
                 tracing::error!(
                     file = %path.display(),
                     error = %format!("{e:#}"),
@@ -120,12 +161,12 @@ impl CorruptJobs {
             // The file reads now, so the next pass lists it as a job.
             Ok(_) => {
                 tracing::warn!(file = %path.display(), "a job file failed its first read and reads now, so it stays");
-                FileFate::Untouched
+                FileFate::Kept
             }
         }
     }
 
-    /// Remove a job file that cannot be read, and count it. Its record is lost. Returns whether the
+    /// Remove a job file that cannot be read. Its record is lost. Returns whether the
     /// file is gone.
     #[must_use]
     fn drop_file(&mut self, path: &Path, reason: &str) -> bool {
@@ -133,7 +174,6 @@ impl CorruptJobs {
         match checkpoint::complete(path) {
             Ok(()) => {
                 tracing::error!(file = %path.display(), reason, "a queued job file with bad content was removed");
-                self.files_removed += 1;
                 self.removed.add(
                     format!("removed the queued session log record {example}: {reason}"),
                     example,
@@ -147,7 +187,6 @@ impl CorruptJobs {
                     error = %format!("{e:#}"),
                     "a queued job file with bad content cannot be removed"
                 );
-                self.files_stuck += 1;
                 self.stuck.add(
                     format!(
                         "the queued session log record {example} cannot be read ({reason}) and \
@@ -159,6 +198,23 @@ impl CorruptJobs {
             }
         }
     }
+}
+
+/// True when the target of the link at `path` can never be read: it is absent, a part of its path
+/// is not a folder, or the links form a loop. Another stat error can pass, so the link stays.
+fn leads_nowhere(path: &Path) -> bool {
+    std::fs::metadata(path).is_err_and(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ) || e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    })
+}
+
+/// Whether the name starts like a record, whatever follows.
+fn has_record_prefix(path: &Path) -> bool {
+    let name = path.file_name().and_then(std::ffi::OsStr::to_str);
+    name.is_some_and(|name| name.starts_with(checkpoint::JobKind::SessionLogRecord.as_str()))
 }
 
 /// Whether a load error says that the content of the job file is bad: a size above the limit, text
@@ -179,16 +235,16 @@ pub(super) fn is_corrupt(error: &anyhow::Error) -> bool {
 /// version of llmenv, or a build next to the installed release, writes such a file into the shared
 /// checkpoint folder, and this drain must not remove it.
 pub(super) fn is_other_kind(path: &Path) -> bool {
-    let prefix = format!("{}-", checkpoint::JobKind::SessionLogRecord.as_str());
-    let Some(key) = path
+    let record = path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .and_then(|name| name.strip_suffix(".json"))
-        .and_then(|stem| stem.strip_prefix(&prefix))
-    else {
-        return true;
-    };
-    key.is_empty() || key.contains('-')
+        .and_then(checkpoint::JobKind::split_stem);
+    !matches!(
+        record,
+        Some((checkpoint::JobKind::SessionLogRecord, key))
+            if !key.is_empty() && !key.contains('-')
+    )
 }
 
 #[cfg(test)]

@@ -24,15 +24,6 @@ proptest! {
         let (dir, path) = write_bytes(&bytes);
         let _ = parse_plugin_hooks(&path, dir.path(), "plugin");
     }
-
-    /// Arbitrary bytes in an MCP config return Ok or Err, and never panic.
-    #[test]
-    fn parse_plugin_mcp_entries_never_panics_on_arbitrary_bytes(
-        bytes in proptest::collection::vec(any::<u8>(), 0..512),
-    ) {
-        let (_dir, path) = write_bytes(&bytes);
-        let _ = parse_plugin_mcp_entries(&path, "plugin");
-    }
 }
 
 /// #4228: a plugin hook `timeout` in seconds reaches the hook, so the engine does not use its

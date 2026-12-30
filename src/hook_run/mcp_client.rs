@@ -12,6 +12,7 @@ mod handshake;
 mod parse;
 mod request_headers;
 mod session_cache;
+mod tool_error;
 
 mod ssrf;
 
@@ -23,6 +24,7 @@ use parse::{extract_text, parse_rpc_body};
 pub(crate) use session_cache::SessionCache;
 pub(crate) use ssrf::{SsrfPolicy, resolve_with_timeout, validate_url_production};
 use ssrf::{redact_url, require_https_for_public};
+pub(crate) use tool_error::ToolError;
 
 use crate::hook_run::recall_deadline::Deadline;
 
@@ -83,6 +85,11 @@ fn emit_mcp_call_trace(tool: &str, elapsed: Duration, req_bytes: u64, resp_bytes
 }
 
 impl McpHttpClient {
+    /// The server URL.
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
     /// Build a client for `url` whose every request is bounded by `timeout`.
     ///
     /// # Errors
@@ -156,6 +163,16 @@ impl McpHttpClient {
     pub(crate) fn with_session_cache(mut self, cache: Option<SessionCache>) -> Self {
         self.session_cache = cache;
         self
+    }
+
+    /// A request to the server. A configured recall budget gives each request of a recall a longer
+    /// timeout, the handshake included (#4038).
+    fn post(&self) -> reqwest::RequestBuilder {
+        let builder = self.client.post(&self.url);
+        match self.recall_deadline.and_then(Deadline::call_timeout) {
+            Some(timeout) => builder.timeout(timeout),
+            None => builder,
+        }
     }
 
     /// The time budget of the recall calls, when one is attached.
@@ -345,9 +362,8 @@ impl McpHttpClient {
         // MCP reports a tool-level failure as a successful reply with `isError: true`. Treating
         // it as success would mark a failed store as stored in the idempotency set.
         if body["result"]["isError"].as_bool() == Some(true) {
-            return Err(CallToolError::Fatal(anyhow!(
-                "tool {name} reported an error: {text}"
-            )));
+            let name = name.to_string();
+            return Err(CallToolError::Fatal(ToolError { name, text }.into()));
         }
         Ok(text)
     }
@@ -364,8 +380,7 @@ impl McpHttpClient {
 
         let req = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
         let mut builder = self
-            .client
-            .post(&self.url)
+            .post()
             // MCP's Streamable HTTP transport requires the client to accept
             // both response shapes a server may reply with. Without this,
             // mcp-proxy (fronting icm serve) 406s every call, which the SSRF

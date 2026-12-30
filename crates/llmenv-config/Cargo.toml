@@ -15,6 +15,7 @@ anyhow = { workspace = true }
 ipnet = { workspace = true }
 llmenv-paths = { path = "../llmenv-paths", version = "3.15.0" }
 llmenv-util = { path = "../llmenv-util", version = "3.15.0" }
+semver = "=1.0.28"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }

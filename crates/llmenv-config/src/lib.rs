@@ -1,6 +1,7 @@
 mod advisor;
 mod effort;
 mod nested_keys;
+mod plugin_ref;
 mod schema;
 mod template;
 mod unknown_keys;
@@ -32,6 +33,7 @@ pub const CONTEXT_MODE_STATE_SUBDIR: &str = "context-mode";
 pub use advisor::validate_advisor;
 pub use effort::validate_effort;
 pub use nested_keys::{unknown_nested_key_message, unknown_nested_keys};
+pub use plugin_ref::{Pin, PluginRef, PluginRefError, parse_plugin_ref};
 pub use schema::{
     Bundle, Cache, Capabilities, CdGuard, CodebaseMemory, Config, ConsolidationBackend,
     ConsolidationConfig, ContentMatch, ContentScope, ContextMode, EnvVar, Features, FileSinkConfig,
@@ -40,30 +42,33 @@ pub use schema::{
     Marketplace, MarketplaceSource, McpPermissionAction, McpPermissions, McpServer, McpTransport,
     Memory, MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef, ModelSource,
     NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER, OutputStyle,
-    PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection, PruneAfter,
-    PruneAfterError, PruneAges, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
+    PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection,
+    PostMaterialize, PruneAfter, PruneAfterError, PruneAges, RECALL_BUDGET_SECS_RANGE,
+    RECALL_CACHE_MAX_AGE_HOURS_RANGE, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
     RepeatDetect, Scopes, SessionLog, SkillSource, SlippageControl, StateConfig, StateTool,
     StatuslineConfig, StatuslineStyle, TaskRetention, TaskTracker, Throttle, TranscriptSinkConfig,
     UpgradeConfig, UpgradeTrack, UserMatch, UserScope, WAKEUP_MAX_TOKENS_RANGE, WidgetConfig,
     classify_source, dedup_hooks, github_owner_repo, is_reserved_official_marketplace,
-    split_plugin_ref,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};
 pub use validate::{
-    ValidateError, validate_capabilities_env_key, validate_hooks, validate_permission_rule,
-    validate_permission_string,
+    ValidateError, validate_capabilities_env_key, validate_hooks, validate_native_model_settings,
+    validate_permission_rule, validate_permission_string,
 };
 
 use anyhow::Context;
 use std::path::Path;
 
 impl Config {
-    /// Returns `true` when `features.context_mode.enabled` is set.
+    /// Returns `true` when `context_mode.enabled` is set in `features:` or in
+    /// `capabilities.features:`. The root block wins.
     pub fn context_mode_enabled(&self) -> bool {
-        self.features
-            .as_ref()
-            .and_then(|f| f.context_mode.as_ref())
+        let tables = [self.features.as_ref(), self.capabilities.features.as_ref()];
+        tables
+            .into_iter()
+            .flatten()
+            .find_map(|f| f.context_mode.as_ref())
             .is_some_and(|c| c.enabled)
     }
 
@@ -95,11 +100,14 @@ impl Config {
         let s = read_config_text(path)?;
         let mut cfg: Self = serde_yaml::from_str(&s)
             .with_context(|| format!("failed to parse config file: {}", path.display()))?;
-        if let Some(features) = cfg.features.as_mut() {
-            for cm in &mut features.codebase_memory {
-                cm.expand_index_path()
-                    .with_context(|| format!("config file: {}", path.display()))?;
-            }
+        let tables = [cfg.features.as_mut(), cfg.capabilities.features.as_mut()];
+        for cm in tables
+            .into_iter()
+            .flatten()
+            .flat_map(|f| &mut f.codebase_memory)
+        {
+            cm.expand_index_path()
+                .with_context(|| format!("config file: {}", path.display()))?;
         }
         cfg.validate()
             .with_context(|| format!("config validation failed: {}", path.display()))?;
@@ -298,6 +306,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn load_expands_tilde_in_an_index_path_of_the_capabilities_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.yaml");
+        let yaml = "capabilities:\n  features:\n    codebase_memory:\n      - when: [proj]\n        \
+                    index_path: ~/cache/cbm\n";
+        std::fs::write(&p, yaml).unwrap();
+        let entry = Config::load(&p).unwrap().own_codebase_memory().remove(0);
+        assert!(!entry.index_path.unwrap().starts_with('~'));
+    }
+
     // macOS (APFS/HFS+) rejects invalid-UTF-8 filenames at the syscall level, so this
     // property is only observable on Linux, where filenames are arbitrary bytes.
     #[cfg(target_os = "linux")]
@@ -394,6 +413,16 @@ mod tests {
         assert_eq!(perms.read_only, Some(McpPermissionAction::Allow));
         assert_eq!(perms.mutation, Some(McpPermissionAction::Allow));
         assert_eq!(perms.destructive, Some(McpPermissionAction::Deny));
+    }
+
+    #[test]
+    fn context_mode_of_the_capabilities_table_is_enabled_unless_the_root_block_says_no() {
+        let on = "capabilities:\n  features:\n    context_mode:\n      enabled: true\n";
+        let config: Config = serde_yaml::from_str(on).unwrap();
+        assert!(config.context_mode_enabled());
+        let off = format!("features:\n  context_mode:\n    enabled: false\n{on}");
+        let config: Config = serde_yaml::from_str(&off).unwrap();
+        assert!(!config.context_mode_enabled());
     }
 
     use proptest::prelude::*;

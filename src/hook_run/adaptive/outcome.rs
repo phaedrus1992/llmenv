@@ -1,6 +1,5 @@
 //! What a set of recall calls returned, and how many failed (#2897).
 
-use crate::agent_notice;
 use crate::hook_run::action::{Recalled, Reply};
 use crate::hook_run::recall_breaker;
 use crate::hook_run::recall_deadline::Cut;
@@ -13,6 +12,12 @@ pub(super) struct Outcome {
     pub(super) failed: usize,
     /// A call was cut off by the time budget. The server did not fail, and the answer is unknown.
     pub(super) cut: bool,
+    /// The open breaker skipped a call, so its answer is unknown.
+    pub(super) skipped: bool,
+    /// The server was so slow that the second wave of recalls did not run.
+    pub(super) slow: bool,
+    /// The first error of a failed call.
+    pub(super) cause: Option<String>,
 }
 
 impl Outcome {
@@ -22,17 +27,17 @@ impl Outcome {
             return;
         };
         // A call the open breaker skipped never ran, so it is neither a success nor a failure.
-        // The breaker's own notice names the skip, in the process that opened it.
         if matches!(&result, Err(e) if e.is::<recall_breaker::Skipped>()) {
+            self.skipped = true;
             return;
         }
-        // A call that the time budget cut off is neither a success nor a failure of the server.
-        // One notice names the budget, and a repeat of the same notice is not recorded again.
+        // A call that the time budget cut off is neither a success nor a failure of the server,
+        // and the agent can do nothing about one slow turn (#4648).
         if let Err(e) = &result
             && let Some(cut) = e.downcast_ref::<Cut>()
         {
             self.cut = true;
-            agent_notice::record(cut.notice());
+            tracing::warn!("{}", cut.notice());
             return;
         }
         self.calls += 1;
@@ -41,10 +46,7 @@ impl Outcome {
             Err(e) => {
                 self.failed += 1;
                 tracing::error!("adaptive recall call failed, its records are skipped: {e:#}");
-                agent_notice::record(format!(
-                    "llmenv: a memory recall call failed, so its records were not sent: {e:#}. \
-                     Fix: run `llmenv doctor` to check the memory server."
-                ));
+                self.cause.get_or_insert_with(|| format!("{e:#}"));
             }
         }
     }
@@ -54,11 +56,14 @@ impl Outcome {
         self.calls += other.calls;
         self.failed += other.failed;
         self.cut |= other.cut;
+        self.skipped |= other.skipped;
+        self.slow |= other.slow;
+        self.cause = self.cause.take().or(other.cause);
     }
 
-    /// Every call answered: none failed and the budget cut none off.
+    /// Every call answered: none failed, and neither the budget nor the breaker stopped one.
     pub(super) fn complete(&self) -> bool {
-        self.failed == 0 && !self.cut
+        self.failed == 0 && !self.cut && !self.skipped
     }
 
     /// The records as text, one per line.
@@ -83,7 +88,7 @@ mod tests {
     #[test]
     fn a_cut_call_is_neither_a_failure_nor_a_record_and_the_set_is_not_complete() {
         let cut: anyhow::Result<Reply> =
-            Err(crate::hook_run::recall_deadline::Deadline::turn_start()
+            Err(crate::hook_run::recall_deadline::Deadline::turn_start(None)
                 .cut_error()
                 .into());
         let mut out = Outcome::default();
@@ -92,7 +97,8 @@ mod tests {
         assert!(out.records.is_empty() && out.cut && !out.complete());
         assert!(!out.all_failed());
         let text = crate::agent_notice::current().unwrap_or_default();
-        assert!(text.contains("turn start recall budget of 3 s"), "{text}");
+        // #4648: one slow turn is for the log only.
+        assert!(!text.contains("recall budget"), "{text}");
         assert!(Outcome::default().complete());
     }
 

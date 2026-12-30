@@ -194,6 +194,15 @@ fn a_bundle_that_does_not_load_fails_before_any_question() {
 }
 
 #[test]
+fn a_host_of_the_capabilities_table_is_refused_too() {
+    let config = "bundle:\n- name: base\n  when: [me]\ncapabilities:\n  host:\n    still:\n      \
+                  addr: 10.0.0.1\n";
+    let s = Setup::new(config, "host: {still: {addr: still.local}}");
+    let err = format!("{:#}", s.run(&mut Script::new(&[])).0.unwrap_err());
+    assert!(err.contains("already has"), "{err}");
+}
+
+#[test]
 fn a_host_that_exists_is_refused() {
     let config = "bundle:\n- name: base\n  when: [me]\nhost:\n  still:\n    addr: 10.0.0.1\n";
     let s = Setup::new(config, "host: {still: {addr: still.local}}");

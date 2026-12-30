@@ -60,7 +60,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::*;
 
 mod failure_and_subagent;
+mod outage;
 mod project_memories;
+mod saved_start;
 mod session_start;
 mod turn_start;
 
@@ -110,6 +112,9 @@ fn ctx<'a>(f: &'a Fixture, payload: &'a serde_json::Value) -> AdaptiveCtx<'a> {
         failure_recall: true,
         state_dir: f._dir.path(),
         wave2_cutoff: super::WAVE2_CUTOFF,
+        session_budget_secs: None,
+        cache_max_age_hours: None,
+        turn_budget_secs: None,
     }
 }
 
