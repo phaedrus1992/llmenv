@@ -206,6 +206,11 @@ fn temp_roots() -> Vec<PathBuf> {
              Fix: set HOME."
         ),
     }
+    // A shell of an engine has its own state folder, and the shared temp folder is outside it.
+    match crate::adapter::temp_dir::shared_dir() {
+        Ok(shared) => add(shared),
+        Err(e) => tracing::warn!("doctor: the shared temp folder is not checked: {e:#}"),
+    }
     roots
 }
 

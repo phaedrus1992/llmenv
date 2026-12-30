@@ -20,15 +20,18 @@ pub struct OpencodeAdapter;
 
 mod hook_bridge;
 mod hook_entries;
+mod materialize;
 mod models;
 mod permissions;
+mod plugin_mcp;
 mod plugin_parse;
+mod plugins;
 mod tiers;
 mod translate;
 use hook_bridge::SUPPORTED_HOOK_EVENTS;
-use models::{render_opencode_default_models, render_opencode_providers};
 #[cfg(test)]
 use translate::{OPENCODE_AGENT_KEYS, dropped_agent_keys, split_frontmatter};
+#[cfg(test)]
 use translate::{translate_agent_md, translate_command_md};
 
 const OPENCODE_JSON_FILE: &str = "opencode.json";
@@ -1142,12 +1145,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -1182,12 +1187,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -2753,12 +2760,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
         )
     }
@@ -2844,30 +2853,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_plugin_mcp_entries_reads_valid_mapping() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, r#"{"srv": {"type": "local", "command": ["x"]}}"#).unwrap();
-        let entries = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap();
-        assert!(entries.contains_key("srv"));
-    }
-
-    #[test]
-    fn parse_plugin_mcp_entries_rejects_non_mapping() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, "- not\n- a\n- mapping\n").unwrap();
-        let err = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap_err();
-        assert!(err.to_string().contains("must be a mapping"));
-    }
-
-    #[test]
     fn materialize_plugin_mcp_entries_written_and_deduped() {
         let out = tempfile::tempdir().unwrap();
         let plugin_dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            plugin_dir.path().join("LLM_PROVIDER_MCP_JSON"),
-            r#"{"shared": {"type": "local", "command": ["from-plugin"]}}"#,
+            plugin_dir.path().join(".mcp.json"),
+            r#"{"shared": {"command": "from-plugin"}, "extra": {"command": "from-plugin"}}"#,
         )
         .unwrap();
         let (plugins, marketplaces) = plugin_manifest(plugin_dir.path());
@@ -2892,11 +2883,14 @@ mod tests {
         OpencodeAdapter.materialize(&manifest, out.path()).unwrap();
         let raw = std::fs::read_to_string(out.path().join(OPENCODE_JSON_FILE)).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        // Plugin entry (last-write-wins) must have overridden the manifest MCP.
+        // The manifest server keeps its name, and the other plugin server is added.
+        assert_eq!(doc["mcp"]["shared"]["url"], "http://example.com");
         assert_eq!(
-            doc["mcp"]["shared"]["command"],
+            doc["mcp"]["extra"]["command"],
             serde_json::json!(["from-plugin"])
         );
+        let bridge = std::fs::read_to_string(out.path().join("plugin/llmenv-hooks.json"));
+        assert!(bridge.is_ok_and(|table| table.contains("extra")));
     }
 
     #[test]
@@ -2904,7 +2898,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let plugin_dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            plugin_dir.path().join("LLM_PROVIDER_MCP_JSON"),
+            plugin_dir.path().join(".mcp.json"),
             "- not\n- a\n- mapping\n",
         )
         .unwrap();
@@ -2941,6 +2935,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(bad_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
                 crate::plugins::resolve::ResolvedPlugin {
                     marketplace: "test".into(),
@@ -2948,6 +2943,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(good_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
             ],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
@@ -2955,6 +2951,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -3021,46 +3018,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_plugin_mcp_entries_missing_file_is_empty() {
-        // #915: a missing MCP file means the plugin ships no MCP config — empty,
-        // not an error (the caller no longer guards with exists()).
-        let tmp = tempfile::tempdir().unwrap();
-        let entries =
-            parse_plugin_mcp_entries(&tmp.path().join("does-not-exist"), "my-plugin").unwrap();
-        assert!(entries.is_empty());
-    }
-
-    // #915: a non-NotFound read error (EACCES) still errors, so it isn't
-    // silently dropped now that the exists() guard is gone.
-    #[cfg(unix)]
-    #[test]
-    fn parse_plugin_mcp_entries_unreadable_file_errors() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("d");
-        std::fs::create_dir(&dir).unwrap();
-        let mcp_path = dir.join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, "{}").unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let result = parse_plugin_mcp_entries(&mcp_path, "my-plugin");
-        let readable_anyway = std::fs::read_dir(&dir).is_ok();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        if readable_anyway {
-            return; // running as root / FS ignores perms — can't exercise EACCES
-        }
-        assert!(result.unwrap_err().to_string().contains("failed to read"));
-    }
-
-    #[test]
-    fn parse_plugin_mcp_entries_invalid_yaml_errors() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, ": invalid yaml :::").unwrap();
-        let err = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap_err();
-        assert!(err.to_string().contains("failed to parse"));
-    }
-
-    #[test]
     fn parse_plugin_hooks_missing_file_is_none() {
         // #915: a missing hooks manifest of this name yields Ok(None) — the
         // caller tries the next candidate name — not an error.
@@ -3097,6 +3054,7 @@ mod tests {
                 collection: String::new(),
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![],
             ..Default::default()
@@ -3118,12 +3076,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -3737,17 +3697,6 @@ mod tests {
             let _ = parse_plugin_hooks(&hooks_path, tmp.path(), "test-plugin");
         }
 
-        /// #1017: `parse_plugin_mcp_entries` deserializes a plugin-provided
-        /// `LLM_PROVIDER_MCP_JSON` file — genuinely untrusted input, unlike
-        /// the adapter's own `McpEntry` construction path — and must never
-        /// panic regardless of content.
-        #[test]
-        fn parse_plugin_mcp_entries_never_panics_on_arbitrary_content(content in ".{0,200}") {
-            let tmp = tempfile::tempdir().unwrap();
-            let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-            std::fs::write(&mcp_path, &content).unwrap();
-            let _ = parse_plugin_mcp_entries(&mcp_path, "test-plugin");
-        }
     }
 
     #[test]
@@ -4149,49 +4098,9 @@ mod tests {
 
     // -- property-based tests: plugin-supplied config parsing (#1282) --
     //
-    // The no-panic property over arbitrary content already exists above
-    // (`parse_plugin_hooks_never_panics_on_arbitrary_content` /
-    // `parse_plugin_mcp_entries_never_panics_on_arbitrary_content`, #1017).
-    // What's missing is a round-trip property for *valid* manifests — added
-    // below, reusing the shared `arb_yaml_value` generator (`skills.rs`)
-    // rather than hand-rolling a new arbitrary-JSON generator for this file.
-
-    use crate::adapter::skills::arb_yaml_value;
-
-    /// A top-level YAML mapping of `name -> arbitrary value`, matching the
-    /// shape `parse_plugin_mcp_entries` actually expects (a mapping of MCP
-    /// server name to its config).
-    fn arb_mcp_entries_mapping() -> impl Strategy<Value = serde_yaml::Mapping> {
-        proptest::collection::vec(("[a-z][a-z0-9_-]{0,10}", arb_yaml_value(2)), 0..4).prop_map(
-            |pairs| {
-                let mut m = serde_yaml::Mapping::new();
-                for (k, v) in pairs {
-                    m.insert(serde_yaml::Value::String(k), v);
-                }
-                m
-            },
-        )
-    }
+    // The round-trip property for a valid manifest. The no-panic property is above.
 
     proptest! {
-        /// A valid top-level mapping round-trips: every key survives, and
-        /// each value converts to the same JSON shape production already
-        /// asserts (`serde_json::to_value` over the YAML mapping).
-        #[test]
-        fn parse_plugin_mcp_entries_roundtrips_valid_mapping(mapping in arb_mcp_entries_mapping()) {
-            let tmp = tempfile::tempdir().unwrap();
-            let path = tmp.path().join("mcp.yaml");
-            let yaml_value = serde_yaml::Value::Mapping(mapping.clone());
-            std::fs::write(&path, serde_yaml::to_string(&yaml_value).unwrap()).unwrap();
-            let parsed = parse_plugin_mcp_entries(&path, "test-plugin").unwrap();
-            let expected = serde_json::to_value(&mapping)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone();
-            prop_assert_eq!(parsed, expected);
-        }
-
         /// A valid manifest with one event/group and 1..4 command hooks
         /// round-trips: every command hook is emitted in order, with its
         /// matcher preserved and `${CLAUDE_PLUGIN_ROOT}` resolved to the

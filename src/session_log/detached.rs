@@ -1,15 +1,7 @@
-//! Detaches the per-event ICM transcript `record` MCP call into a background
-//! child process so a hook invocation returns immediately instead of blocking
-//! on the network round trip. `spawn_record` is the parent-side launcher
-//! (called from `hook_run::emit_session_log`); `run_record` is the child
-//! entrypoint, wired to the hidden `llmenv session-log-record` command.
-//!
-//! `start_session` (which must return an id the caller persists) stays
-//! synchronous in the SessionStart hook — only the per-event records, which
-//! fire on every turn, are detached.
+//! The record job of one event, as an older llmenv started it. The hidden command
+//! `llmenv session-log-record` stays for one release, because such a process can still run.
 
 use anyhow::Context as _;
-use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -42,21 +34,6 @@ pub(crate) struct RecordPayload {
     request_id: String,
 }
 
-/// The id of one transcript record. `run_tag` is new for each event: two events with the same kind
-/// and text inside one second are two records, so the time alone cannot tell them apart. The id
-/// travels in the payload, so a re-spawn or a resume of the same event sends the same id.
-fn record_request_id(session_id: &str, ev: &SessionLogEvent, run_tag: &str) -> String {
-    let kind = format!("{:?}", ev.kind);
-    idempotency::request_id(&[
-        "session-log-record",
-        session_id,
-        &ev.ts,
-        &kind,
-        &ev.content,
-        run_tag,
-    ])
-}
-
 /// `ev` with the request id added to its `fields`, which become the record's `metadata`, so the id
 /// is visible in ICM. An event whose fields are not an object is returned unchanged.
 fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
@@ -69,16 +46,6 @@ fn with_request_id(ev: &SessionLogEvent, id: &str) -> SessionLogEvent {
     ev
 }
 
-/// The payload of one record job, with its request id. `run_tag` is new for each event, so a
-/// re-spawn or a resume of the same event sends the same id only when the payload is reused.
-pub(crate) fn payload_for(session_id: &str, ev: &SessionLogEvent) -> RecordPayload {
-    RecordPayload {
-        session_id: session_id.to_string(),
-        event: ev.clone(),
-        request_id: record_request_id(session_id, ev, &checkpoint::run_tag()),
-    }
-}
-
 /// The notice for a record that failed on the ICM call. It names the memory server, because this
 /// job writes to the transcript only and never to the file sink (#4216).
 const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written: the memory \
@@ -87,9 +54,9 @@ const RECORD_FAILED_NOTICE: &str = "llmenv: a session log record was not written
 
 /// The notice for a transcript that ICM no longer holds. Its links are removed, so the records stop
 /// until the next session start creates a new transcript (#4304).
-const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer exists, \
-     so its records stop. A new transcript starts at the next session start. Fix: none is needed. \
-     The cause is in the llmenv log.";
+const TRANSCRIPT_GONE_NOTICE: &str = "llmenv: the ICM transcript of this session no longer \
+     exists, so this record is not written. A new transcript starts at the next event. Fix: none \
+     is needed. The cause is in the llmenv log.";
 
 /// The cause of a record that failed because ICM no longer holds the transcript, after the links
 /// to it were removed. The record job reads it to choose the notice (#4304).
@@ -228,7 +195,7 @@ fn drain_command(exe: std::path::PathBuf) -> Command {
 }
 
 /// Start the detached drainer of the transcript queue. It records every pending job, paced, and
-/// exits when the queue is empty. The drainer keeps the queue's lock, so a second drainer exits at
+/// exits when nothing more can go out now. The drainer keeps the queue's lock, so a second drainer exits at
 /// once.
 ///
 /// # Errors
@@ -506,6 +473,3 @@ mod tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod outage_tests;
-#[cfg(test)]
-#[expect(clippy::expect_used, reason = "test code")]
-mod state_folder_tests;

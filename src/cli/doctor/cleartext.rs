@@ -91,8 +91,13 @@ fn collect_servers(
     );
     take(
         "configured",
-        crate::mcp::resolve::resolve_mcps(&config.mcp, &[], &config.host, &active.tags)
-            .map_err(anyhow::Error::from),
+        crate::mcp::resolve::resolve_mcps(
+            &config.mcp,
+            &[],
+            &config.top_capabilities().host,
+            &active.tags,
+        )
+        .map_err(anyhow::Error::from),
     );
     take(
         "bundle",

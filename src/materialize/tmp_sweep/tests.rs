@@ -483,3 +483,17 @@ fn a_dry_run_sweep_does_not_heal_and_a_real_sweep_does() {
         assert_eq!(mode, expected_mode, "dry_run={dry_run}: {mode:o}");
     }
 }
+
+/// #4668: a folder that cannot be read does not hide the stale entries of the next one.
+#[test]
+fn a_failed_folder_keeps_the_count_of_the_next_one() {
+    let bad = tempfile::tempdir().unwrap();
+    std::fs::write(bad.path().join("tmp"), "not a folder").unwrap();
+    let good = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(good.path().join("tmp/cargo-old")).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let dirs = [bad.path().join("tmp"), good.path().join("tmp")];
+    let rule = mtime_rule(Duration::from_millis(1));
+    let (summary, errors) = super::summary::stale_summary_of(&dirs, rule, || Ok(Vec::new()));
+    assert_eq!((summary.count, errors.len()), (1, 1), "{errors:?}");
+}

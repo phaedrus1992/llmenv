@@ -1,4 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+mod hash_parts;
+use hash_parts::{hash_native_capability_map, hash_post_materialize};
+
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -209,6 +212,7 @@ pub fn hash_manifest(m: &MergedManifest) -> anyhow::Result<String> {
     hash_native_capability_map(&mut h, &m.capabilities.native_plugins)?;
     hash_native_capability_map(&mut h, &m.capabilities.native_mcp)?;
     hash_native_capability_map(&mut h, &m.capabilities.native_model_providers)?;
+    hash_post_materialize(&mut h, &m.capabilities.post_materialize)?;
     Ok(hex::encode(h.finalize()))
 }
 
@@ -1417,6 +1421,7 @@ mod tests {
                         collection: "c".into(),
                         install_path: None,
                         git_commit_sha: None,
+                        pin: None,
                     }],
                     vec![],
                 );
@@ -1435,6 +1440,7 @@ mod tests {
                     source: "https://example.com/x.git".into(),
                     install_location: None,
                     head: Some(head.into()),
+                    live_location: None,
                 };
                 let ha = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h1)])).unwrap();
                 let hb = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h2)])).unwrap();

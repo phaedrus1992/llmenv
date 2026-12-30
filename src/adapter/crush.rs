@@ -1592,6 +1592,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         CrushAdapter.materialize(&manifest, tmp.path()).unwrap();
         assert!(
@@ -1622,6 +1623,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         manifest
             .capabilities
@@ -1669,6 +1671,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         manifest
             .capabilities
@@ -1710,6 +1713,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         CrushAdapter
             .materialize(&manifest, tmp.path())
@@ -1734,6 +1738,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         CrushAdapter
             .materialize(&manifest, tmp.path())
@@ -1767,6 +1772,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(bad_plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         manifest
             .plugins
@@ -1776,6 +1782,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(good_plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         CrushAdapter
             .materialize(&manifest, tmp.path())
@@ -2039,6 +2046,7 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_string_lossy().into_owned()),
                 git_commit_sha: None,
+                pin: None,
             });
         CrushAdapter.materialize(&manifest, tmp.path()).unwrap();
         let raw = std::fs::read_to_string(tmp.path().join(CRUSH_JSON_FILE)).unwrap();
@@ -2163,6 +2171,7 @@ mod tests {
                 // Use install_path=Some to test the join guard directly.
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             });
         // We expect either a "marketplace not found" or a traversal error,
         // but NOT a silent success that would escape the install dir.

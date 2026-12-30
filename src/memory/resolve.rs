@@ -125,6 +125,8 @@ pub(crate) fn default_memory_hook() -> MemoryHookSettings {
     }
 }
 
+type HostMap = std::collections::BTreeMap<String, crate::config::HostEntry>;
+
 /// The memory and host entries that apply to the active scopes. They come from the top-level
 /// config and the firing bundles, merged the way `build_manifest` merges them. The firing bundles
 /// and their refs stay here, so endpoint classification can explain a miss.
@@ -145,11 +147,7 @@ pub(crate) fn merged_memory<'a>(
     config_dir: &std::path::Path,
     active: &crate::scope::ActiveScopes,
 ) -> anyhow::Result<MergedMemory<'a>> {
-    let top_memory = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let top_memory = config.own_memory();
 
     // Collect bundle-contributed memory and host entries. Bundle selection goes
     // through `bundle_select::firing_bundles` — the same selector `build_manifest` uses —
@@ -171,7 +169,7 @@ pub(crate) fn merged_memory<'a>(
 
     // Merged host: bundle contributions first, top-level overwrites (same as build_manifest).
     let mut host = bundle_host;
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         host.insert(k.clone(), v.clone());
     }
 
@@ -181,6 +179,52 @@ pub(crate) fn merged_memory<'a>(
         memory,
         host,
     })
+}
+
+/// Each memory entry that an event can wait for, with the host map that resolves it: the
+/// entries that the hooks of this folder resolve, and then the entries of every bundle and of the
+/// top-level config, active or not.
+///
+/// Inactive bundles can disagree with each other, and a merge of them would refuse that. So each
+/// bundle file is read on its own, and a host can come from any of them. A part that cannot be
+/// read is logged and left out.
+pub(crate) fn every_memory_entry(
+    config: &crate::config::Config,
+    config_dir: &std::path::Path,
+    active: &crate::scope::ActiveScopes,
+) -> Vec<(crate::config::Memory, HostMap)> {
+    let mut entries = Vec::new();
+    match merged_memory(config, config_dir, active) {
+        Ok(merged) => {
+            let host = merged.host;
+            entries.extend(merged.memory.into_iter().map(|entry| (entry, host.clone())));
+        }
+        Err(e) => tracing::error!("cannot merge the memory of the active bundles: {e:#}"),
+    }
+    let all: Vec<&crate::config::Bundle> = config.bundle.iter().collect();
+    let parts: Vec<_> = crate::cli::build_bundle_refs(config_dir, active, &all)
+        .iter()
+        .filter_map(|b| match crate::merge::read_bundle_yaml(&b.path, &b.name) {
+            Ok(capabilities) => capabilities,
+            Err(e) => {
+                tracing::error!("cannot read the memory of bundle {}: {e:#}", b.name);
+                None
+            }
+        })
+        .collect();
+    let mut any_host: HostMap = parts.iter().flat_map(|c| c.host.clone()).collect();
+    let top_hosts = config.top_capabilities().host;
+    any_host.extend(top_hosts.clone());
+    for capabilities in &parts {
+        let mut host = any_host.clone();
+        host.extend(capabilities.host.clone());
+        host.extend(top_hosts.clone());
+        let memory = capabilities.features.iter().flat_map(|f| f.memory.clone());
+        entries.extend(memory.map(|entry| (entry, host.clone())));
+    }
+    let top = config.own_memory().into_iter();
+    entries.extend(top.map(|entry| (entry, any_host.clone())));
+    entries
 }
 
 /// Find the resolved memory backend's HTTP URL for the active tags, or the

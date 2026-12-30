@@ -10,8 +10,8 @@ use crate::session_log::detached::RecordPayload;
 use crate::session_log::event::{EventKind, EventScope, SessionLogEvent};
 
 use super::{
-    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with, enqueue_in,
-    pending::{event_millis, pending_records},
+    DRAIN_FAILED_NOTICE, DRAIN_LOCK, DRAIN_STATE_NOTICE, MAX_DRAIN_PER_RUN, drain_with,
+    pending::{event_millis, pending_counted},
     start_drainer_with,
 };
 
@@ -61,7 +61,7 @@ pub(super) fn queue_at_with_id(dir: &Path, ts: &str, request_id: &str) -> PathBu
 }
 
 /// Record every queued event and return their times, in the order recorded.
-fn drain_times(dir: &Path) -> (usize, Vec<String>) {
+pub(super) fn drain_times(dir: &Path) -> (usize, Vec<String>) {
     let mut times = Vec::new();
     let recorded = drain_with(
         dir,
@@ -95,7 +95,7 @@ fn a_drain_records_the_queue_in_event_order_and_removes_each_job() {
             "2026-12-04T04:00:02Z"
         ]
     );
-    assert!(pending_records(dir.path()).unwrap().is_empty());
+    assert!(pending_counted(dir.path()).unwrap().jobs.is_empty());
 }
 
 /// A drain that fails on the record call names the memory server. A drain that cannot read the
@@ -129,28 +129,6 @@ fn a_drain_failure_names_the_stage_that_failed() {
     assert_eq!(failure.notice, DRAIN_STATE_NOTICE);
     assert!(failure.notice.contains("check the llmenv installation"));
     assert!(!failure.notice.contains("session_log.file.path"));
-}
-
-#[test]
-fn an_unreadable_payload_is_dropped_and_later_events_still_record() {
-    let dir = tempfile::tempdir().unwrap();
-    let broken = checkpoint::begin(
-        Some(dir.path()),
-        JobKind::SessionLogRecord,
-        &json!({"not": "a record payload"}),
-        Some("session-1"),
-    )
-    .unwrap();
-    queue_at(dir.path(), "2026-12-04T04:00:01Z");
-
-    let (recorded, times) = drain_times(dir.path());
-
-    assert_eq!(recorded, 1);
-    assert_eq!(times, ["2026-12-04T04:00:01Z"]);
-    assert!(
-        !broken.exists(),
-        "an unreadable payload must not block the queue"
-    );
 }
 
 #[test]
@@ -206,7 +184,9 @@ fn a_queue_folder_that_cannot_be_read_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("checkpoints"), b"not a folder").unwrap();
 
-    let err = pending_records(dir.path()).unwrap_err();
+    let err = pending_counted(dir.path())
+        .map(|scan| scan.jobs)
+        .unwrap_err();
 
     assert!(
         err.to_string().contains("cannot read the transcript queue"),
@@ -230,7 +210,7 @@ fn one_drain_stops_at_the_cap_and_leaves_the_rest() {
     .unwrap();
 
     assert_eq!(recorded, 1);
-    assert_eq!(pending_records(dir.path()).unwrap().len(), 2);
+    assert_eq!(pending_counted(dir.path()).unwrap().jobs.len(), 2);
 }
 
 #[test]
@@ -252,38 +232,6 @@ fn a_free_lock_starts_one_drainer() {
 }
 
 #[test]
-fn a_queue_write_starts_one_drainer() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut starts = 0;
-
-    let queued = enqueue_in(
-        Some(dir.path()),
-        "session-1",
-        &event("2026-12-04T04:00:01Z"),
-        |_| {
-            starts += 1;
-            true
-        },
-    );
-
-    assert!(queued);
-    assert_eq!(starts, 1);
-    assert_eq!(pending_records(dir.path()).unwrap().len(), 1);
-}
-
-#[test]
-fn no_state_folder_means_the_per_event_child_runs() {
-    let mut starts = 0;
-    let queued = enqueue_in(None, "session-1", &event("2026-12-04T04:00:01Z"), |_| {
-        starts += 1;
-        true
-    });
-
-    assert!(!queued, "with no state folder there is no queue");
-    assert_eq!(starts, 0);
-}
-
-#[test]
 fn an_event_time_that_does_not_parse_sorts_last() {
     let dir = tempfile::tempdir().unwrap();
     let unreadable = checkpoint::begin(
@@ -299,7 +247,7 @@ fn an_event_time_that_does_not_parse_sorts_last() {
     .unwrap();
     queue_at(dir.path(), "2026-12-04T04:00:01Z");
 
-    let jobs = pending_records(dir.path()).unwrap();
+    let jobs = pending_counted(dir.path()).unwrap().jobs;
     let last = jobs.last().unwrap();
 
     assert_eq!(last.0, unreadable);
@@ -417,7 +365,7 @@ fn several_corrupt_job_files_give_one_notice_with_the_count() {
         )
         .unwrap();
     }
-    pending_records(dir.path()).unwrap();
+    pending_counted(dir.path()).unwrap();
     let notices = crate::agent_notice::current().unwrap_or_default();
     let ours: Vec<&str> = notices
         .lines()

@@ -356,3 +356,43 @@ fn a_finished_job_leaves_no_lock_file_from_the_resume() {
 }
 
 mod drain_and_age;
+mod restart;
+
+/// #4646: a drainer that cannot start is told, because the queued records then wait.
+#[test]
+fn a_drainer_that_cannot_start_raises_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = cp(JobKind::SessionLogRecord, 1);
+    job.started_at = 1000;
+    write(dir.path(), &job).unwrap();
+
+    resume_pending(dir.path(), 100_000, |_, _| anyhow::bail!("no process"));
+
+    crate::agent_notice::assert_noticed(&["the queue drainer did not start"]);
+}
+
+#[test]
+fn a_gone_directory_job_is_removed_when_no_process_can_hold_its_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = stale_in(dir.path(), Some("/nonexistent/gone"));
+    std::fs::create_dir(path.with_extension("lock")).unwrap();
+    resume_pending(dir.path(), 100_000, |_, _| Ok(()));
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_gone_directory_job_stays_when_its_lock_file_cannot_be_opened() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = stale_in(dir.path(), Some("/nonexistent/gone"));
+    let lock = path.with_extension("lock");
+    std::fs::write(&lock, "").unwrap();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root opens the file at mode 000, so the case cannot occur there.
+    if std::fs::File::open(&lock).is_ok() {
+        return;
+    }
+    resume_pending(dir.path(), 100_000, |_, _| Ok(()));
+    assert!(path.exists());
+}

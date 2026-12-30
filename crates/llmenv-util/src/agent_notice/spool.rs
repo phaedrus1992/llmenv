@@ -72,6 +72,7 @@ fn write_in(dir: &Path, notice: &str) -> std::io::Result<()> {
 /// itself, so a broken spool is not silent.
 pub fn collect(state_dir: &Path) {
     let dir = state_dir.join(DIR);
+    super::spool_check::report_unwritable(state_dir, &dir, session);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -184,7 +185,7 @@ mod tests {
     #[test]
     fn a_missing_spool_folder_is_no_notice() {
         let dir = tempfile::tempdir().unwrap();
-        collect(dir.path());
+        collect(dir.path(), None);
         assert!(
             !notices().contains(&dir.path().display().to_string()),
             "{}",
@@ -197,7 +198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let spool = dir.path().join(DIR);
         std::fs::create_dir_all(spool.join("broken-spool-entry.txt")).unwrap();
-        collect(dir.path());
+        collect(dir.path(), None);
         assert!(
             notices().contains("broken-spool-entry.txt"),
             "{}",
@@ -215,7 +216,7 @@ mod tests {
         std::fs::write(&target, "spool link test: secret text").unwrap();
         let link = spool.join("0-planted-link.txt");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        collect(dir.path());
+        collect(dir.path(), None);
         assert!(
             !notices().contains("spool link test: secret text"),
             "{}",
@@ -236,7 +237,7 @@ mod tests {
         for i in 0..MAX_READ + 3 {
             write_in(&spool, &format!("spool order test {i:03}")).unwrap();
         }
-        collect(dir.path());
+        collect(dir.path(), None);
         let text = notices();
         assert!(text.contains("spool order test 000"), "{text}");
         assert!(
@@ -248,7 +249,7 @@ mod tests {
             3,
             "the rest wait"
         );
-        collect(dir.path());
+        collect(dir.path(), None);
         assert!(notices().contains(&format!("spool order test {:03}", MAX_READ + 2)));
     }
 
@@ -279,7 +280,7 @@ mod tests {
             }
             let good_positions: Vec<usize> = (0..kinds.len()).filter(|&p| kinds[p]).collect();
 
-            collect(dir.path());
+            collect(dir.path(), None);
 
             let seen = notices();
             let read = good_positions.len().min(MAX_READ);
@@ -296,7 +297,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let marker = format!("spool round trip {}: {body}", dir.path().display());
             write_in(&dir.path().join(DIR), &marker).unwrap();
-            collect(dir.path());
+            collect(dir.path(), None);
             prop_assert!(notices().contains(marker.trim_end()), "{}", notices());
             prop_assert_eq!(std::fs::read_dir(dir.path().join(DIR)).unwrap().count(), 0);
         }

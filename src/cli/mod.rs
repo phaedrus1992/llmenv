@@ -17,7 +17,11 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod checkpoint_arg;
+mod consumed_tags;
+mod env_collect;
+mod root_features;
 use checkpoint_arg::{checked_checkpoint, read_job_payload};
+use env_collect::collect_env_vars;
 mod clean;
 mod config_keys;
 use config_keys::warn_unknown_config_keys;
@@ -357,9 +361,7 @@ enum Command {
     },
     /// Record one session-log event into an ICM transcript session.
     ///
-    /// Internal plumbing: this is the detached-child entrypoint
-    /// `session_log::detached::spawn_record` launches so a hook process can
-    /// return immediately instead of blocking on the transcript MCP call. Not
+    /// Internal plumbing: only a process of an llmenv older than 3.16.0 starts it. Not
     /// meant to be invoked directly. Reads the `{session_id, event}` JSON
     /// payload from stdin (the session id travels in the payload rather than
     /// as a CLI argument so it isn't visible in the process table).
@@ -2028,6 +2030,13 @@ fn materialize_from_manifest(
         previous_manifest,
         adapter_owned: &adapter_owned,
     })?;
+    let built = crate::post_materialize::Built {
+        adapter,
+        adapter_root: &adapter_root,
+        folder: &cache_path,
+        hash: &rendered.hash,
+    };
+    crate::post_materialize::run_after_build(&built, manifest, active)?;
 
     let env_vars = collect_env_vars(adapter, manifest, config, &adapter_root, &cache_path)?;
     Ok(Some((cache_path, env_vars)))
@@ -2080,11 +2089,9 @@ fn claude_state_env(
     adapter_root: &Path,
     state_dir: &Path,
     cache_path: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    let state_cfg = crate::materialize::state::effective_state_config(
-        &config.state,
-        config.context_mode_enabled(),
-    );
+    let state_cfg = crate::materialize::state::effective_state_config(&config.state, context_mode);
     crate::materialize::state::ensure_state_dirs(&state_cfg, state_dir)
         .context("creating durable state directories")?;
     inherit_claude_state(adapter_root, state_dir, cache_path);
@@ -2189,7 +2196,10 @@ fn booted_hash(
     cache_path: &Path,
 ) -> Option<String> {
     match previous {
-        Ok(manifest) => manifest.as_ref().map(|m| m.content_hash.clone()),
+        Ok(manifest) => manifest
+            .as_ref()
+            .map(|m| m.content_hash.clone())
+            .filter(|h| !h.is_empty()),
         Err(e) => {
             tracing::warn!(
                 "could not read cache manifest at {}: {e}",
@@ -2414,7 +2424,6 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     // Write llmenv-status.json (#836 Task 11) before the manifest is written so
     // the file exists on disk by the time write_cache_manifest's reconciliation
     // pass runs, and so it can be added to the owned set below.
-    let throttle_configs: &[crate::config::Throttle] = manifest.throttle.as_slice();
     let config_stale = Some(crate::materialize::ConfigStaleInputs {
         booted_hash: booted_hash.as_deref(),
         current_hash: rendered_hash,
@@ -2422,8 +2431,7 @@ fn write_post_materialize(params: PostMaterializeParams) -> anyhow::Result<()> {
     let status_data = crate::materialize::collect_status_data(
         config,
         active,
-        throttle_configs,
-        &manifest.capabilities.mcp,
+        manifest,
         config_stale,
         adapter_root,
         config.cache.hashing,
@@ -3122,7 +3130,7 @@ fn run_context(bundle_filter: Option<&str>, why: bool, use_color: bool) -> anyho
     print_bundles(&bundles_to_show, &firing_names, &active, why, use_color);
 
     let bundle_refs = build_bundle_refs(&config_dir, &active, &firing);
-    let manifest = crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)?;
+    let manifest = crate::merge::merge(&config.top_capabilities(), &config.native, &bundle_refs)?;
     print_manifest_hooks(&manifest);
     Ok(())
 }
@@ -3431,11 +3439,7 @@ fn export_local_memory_entry(
                  entries can start the local mcp-proxy: {e:#}. Fix or remove the failing \
                  bundle.yaml, then run `llmenv doctor`."
             );
-            config
-                .features
-                .as_ref()
-                .map(|f| f.memory.clone())
-                .unwrap_or_default()
+            config.own_memory()
         }
     };
     find_local_memory_entry(&memory, active).cloned()
@@ -3475,13 +3479,17 @@ fn run_plugin_sync() -> anyhow::Result<()> {
     let config = Config::load(&config_path)?;
     let cache_root = PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
 
-    if config.marketplace.is_empty() && !config.context_mode_enabled() {
+    let context_mode = root_features::context_mode_of_config(&config, &paths::config_dir()?)?;
+    if config.marketplace.is_empty() && !context_mode {
         eprintln!("No marketplaces configured.");
         return Ok(());
     }
 
-    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root)?;
-    check_selected_plugins(&cache_root, &sync, &resolved.plugins)
+    let (sync, resolved) = select_and_sync_plugins(&config, &cache_root, context_mode)?;
+    let pins = plugin_versions::sync_pins(&cache_root, &sync, &resolved);
+    let checked = check_selected_plugins(&cache_root, &sync, &resolved.plugins);
+    plugin_versions::report_versions(&cache_root, &sync, &resolved);
+    checked.and(pins)
 }
 
 /// Select the plugins with the same host tags and resolver as the render path, and sync their
@@ -3489,6 +3497,7 @@ fn run_plugin_sync() -> anyhow::Result<()> {
 fn select_and_sync_plugins(
     config: &Config,
     cache_root: &Path,
+    context_mode: bool,
 ) -> anyhow::Result<(MarketplaceSync, crate::plugins::resolve::ResolvedPlugins)> {
     let env = crate::scope::matcher::Env::detect_for_config(config)?;
     let active = crate::scope::evaluate(config, &env);
@@ -3965,14 +3974,14 @@ mod tests {
         assert_eq!(compress_agents_md(input), expected);
     }
 
-    fn bundle(name: &str, when: &[&str]) -> Bundle {
+    pub(super) fn bundle(name: &str, when: &[&str]) -> Bundle {
         Bundle {
             name: name.to_string(),
             when: when.iter().map(|s| s.to_string()).collect(),
         }
     }
 
-    fn active_scope(
+    pub(super) fn active_scope(
         kind: &'static str,
         tags: &[&str],
         enable_bundles: &[&str],
@@ -3991,7 +4000,7 @@ mod tests {
         }
     }
 
-    fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
+    pub(super) fn active(scopes: Vec<crate::scope::ActiveScope>) -> ActiveScopes {
         let tags = scopes.iter().flat_map(|s| s.tags.iter().cloned()).collect();
         ActiveScopes {
             scopes,
@@ -5008,6 +5017,15 @@ mod tests {
         let mem = export_local_memory_entry(&config, root.path(), &active_as_server())
             .expect("top-level entry still starts");
         assert_eq!(mem.port, 7878);
+    }
+
+    #[test]
+    fn export_uses_a_capabilities_memory_entry_when_a_bundle_cannot_be_read() {
+        let (root, mut config) = bundle_memory_server_fixture(Some("features: ["));
+        let yaml = "features:\n  memory:\n    - {server_host: srv, port: 7878, when: [mem]}\n";
+        config.capabilities = serde_yaml::from_str(yaml).unwrap();
+        let mem = export_local_memory_entry(&config, root.path(), &active_as_server());
+        assert_eq!(mem.map(|m| m.port), Some(7878));
     }
 
     #[test]

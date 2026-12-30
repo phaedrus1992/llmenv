@@ -38,7 +38,7 @@ pub(crate) fn shared_dir() -> anyhow::Result<PathBuf> {
 ///
 /// # Errors
 /// The state folder cannot be found.
-fn state_root() -> anyhow::Result<PathBuf> {
+pub(crate) fn state_root() -> anyhow::Result<PathBuf> {
     Ok(resolve_root()?.0)
 }
 
@@ -243,8 +243,7 @@ fn is_llmenv_temp(value: &Path, shared: &Path, cache_root: &Path) -> bool {
     let Ok(rest) = value.strip_prefix(cache_root) else {
         return false;
     };
-    rest.components().count() == 3
-        && rest.components().skip(1).collect::<PathBuf>() == Path::new("state/tmp")
+    rest.components().count() == 3 && rest.ends_with("state/tmp")
 }
 
 #[cfg(test)]

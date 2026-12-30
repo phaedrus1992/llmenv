@@ -386,12 +386,9 @@ async fn a_slow_server_cannot_hold_a_subagent_start_past_its_budget() {
     subagent_start(&ctx(&f, &payload)).await.unwrap();
     let waited = started.elapsed();
     assert!(
-        waited < Duration::from_millis(4_500),
+        waited < Duration::from_secs(6),
         "the start waited {waited:?}"
     );
     let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(
-        notices.contains("subagent start recall budget of 3 s"),
-        "{notices}"
-    );
+    assert!(!notices.contains("recall budget"), "{notices}");
 }

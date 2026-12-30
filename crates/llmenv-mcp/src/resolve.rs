@@ -315,6 +315,9 @@ fn resolve_memory(
         // hook_run's dispatch pipeline can pass it explicitly to icm_wake_up.
         memory_hook: Some(MemoryHookSettings {
             wakeup_max_tokens: mem.wakeup_max_tokens,
+            session_start_budget_secs: mem.session_start_budget_secs,
+            turn_start_budget_secs: mem.turn_start_budget_secs,
+            recall_cache_max_age_hours: mem.recall_cache_max_age_hours,
             adaptive_recall: mem.adaptive_recall,
             failure_recall: mem.failure_recall,
             default_type: mem.default_type,
@@ -652,6 +655,9 @@ mod tests {
             resolved[0].memory_hook,
             Some(MemoryHookSettings {
                 wakeup_max_tokens: Some(750),
+                session_start_budget_secs: None,
+                turn_start_budget_secs: None,
+                recall_cache_max_age_hours: None,
                 adaptive_recall: false,
                 failure_recall: false,
                 default_type: Some(llmenv_config::MemoryType::Semantic),

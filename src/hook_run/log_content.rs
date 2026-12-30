@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::event::HookEvent;
 use crate::session_log::event::EventKind;
 use crate::session_log::redact::{redact, redact_value};
+use crate::session_log::unseen;
 
 /// Maps a `HookEvent` to its session-log `(kind, role)`. `None` for
 /// the lifecycle/memory events (`SessionStart`/`TurnStart`/`SessionEnd`),
@@ -48,7 +49,10 @@ pub(super) fn event_content(
         ),
         HookEvent::PostToolUse => (
             payload["tool_name"].as_str().map(str::to_owned),
-            json_or_empty(&redact_value(&payload["tool_response"])),
+            json_or_empty(&redact_value(&unseen::strip(
+                payload["tool_name"].as_str().unwrap_or_default(),
+                &payload["tool_response"],
+            ))),
         ),
         HookEvent::Notification => (None, text_field(payload, "message")),
         HookEvent::Stop | HookEvent::SubagentStop => {

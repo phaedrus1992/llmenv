@@ -3,7 +3,9 @@ use std::time::{Duration, SystemTime};
 
 use super::cache_sweep::{sweep_cache, sweep_cache_root};
 use super::state_gate::state_may_have_stale_entries;
-use super::{Cutoff, GcOutput, Retention, sweep_cbm_indexes, sweep_state, sweep_state_tmp};
+use super::{
+    Cutoff, GcOutput, Retention, sweep_cbm_indexes, sweep_state, sweep_state_tmp, sweep_tmp_folders,
+};
 use crate::config::Config;
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -238,4 +240,23 @@ fn the_cache_sweep_reports_an_unreadable_cache_and_does_not_panic() {
         failures, 1,
         "an unreadable cache must count as a failed sweep"
     );
+}
+
+/// #4668: a temp folder that cannot be swept does not stop the sweep of the next one.
+#[test]
+fn a_failed_temp_folder_does_not_stop_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("not-a-folder");
+    std::fs::write(&bad, "x").unwrap();
+    let good = dir.path().join("good");
+    let stale = good.join("cargo-old");
+    std::fs::create_dir_all(&stale).unwrap();
+    let cutoff = Cutoff {
+        retention: std::time::Duration::from_secs(3600),
+        now: std::time::SystemTime::now() + std::time::Duration::from_secs(172_800),
+        source: crate::materialize::cache::AgeSource::MtimeOnly,
+    };
+    let failures = sweep_tmp_folders(dir.path(), &[bad, good], cutoff, Ok(&[]), OUT);
+    assert_eq!(failures, 1);
+    assert!(!stale.exists());
 }

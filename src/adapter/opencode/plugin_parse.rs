@@ -1,9 +1,8 @@
-//! Parses a plugin hooks manifest and its MCP entries into llmenv types.
+//! Parses a plugin hooks manifest into llmenv types.
 
 use std::path::Path;
 
 use super::PluginHooksManifest;
-use crate::adapter::yaml_value_kind_name;
 
 #[cfg(test)]
 mod tests;
@@ -92,52 +91,4 @@ fn plugin_hook_timeout(
         );
     }
     seconds
-}
-
-/// Read and parse a plugin's `LLM_PROVIDER_MCP_JSON` file into MCP server
-/// entries keyed by server name.
-///
-/// Isolated into its own fallible function so one plugin's malformed or
-/// unreadable MCP config only drops that plugin's MCP servers (with a
-/// warning) rather than aborting `materialize` for every other plugin.
-pub(super) fn parse_plugin_mcp_entries(
-    mcp_json_path: &Path,
-    plugin_name: &str,
-) -> anyhow::Result<serde_json::Map<String, serde_json::Value>> {
-    // #915: a missing file means the plugin ships no MCP config — nothing to
-    // translate. Other read errors (e.g. permission denied) propagate rather
-    // than being masked by a caller `exists()` guard.
-    let content = match llmenv_paths::read_text_bounded(
-        mcp_json_path,
-        crate::paths::bounded::MAX_ASSET_BYTES,
-    ) {
-        Ok(Some(c)) => c,
-        Ok(None) => return Ok(serde_json::Map::new()),
-        Err(e) => {
-            return Err(anyhow::anyhow!(
-                "plugin '{plugin_name}': failed to read {mcp_json_path:?}: {e}"
-            ));
-        }
-    };
-    let yaml_value: serde_yaml::Value = serde_yaml::from_str(&content).map_err(|e| {
-        anyhow::anyhow!("plugin '{plugin_name}': failed to parse LLM_PROVIDER_MCP_JSON: {e}")
-    })?;
-    let obj = yaml_value.as_mapping().ok_or_else(|| {
-        anyhow::anyhow!(
-            "plugin '{plugin_name}': LLM_PROVIDER_MCP_JSON must be a mapping of server name to \
-             config, got {}",
-            yaml_value_kind_name(&yaml_value)
-        )
-    })?;
-    // Unreachable in practice: a serde_yaml::Mapping always serializes to a
-    // serde_json::Value::Object (a YAML mapping with a non-string/complex key
-    // fails the `to_value` call above instead, since JSON object keys must be
-    // strings). Kept as an explicit error rather than `.unwrap()` so a future
-    // serde_json behavior change degrades to a message, not a panic.
-    let json_value: serde_json::Value = serde_json::to_value(obj)?;
-    json_value.as_object().cloned().ok_or_else(|| {
-        anyhow::anyhow!(
-            "plugin '{plugin_name}': LLM_PROVIDER_MCP_JSON mapping did not convert to a JSON object"
-        )
-    })
 }

@@ -36,6 +36,7 @@ fn plugin(marketplace: &str, name: &str, collection: &str) -> ResolvedPlugin {
         collection: collection.into(),
         install_path: None,
         git_commit_sha: None,
+        pin: None,
     }
 }
 
@@ -45,6 +46,7 @@ fn marketplace(name: &str, location: &str, head: Option<&str>) -> ResolvedMarket
         source: format!("https://github.com/example/{name}"),
         install_location: Some(location.into()),
         head: head.map(Into::into),
+        live_location: None,
     }
 }
 
@@ -118,6 +120,7 @@ fn unsynced_marketplace_is_skipped() {
         source: "https://example.com/ghost".into(),
         install_location: None,
         head: None,
+        live_location: None,
     }];
     let tmp = tempdir().expect("tempdir");
 

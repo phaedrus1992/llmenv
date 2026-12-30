@@ -150,10 +150,9 @@ fn create_under_lock(
         Ok(session) => session,
         Err(msg) => return msg,
     };
-    match task::add_task(
+    match task::add_step(
         state_dir,
         subject,
-        task::ParentSpec::Detached,
         task::SessionChoice::Checked {
             session: &session,
             owner,
@@ -170,6 +169,13 @@ fn create_under_lock(
                 slug = t.slug,
                 session = t.session.as_deref().unwrap_or("<session-id>")
             );
+            if let Some(parent) = t.parent() {
+                msg.push_str(&format!(
+                    " It is a sub-task of '{parent}', which is in progress. For a task of its \
+                     own, run `llmenv task edit {} --no-parent`.",
+                    t.slug
+                ));
+            }
             // Keep the task even if the note write fails, but surface the loss —
             // reporting unqualified success while the description silently
             // vanished would violate the "never swallow silent" rule.

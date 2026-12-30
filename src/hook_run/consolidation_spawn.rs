@@ -75,3 +75,11 @@ pub(super) fn post_session_consolidation_in(
         }
     }
 }
+
+/// True for the event that ends a session and so starts consolidation.
+/// Claude Code's `SessionEnd` arrives as `session_end`, and no adapter emits
+/// `post_session`, so consolidation keyed on `PostSession` alone never ran
+/// (#2355). One event per session end means one child per session end.
+pub(super) fn starts_consolidation(event: HookEvent) -> bool {
+    matches!(event, HookEvent::SessionEnd | HookEvent::PostSession)
+}

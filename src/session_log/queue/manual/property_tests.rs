@@ -5,10 +5,11 @@ use crate::hook_run::checkpoint::{self, JobKind, MAX_ATTEMPTS};
 use crate::hook_run::job_lock;
 use crate::session_log::Failure;
 
+use super::super::corrupt::Tally;
 use super::super::drain_reporting;
 use super::super::pending::pending_counted;
 use super::super::tests::failed;
-use super::leftover::{Files, leftover};
+use super::leftover::leftover;
 use super::tests::{drain_all_ok, mode, queue_many, queued};
 
 /// How a queued job meets the drain.
@@ -180,11 +181,11 @@ proptest::proptest! {
         };
 
         let left = scan.jobs.len();
-        let lost = done.unreadable + scan.removed;
+        let lost = done.unreadable.removed + scan.files.removed;
         let foreign = fates.iter().filter(|f| matches!(f, Fate::Foreign)).count();
         proptest::prop_assert_eq!(
             fates.len(),
-            done.recorded + done.removed + lost + left + foreign + scan.kept + scan.stuck
+            done.recorded + done.removed + lost + left + foreign + scan.files.kept + scan.files.stuck
         );
         // Every record that the server accepted counts as recorded, or as stuck when its file stays.
         proptest::prop_assert_eq!(accepted, done.recorded + done.stuck);
@@ -192,15 +193,15 @@ proptest::proptest! {
         // A drain that ends with no failure has an error exactly when a job file or a lost record
         // is left.
         if completed {
-            let files = Files { lost, stuck: scan.stuck, kept: scan.kept };
+            let files = Tally { removed: lost, stuck: scan.files.stuck, kept: scan.files.kept };
             let work_left =
-                left > 0 || lost > 0 || scan.stuck > 0 || scan.kept > 0 || done.removed > 0;
+                left > 0 || lost > 0 || scan.files.stuck > 0 || scan.files.kept > 0 || done.removed > 0;
             let error = leftover(&done, files, left);
             proptest::prop_assert_eq!(error.is_some(), work_left);
             let text = error.map(|e| format!("{e:#}")).unwrap_or_default();
             // Each count that is not 0 is named in the error.
             proptest::prop_assert_eq!(text.contains("lost"), lost > 0, "{}", text);
-            proptest::prop_assert_eq!(text.contains("cannot be read"), scan.kept > 0, "{}", text);
+            proptest::prop_assert_eq!(text.contains("cannot be read"), scan.files.kept > 0, "{}", text);
             let unremovable = super::leftover::unremovable(&done, files);
             proptest::prop_assert_eq!(text.contains("cannot be removed"), unremovable > 0, "{}", text);
             proptest::prop_assert_eq!(
@@ -222,8 +223,8 @@ proptest::proptest! {
             proptest::prop_assert_eq!(done.held, count(|f| matches!(f, Fate::Held)));
             proptest::prop_assert_eq!(lost, count(|f| matches!(f, Fate::Corrupt)));
             proptest::prop_assert_eq!(left, count(|f| matches!(f, Fate::Held)));
-            proptest::prop_assert_eq!(scan.kept, count(|f| matches!(f, Fate::Kept)));
-            proptest::prop_assert_eq!(scan.stuck, 0);
+            proptest::prop_assert_eq!(scan.files.kept, count(|f| matches!(f, Fate::Kept)));
+            proptest::prop_assert_eq!(scan.files.stuck, 0);
         }
     }
 

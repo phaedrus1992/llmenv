@@ -172,18 +172,14 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
     let firing: Vec<&Bundle> = super::firing_bundles(&config.bundle, &active, None);
     let bundle_refs = super::build_bundle_refs(config_dir, &active, &firing);
     let bundle_caps = if !bundle_refs.is_empty() {
-        crate::merge::merge(&config.capabilities, &config.native, &bundle_refs)
+        crate::merge::merge(&config.top_capabilities(), &config.native, &bundle_refs)
             .context("merging bundles for mcp-ls")?
             .capabilities
     } else {
-        crate::config::Capabilities::default()
+        config.top_capabilities()
     };
 
-    let top_memory_ls = config
-        .features
-        .as_ref()
-        .map(|f| f.memory.as_slice())
-        .unwrap_or_default();
+    let top_memory_ls = config.own_memory();
     let bundle_memory_ls = bundle_caps
         .features
         .as_ref()
@@ -196,15 +192,11 @@ fn run_mcp_ls(use_color: bool) -> anyhow::Result<()> {
         .collect();
     crate::util::dedup(&mut all_memory_ls);
     let mut all_host_ls = bundle_caps.host.clone();
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         all_host_ls.insert(k.clone(), v.clone());
     }
 
-    let top_codebase_memory_ls = config
-        .features
-        .as_ref()
-        .map(|f| f.codebase_memory.as_slice())
-        .unwrap_or_default();
+    let top_codebase_memory_ls = config.own_codebase_memory();
     let bundle_codebase_memory_ls = bundle_caps
         .features
         .as_ref()
@@ -335,7 +327,7 @@ fn print_detail_rows(rows: &[(String, bool, bool, String)], use_color: bool) {
 }
 
 fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -349,14 +341,14 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
         .iter()
         .filter(|c| c.when.iter().any(|t| active.tags.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
     let referenceable: std::collections::HashSet<&str> = config
         .plugin_collection
         .iter()
         .filter(|c| c.when.iter().any(|t| emitted.contains(t)))
         .flat_map(|c| c.plugins.iter())
-        .filter_map(|p| split_plugin_ref(p).map(|(m, _)| m))
+        .filter_map(|p| parse_plugin_ref(p).ok().map(|r| r.marketplace))
         .collect();
 
     let mut rows: Vec<(String, bool, bool, String)> = config
@@ -378,7 +370,7 @@ fn run_marketplace_ls(use_color: bool) -> anyhow::Result<()> {
 }
 
 fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
-    use crate::config::split_plugin_ref;
+    use crate::config::parse_plugin_ref;
 
     let config_path = paths::config_path()?;
     let config = Config::load(&config_path)?;
@@ -387,13 +379,16 @@ fn run_plugin_ls(use_color: bool) -> anyhow::Result<()> {
     let mut emitted = super::all_emitted_tags(&config);
     emitted.extend(active.tags.iter().cloned());
 
+    let cache_root = std::path::PathBuf::from(paths::expand_tilde(&config.cache.cache_dir)?);
     let mut rows: Vec<(String, bool, bool, String)> = Vec::new();
     for collection in &config.plugin_collection {
         let is_active = collection.when.iter().any(|t| active.tags.contains(t));
         let is_orphan = !collection.when.iter().any(|t| emitted.contains(t));
         for plugin in &collection.plugins {
-            let display = split_plugin_ref(plugin)
-                .map_or_else(|| plugin.clone(), |(m, p)| format!("{p}@{m}"));
+            let display = parse_plugin_ref(plugin).map_or_else(
+                |_| plugin.clone(),
+                |entry| super::plugin_versions::row_name(&config, &cache_root, &entry),
+            );
             rows.push((display, is_active, is_orphan, collection.name.clone()));
         }
     }

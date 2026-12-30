@@ -5,10 +5,11 @@ use std::path::Path;
 use crate::hook_run::checkpoint::JobKind;
 use crate::hook_run::job_lock;
 
+use super::super::corrupt::Tally;
 use super::super::corrupt::{CorruptJobs, is_corrupt};
 use super::super::tests::queue_at_with_id;
 use super::super::{Drained, drain_reporting};
-use super::leftover::{Files, leftover};
+use super::leftover::leftover;
 use super::tests::{mode, queue_many, text, with_report};
 use super::{conclude, run_on_demand_with};
 
@@ -185,9 +186,9 @@ fn a_failed_count_after_a_drain_reports_the_unremovable_files_of_the_first_read(
             report,
             Ok(Drained::default()),
             Err(anyhow::anyhow!("no folder")),
-            Files {
+            Tally {
                 stuck: 1,
-                ..Files::default()
+                ..Tally::default()
             },
         );
     });
@@ -205,7 +206,7 @@ fn message(error: Option<anyhow::Error>) -> String {
 
 #[test]
 fn a_drain_with_nothing_left_has_no_error() {
-    assert!(leftover(&Drained::default(), Files::default(), 0).is_none());
+    assert!(leftover(&Drained::default(), Tally::default(), 0).is_none());
 }
 
 #[test]
@@ -215,7 +216,7 @@ fn records_removed_with_no_write_are_an_error() {
         removed: 2,
         ..Drained::default()
     };
-    let text = message(leftover(&done, Files::default(), 0));
+    let text = message(leftover(&done, Tally::default(), 0));
     assert!(
         text.contains("2 records are removed with no write"),
         "{text}"
@@ -229,7 +230,7 @@ fn records_that_stay_queued_are_an_error() {
         held: 2,
         ..Drained::default()
     };
-    let text = message(leftover(&done, Files::default(), 2));
+    let text = message(leftover(&done, Tally::default(), 2));
     assert!(text.contains("2 records stay queued"), "{text}");
     assert!(text.contains("Fix:"), "{text}");
 }
@@ -238,9 +239,9 @@ fn records_that_stay_queued_are_an_error() {
 fn lost_records_are_an_error() {
     let text = message(leftover(
         &Drained::default(),
-        Files {
-            lost: 3,
-            ..Files::default()
+        Tally {
+            removed: 3,
+            ..Tally::default()
         },
         0,
     ));
@@ -257,9 +258,9 @@ fn job_files_that_cannot_be_removed_are_an_error() {
     // One stuck job file after a record, one after a removal, and one that cannot be read.
     let text = message(leftover(
         &done,
-        Files {
+        Tally {
             stuck: 1,
-            ..Files::default()
+            ..Tally::default()
         },
         2,
     ));
@@ -293,16 +294,9 @@ fn a_job_file_that_another_process_removed_is_not_counted_as_unreadable() {
     let dir = tempfile::tempdir().unwrap();
     let mut corrupt = CorruptJobs::new();
 
-    corrupt.settle(&dir.path().join("gone.json"));
+    let fate = corrupt.settle(&dir.path().join("gone.json"));
 
-    assert_eq!(
-        (
-            corrupt.files_removed,
-            corrupt.files_stuck,
-            corrupt.files_kept
-        ),
-        (0, 0, 0)
-    );
+    assert_eq!(fate, super::super::corrupt::FileFate::Untouched);
 }
 
 #[test]

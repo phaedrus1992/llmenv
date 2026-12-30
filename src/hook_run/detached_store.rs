@@ -4,7 +4,7 @@
 //! `hook_run/mod.rs` is the parent-side launcher; `run_icm_store` is the child
 //! entrypoint, wired to the hidden `llmenv icm-store` command.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::hook_run::checkpoint;
@@ -16,6 +16,67 @@ use llmenv_mcp::mcp_client::McpHttpClient;
 /// call, since they are not arguments of `icm_memory_store`.
 pub(crate) const REQUEST_ID_FIELD: &str = "llmenv_request_id";
 pub(crate) const REQUEST_KEY_FIELD: &str = "llmenv_request_key";
+
+/// A job with this field holds the arguments of a call that the agent made, and they go to ICM
+/// with no change (#2804).
+const RAW_ARGS_FIELD: &str = "llmenv_raw_args";
+
+/// Texts that the engine gives when a call did not reach the server. A call that ICM refused
+/// has another text, and only the agent can correct it.
+const UNREACHABLE: [&str; 14] = [
+    "is not connected",
+    "Unable to connect",
+    "The operation timed out",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "EHOSTUNREACH",
+    "ENETUNREACH",
+    "ENOTFOUND",
+    "-32000: Connection closed",
+    "-32001: Request timed out",
+    "Not connected",
+    "fetch failed",
+    "socket connection was closed",
+];
+
+/// Save an `icm_memory_store` call of the agent that did not reach the server, so that a later
+/// job stores it. `payload` is the input of the `PostToolUseFailure` hook.
+/// The state folder is asked for only when there is a call to save.
+pub(in crate::hook_run) fn save_failed_store(
+    payload: &serde_json::Value,
+    state_dir: impl FnOnce() -> Option<PathBuf>,
+) {
+    let tool = payload["tool_name"].as_str().unwrap_or_default();
+    let error = payload["error"].as_str().unwrap_or_default();
+    let args = &payload["tool_input"];
+    // The job goes to the memory server of llmenv, so a call to another server is not saved.
+    if tool != format!("mcp__{MEMORY_MCP_NAME}__icm_memory_store")
+        || !args.is_object()
+        || !UNREACHABLE.iter().any(|text| error.contains(text))
+    {
+        return;
+    }
+    let inputs = serde_json::json!({ RAW_ARGS_FIELD: args });
+    let mut job = checkpoint::Checkpoint::new(
+        checkpoint::JobKind::IcmStore,
+        inputs,
+        payload["session_id"].as_str(),
+    );
+    // No run happened yet, so the job keeps each of its tries.
+    job.attempts = 0;
+    let written = state_dir().map(|dir| checkpoint::write(&dir, &job));
+    crate::agent_notice::record(match written {
+        Some(Ok(Some(_))) => {
+            "llmenv saved this memory and stores it when the memory server answers. Do not \
+             store it again."
+        }
+        other => {
+            tracing::error!("a failed memory store is not saved: {other:?}");
+            "llmenv could not save this memory. Store it again when the memory server answers."
+        }
+    });
+}
 
 /// Per-call network timeout for the detached child's ICM memory store call.
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -131,6 +192,10 @@ async fn store_once(
     state_dir: Option<&Path>,
     mut args: serde_json::Value,
 ) -> anyhow::Result<()> {
+    if let Some(raw) = args.get_mut(RAW_ARGS_FIELD).map(serde_json::Value::take) {
+        write::guard_in(state_dir, client.call_tool("icm_memory_store", raw)).await?;
+        return Ok(());
+    }
     let mut take = |field: &str| {
         args.as_object_mut()
             .and_then(|o| o.remove(field))

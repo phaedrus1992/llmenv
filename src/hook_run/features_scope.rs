@@ -21,7 +21,7 @@ const TOP_LEVEL_PRECEDENCE: u8 = u8::MAX;
 /// bundle file and runs no scope detection.
 pub(crate) fn resolve(config: Config, config_path: &Path) -> Config {
     if config.bundle.is_empty() {
-        return config;
+        return with_own_features(config);
     }
     let Some(config_dir) = config_path.parent() else {
         let err = anyhow::anyhow!(
@@ -45,6 +45,14 @@ pub(crate) fn resolve(config: Config, config_path: &Path) -> Config {
     };
     let active = crate::scope::evaluate(&config, &env);
     resolve_with(config, config_dir, &active)
+}
+
+/// Fill the root features from `capabilities.features`, which no merge reads without a bundle.
+fn with_own_features(mut config: Config) -> Config {
+    if let Some(own) = hook_features(&config.capabilities) {
+        overlay(config.features.get_or_insert_default(), own);
+    }
+    config
 }
 
 /// Record the notice for `err`. The hook output carries it to the agent (see `agent_notice`).
@@ -387,5 +395,15 @@ mod tests {
             notice.contains("bundles"),
             "must say which features are off: {notice}"
         );
+    }
+
+    #[test]
+    fn a_feature_of_the_capabilities_table_applies_with_no_bundle() {
+        let config = Config {
+            capabilities: serde_yaml::from_str(&format!("features:\n{}", tracker(true))).unwrap(),
+            ..Config::default()
+        };
+        let out = resolve(config, Path::new("/nowhere/config.yaml"));
+        assert_eq!(tracker_enabled(&out), Some(true));
     }
 }

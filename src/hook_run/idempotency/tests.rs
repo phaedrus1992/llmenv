@@ -1,8 +1,9 @@
 use super::*;
+use crate::hook_run::session_state::lock_state_file;
 use proptest::prelude::*;
 
 #[test]
-fn a_busy_seen_set_lock_is_an_agent_notice_and_the_call_runs_again() {
+fn a_busy_seen_set_lock_gives_no_notice_and_the_call_runs_again() {
     let dir = tempfile::TempDir::new().unwrap();
     let store = dir.path().join("idempotency");
     let _held = lock_state_file(&store, &state_key("req"), "test holder").unwrap();
@@ -10,7 +11,7 @@ fn a_busy_seen_set_lock_is_an_agent_notice_and_the_call_runs_again() {
     // A busy lock reads as "not seen", so the guarded call runs again.
     assert!(!guard.already_done());
     let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(notices.contains(LABEL), "{notices}");
+    assert!(!notices.contains(LABEL), "{notices}");
 }
 
 #[test]
@@ -218,4 +219,17 @@ proptest! {
         std::fs::write(store.path("c"), &saved[..len]).unwrap();
         prop_assert_eq!(store.read("c"), Some(VecDeque::new()));
     }
+}
+
+#[test]
+fn a_lock_that_is_released_within_the_wait_is_taken() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let store = SeenStore::new(dir.path());
+    let held = lock_state_file(&store.dir, "req", "test holder").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(10));
+        drop(held);
+    });
+    assert!(store.lock("req").is_some());
+    release.join().unwrap();
 }

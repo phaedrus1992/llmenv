@@ -31,8 +31,7 @@ impl McpHttpClient {
             }
         });
         let resp = self
-            .client
-            .post(&self.url)
+            .post()
             .header(
                 reqwest::header::ACCEPT,
                 "application/json, text/event-stream",
@@ -88,8 +87,7 @@ impl McpHttpClient {
             let ack_req = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
             let ack_req_bytes = ack_req.to_string().len() as u64;
             let ack = self
-                .client
-                .post(&self.url)
+                .post()
                 .header(
                     reqwest::header::ACCEPT,
                     "application/json, text/event-stream",

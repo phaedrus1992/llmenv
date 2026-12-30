@@ -51,6 +51,7 @@ pub(super) const BUNDLE_YAML_KNOWN_KEYS: &[&str] = &[
     // exercising the documented claim.
     "model_providers",
     "default_models",
+    "post_materialize",
 ];
 
 /// Read an optional `bundle.yaml` capability fragment from a bundle directory.
@@ -101,6 +102,16 @@ pub(crate) fn read_bundle_yaml(
     for hook in &mut caps.hooks {
         hook.bundle_origin = Some(bundle_root.to_path_buf());
     }
+    for entry in &mut caps.post_materialize {
+        anyhow::ensure!(
+            entry.when.is_empty(),
+            "bundle '{name}': post_materialize '{}' has `when`. A bundle already has its tags, so \
+             remove `when`.",
+            entry.name
+        );
+        entry.bundle_origin = Some(bundle_root.to_path_buf());
+    }
+    crate::post_materialize::validate(&format!("bundle '{name}'"), &caps.post_materialize)?;
 
     let context = format!("bundle '{name}'");
     for key in caps.env.keys() {
@@ -109,6 +120,7 @@ pub(crate) fn read_bundle_yaml(
     llmenv_config::validate_effort(&context, &caps)?;
     // A bundle hook never reaches `Config::validate`, which reads config.yaml only (#3101).
     llmenv_config::validate_hooks(&caps.hooks).map_err(|e| anyhow::anyhow!("{context}: {e}"))?;
+    llmenv_config::validate_native_model_settings(&context, &caps.native)?;
     llmenv_config::validate_advisor(&context, &caps)?;
     let permission_rules = caps
         .permissions
@@ -154,6 +166,24 @@ pub(crate) fn read_bundle_yaml(
                     mem.server_host,
                     crate::config::WAKEUP_MAX_TOKENS_RANGE.start(),
                     crate::config::WAKEUP_MAX_TOKENS_RANGE.end()
+                );
+            }
+            for (key, value) in mem.recall_budgets() {
+                if !crate::config::RECALL_BUDGET_SECS_RANGE.contains(&value) {
+                    anyhow::bail!(
+                        "{context}: features.memory entry for '{}': {key} ({value}) must be \
+                         between 1 and 20 seconds",
+                        mem.server_host
+                    );
+                }
+            }
+            if let Some(hours) = mem.recall_cache_max_age_hours
+                && !crate::config::RECALL_CACHE_MAX_AGE_HOURS_RANGE.contains(&hours)
+            {
+                anyhow::bail!(
+                    "{context}: features.memory entry for '{}': recall_cache_max_age_hours \
+                     ({hours}) must be between 0 and 168 hours",
+                    mem.server_host
                 );
             }
             if let Some(after) = &mem.prune_after {

@@ -164,6 +164,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// The slug of the task that this one is a part of.
+    pub(crate) fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
     /// Whether the task is finished for the work in hand: `done`, or abandoned.
     #[must_use]
     fn is_settled(&self) -> bool {
@@ -472,6 +477,21 @@ pub fn add_task(
     add_task_with(state_dir, &new, parent, session, project)
 }
 
+/// Adds a task for a step that comes up during work (#2902).
+pub(crate) fn add_step(
+    state_dir: &Path,
+    title: &str,
+    session: SessionChoice<'_>,
+    project: &str,
+) -> anyhow::Result<Task> {
+    let new = NewTask {
+        title,
+        placement: Placement::Step,
+        ..NewTask::default()
+    };
+    add_task_with(state_dir, &new, ParentSpec::Detached, session, project)
+}
+
 /// What a new task starts with.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NewTask<'a> {
@@ -668,6 +688,7 @@ pub fn delete_task<'a>(
         let task = load_task(state_dir, &slug)?;
         std::fs::remove_file(task_path(state_dir, &slug))?;
         StrictTasks::record_write();
+        edit::release_children(state_dir, &slug);
         Ok(task)
     })
 }

@@ -442,3 +442,16 @@ fn a_signed_commit_works_after_a_config_edit_and_a_clean() {
         ],
     );
 }
+
+/// #4685: `export` unsets the project of an earlier folder, so the shell hook stops exporting.
+#[test]
+fn export_unsets_the_project_that_the_shell_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = [
+        ("LLMENV_PROJECT_ROOT", "/somewhere/else"),
+        ("LLMENV_ACTIVE_PROJECT", "old"),
+    ];
+    let out = llmenv(dir.path(), &["export"], &left);
+    assert!(out.contains("unset LLMENV_PROJECT_ROOT"), "{out}");
+    assert!(out.contains("unset LLMENV_ACTIVE_PROJECT"), "{out}");
+}

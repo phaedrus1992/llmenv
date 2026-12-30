@@ -119,16 +119,10 @@ impl SessionLogEvent {
             .unwrap_or_else(|e| fallback_line(&self.ts, &e))
     }
 
-    /// Cap `content` to `max` bytes (on a char boundary), returning self.
+    /// Cap `content` to `max` bytes (on a char boundary), returning self. JSON stays valid.
     #[must_use]
     pub(crate) fn truncated(mut self, max: usize) -> Self {
-        if self.content.len() > max {
-            let mut end = max;
-            while !self.content.is_char_boundary(end) {
-                end -= 1;
-            }
-            self.content.truncate(end);
-        }
+        self.content = super::shrink::to_max(self.content, max);
         self
     }
 }

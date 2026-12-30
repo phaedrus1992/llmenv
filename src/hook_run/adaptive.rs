@@ -6,8 +6,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::Value;
-
 use super::automated::person_text;
 use crate::agent_notice;
 #[cfg(test)]
@@ -21,27 +19,33 @@ use crate::hook_run::session_state::unix_now;
 use crate::hook_run::transcript;
 use llmenv_mcp::mcp_client::McpHttpClient;
 
+mod ctx;
 mod cut;
 mod failure;
+mod last_good;
 mod local;
 mod outcome;
 mod project_recall;
 mod scope;
 mod session_reset;
+mod session_start;
 mod subagent;
 mod waves;
 
+pub(super) use ctx::AdaptiveCtx;
 #[cfg(test)]
 use cut::cut_items_notice;
 use cut::{drop_cut_items, join_sections, note_cut_items, pack_bytes};
 pub(super) use failure::tool_failure;
+use last_good::LastGood;
 pub(super) use local::record_local;
 use outcome::Outcome;
 use project_recall::project_memories;
-use scope::run_scope;
+use scope::{query_key, run_scope};
 #[cfg(test)]
 use scope::{scope_cut_notice, unrun_notice};
 use session_reset::{FirstUpdate, first_update_notice, resets_ledger};
+pub(super) use session_start::session_start;
 use subagent::agent_key;
 pub(super) use subagent::subagent_start;
 use waves::waves;
@@ -54,29 +58,18 @@ const FAILURE_LIMIT: u8 = 5;
 const TAIL_CHARS: usize = 300;
 /// Wave 2 would push a slow backend past the latency that a prompt tolerates.
 pub(super) const WAVE2_CUTOFF: Duration = Duration::from_millis(1_500);
+
+/// The cutoff for a configured turn budget: half of it, so the second wave has as long as the
+/// first.
+pub(in crate::hook_run) fn wave2_cutoff(turn_budget_secs: Option<u32>) -> Duration {
+    turn_budget_secs.map_or(WAVE2_CUTOFF, |secs| Duration::from_secs(secs.into()) / 2)
+}
 /// The mark icm puts at the end of a record it cut short.
 const CUT_MARKER: &str = "[…]";
 /// The topic of the fixes that work in every project.
 const RESOLVED_TOPIC: &str = "errors-resolved";
 /// The topic prefix of a scope-context record. The scope set already sends these.
 const SCOPE_RECORD: &str = "[llmenv-scope-context]";
-
-/// What every adaptive flow needs.
-#[derive(Clone, Copy)]
-pub(super) struct AdaptiveCtx<'a> {
-    pub(super) client: &'a McpHttpClient,
-    pub(super) store: &'a LedgerStore,
-    pub(super) session_id: &'a str,
-    pub(super) payload: &'a Value,
-    /// The topics that the main recall reads across every project (#2950).
-    pub(super) global_topics: &'a [String],
-    /// Whether a failed tool call recalls memories about its error (#3897).
-    pub(super) failure_recall: bool,
-    /// Where the recall health ring lives (#2919).
-    pub(super) state_dir: &'a Path,
-    /// How long the main recalls may take before the second wave of recalls is skipped.
-    pub(super) wave2_cutoff: Duration,
-}
 
 /// A recall across all projects. ICM's default project filter is the ICM
 /// server's own cwd, which says nothing about this session when ICM runs remotely.
@@ -90,27 +83,28 @@ fn query(text: &str, limit: u8) -> RecallQuery {
     }
 }
 
-/// The notice for a flow whose every ICM call failed. A single failed call
-/// only costs its records, but a dead backend must be visible, as it is on the
-/// stateless path.
-fn outage_notice(flow: &str, outcome: &Outcome) -> Option<String> {
-    outcome.all_failed().then(|| {
-        format!(
-            "llmenv: memory {flow} recall skipped: all {} ICM calls failed. Fix: run `llmenv \
-             doctor` to check the memory server.",
-            outcome.calls
-        )
-    })
+/// Tell the agent about an outage or its end. A turn that only ran out of its budget says
+/// nothing about the server, so it changes neither.
+fn note_outage(state_dir: &std::path::Path, session_id: &str, agent: &str, outcome: &Outcome) {
+    use crate::hook_run::recall_health::outage;
+    // A server that is always too slow shows only as cuts, until they open the breaker.
+    let tripped = crate::hook_run::recall_breaker::tripped();
+    if outcome.failed > 0 || outcome.skipped || tripped {
+        outage::failed(state_dir, session_id, agent, outcome.cause.as_deref());
+    } else if outcome.slow && !outcome.cut {
+        outage::slow(state_dir, session_id, agent);
+    } else if outcome.calls > 0 && !outcome.cut {
+        outage::recovered(state_dir, session_id, agent);
+    }
 }
 
-/// Print the outage line and the `[LLMENV_CONTEXT]` trace line for one flow.
-fn report(ctx: &AdaptiveCtx<'_>, flow: &str, outcome: &Outcome, budget: &RecallBudget) {
+/// Tell an outage or its end, and print the `[LLMENV_CONTEXT]` trace line for one flow.
+fn report(ctx: &AdaptiveCtx<'_>, outcome: &Outcome, budget: &RecallBudget) {
     let ok = outcome.calls.saturating_sub(outcome.failed);
     crate::hook_run::recall_health::record(ctx.state_dir, ok, outcome.failed, unix_now());
     // The engine drops a hook's stderr, so the outage goes to the agent as a notice.
-    if let Some(line) = outage_notice(flow, outcome) {
-        agent_notice::record_logged(line);
-    }
+    let (agent, _) = subagent::agent_key(ctx.payload);
+    note_outage(ctx.state_dir, ctx.session_id, &agent, outcome);
     if let Some(line) = budget.trace_line(crate::trace::enabled()) {
         crate::trace::emit_trace_line(&line);
     }
@@ -310,7 +304,7 @@ pub(super) async fn turn_start(
     let bounded = ctx
         .client
         .clone()
-        .with_recall_deadline(Some(Deadline::turn_start()));
+        .with_recall_deadline(Some(Deadline::turn_start(ctx.turn_budget_secs)));
     let ctx = &AdaptiveCtx {
         client: &bounded,
         ..*ctx
@@ -322,12 +316,14 @@ pub(super) async fn turn_start(
     let fallback = !ledger.scope_sent(MAIN_AGENT);
     let mut outcome = Outcome::default();
     if fallback {
-        let (scope_outcome, unrun) = run_scope(ctx, scope, &mut budget).await;
+        let (scope_outcome, unrun, _) = run_scope(ctx, scope, &mut budget).await;
         if let Some(notice) = unrun {
             agent_notice::record(notice);
         }
         outcome = scope_outcome;
     }
+    // A fallback that the open breaker skipped cost no call, so a later prompt tries again.
+    let fallback_tried = fallback && !outcome.skipped;
     let tail = ctx.payload["transcript_path"]
         .as_str()
         .and_then(|p| transcript::last_assistant_text(Path::new(p), TAIL_CHARS));
@@ -359,7 +355,7 @@ pub(super) async fn turn_start(
         main_ok = ok;
         outcome.merge(wave);
     }
-    report(ctx, "turn_start", &outcome, &budget);
+    report(ctx, &outcome, &budget);
     let kept = budget.kept_keys();
     let now = unix_now();
     let (updated, timing) = ctx.store.update_timed(ctx.session_id, |l| {
@@ -374,7 +370,7 @@ pub(super) async fn turn_start(
         }
         // The fallback is tried once per session epoch. A failed try is not repeated on
         // every turn: the outage would repeat it, and the SessionStart pack is the main path.
-        if fallback {
+        if fallback_tried {
             l.set_scope_sent(MAIN_AGENT);
         }
     });

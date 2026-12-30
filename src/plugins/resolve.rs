@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::config::{Config, Marketplace, split_plugin_ref};
+use crate::config::{Config, Marketplace, Pin, parse_plugin_ref};
 
 /// A fully resolved plugin ready for an adapter to render. Carries the
 /// originating marketplace and plugin name split out from the
@@ -31,6 +31,18 @@ pub struct ResolvedPlugin {
     pub install_path: Option<String>,
     /// Full git commit SHA of the installed payload. `None` for first-party plugins.
     pub git_commit_sha: Option<String>,
+    /// The version that the config holds the plugin at.
+    pub pin: Option<Pin>,
+}
+
+impl ResolvedPlugins {
+    /// The configured source of a marketplace, or an empty text when it is not selected.
+    pub(crate) fn source_of(&self, marketplace: &str) -> &str {
+        self.marketplaces
+            .iter()
+            .find(|m| m.name == marketplace)
+            .map_or("", |m| m.source.as_str())
+    }
 }
 
 /// A marketplace referenced by at least one selected plugin, ready to render
@@ -49,6 +61,8 @@ pub struct ResolvedMarketplace {
     /// Content token (git HEAD sha) of the synced marketplace. `None` for local
     /// path sources or before syncing.
     pub head: Option<String>,
+    /// The live clone, when `install_location` is an assembled folder that links into it.
+    pub live_location: Option<String>,
 }
 
 /// The render-ready result of resolving plugins for the active host: the
@@ -66,9 +80,20 @@ pub struct ResolvedPlugins {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ResolveError {
     #[error(
-        "plugin-collection '{collection}': invalid plugin '{plugin}' (must be '<marketplace>:<plugin>')"
+        "plugin '{plugin}' has a different pin in plugin-collection '{first}' and in '{second}'. \
+         Fix: use the same pin in both"
     )]
-    InvalidPluginRef { collection: String, plugin: String },
+    ConflictingPins {
+        plugin: String,
+        first: String,
+        second: String,
+    },
+    #[error("plugin-collection '{collection}': invalid plugin '{plugin}': {reason}")]
+    InvalidPluginRef {
+        collection: String,
+        plugin: String,
+        reason: crate::config::PluginRefError,
+    },
     #[error(
         "plugin-collection '{collection}': plugin '{plugin}' references unknown marketplace '{marketplace}'"
     )]
@@ -77,6 +102,35 @@ pub enum ResolveError {
         plugin: String,
         marketplace: String,
     },
+}
+
+/// Joins the pin of a later collection with the plugin that an earlier one selected. A pin wins
+/// over no pin. `collections` names the one that holds the pin, and the one that adds `pin`.
+fn merge_pin(
+    plugins: &mut [ResolvedPlugin],
+    marketplace: &str,
+    name: &str,
+    pin: Pin,
+    collections: (&str, &str),
+) -> Result<(), ResolveError> {
+    let Some(first) = plugins
+        .iter_mut()
+        .find(|p| p.marketplace == marketplace && p.plugin == name)
+    else {
+        return Ok(());
+    };
+    match &first.pin {
+        None => first.pin = Some(pin),
+        Some(held) if *held == pin => {}
+        Some(_) => {
+            return Err(ResolveError::ConflictingPins {
+                plugin: format!("{marketplace}:{name}"),
+                first: collections.0.to_owned(),
+                second: collections.1.to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Inject the built-in context-mode marketplace + plugin into the resolved set
@@ -91,6 +145,7 @@ pub enum ResolveError {
 /// #1551).
 fn inject_context_mode(
     config: &Config,
+    enabled: bool,
     plugins: &mut Vec<ResolvedPlugin>,
     seen_plugin: &mut HashSet<(String, String)>,
     referenced: &mut HashSet<String>,
@@ -100,12 +155,7 @@ fn inject_context_mode(
     // plugin when enabled, unless the user already declared it (user wins on
     // source). context-mode is a *plugin* (its hooks need ${CLAUDE_PLUGIN_ROOT}),
     // so it rides the normal plugin path — not ICM's remote-MCP mechanism.
-    let cm_enabled = config
-        .features
-        .as_ref()
-        .and_then(|f| f.context_mode.as_ref())
-        .is_some_and(|c| c.enabled);
-    if !cm_enabled {
+    if !enabled {
         return false;
     }
     let key = (
@@ -143,7 +193,17 @@ fn inject_context_mode(
         .any(|m| m.name == crate::config::CONTEXT_MODE_MARKETPLACE)
 }
 
-/// Select and resolve all plugin collections for the active host.
+/// [`resolve_plugins_with`] with the flag of `config.yaml`, for the tests.
+#[cfg(test)]
+fn resolve_plugins(
+    config: &Config,
+    active_tags: &BTreeSet<String>,
+) -> Result<ResolvedPlugins, ResolveError> {
+    resolve_plugins_with(config, active_tags, config.context_mode_enabled())
+}
+
+/// Select and resolve all plugin collections for the active host. `context_mode` adds the
+/// built-in plugin, and the caller reads it from the merged bundles.
 ///
 /// `active_tags` is the union of tags emitted by matching scopes. Collections
 /// are visited in declaration order; the plugins of each selected collection are
@@ -163,7 +223,7 @@ fn inject_context_mode(
 /// or a plugin referencing a marketplace not declared at the top level.
 /// (Validation catches these too, but resolution must not silently emit garbage
 /// when called on a config that bypassed validation.)
-pub(crate) fn resolve_plugins(
+pub(crate) fn resolve_plugins_with(
     config: &Config,
     active_tags: &BTreeSet<String>,
     warn_on_redundant: bool,
@@ -177,18 +237,21 @@ pub(crate) fn resolve_plugins(
     let mut plugins: Vec<ResolvedPlugin> = Vec::new();
     let mut seen_plugin: HashSet<(String, String)> = HashSet::new();
     let mut referenced: HashSet<String> = HashSet::new();
+    // The collection that supplied each pin, for the conflict error.
+    let mut pinned_by: std::collections::HashMap<(String, String), String> = Default::default();
 
     for collection in &config.plugin_collection {
         if !collection.when.iter().any(|t| active_tags.contains(t)) {
             continue;
         }
         for plugin in &collection.plugins {
-            let Some((marketplace, name)) = split_plugin_ref(plugin) else {
-                return Err(ResolveError::InvalidPluginRef {
+            let entry =
+                parse_plugin_ref(plugin).map_err(|reason| ResolveError::InvalidPluginRef {
                     collection: collection.name.clone(),
                     plugin: plugin.clone(),
-                });
-            };
+                    reason,
+                })?;
+            let (marketplace, name) = (entry.marketplace, entry.plugin);
             if !by_name.contains_key(marketplace) {
                 return Err(ResolveError::UnknownMarketplace {
                     collection: collection.name.clone(),
@@ -198,13 +261,30 @@ pub(crate) fn resolve_plugins(
             }
             let key = (marketplace.to_string(), name.to_string());
             if !seen_plugin.insert(key) {
+                if let Some(pin) = entry.pin {
+                    let held = pinned_by
+                        .entry((marketplace.to_string(), name.to_string()))
+                        .or_insert_with(|| collection.name.clone());
+                    merge_pin(
+                        &mut plugins,
+                        marketplace,
+                        name,
+                        pin,
+                        (held, &collection.name),
+                    )?;
+                }
                 continue;
             }
             referenced.insert(marketplace.to_string());
+            if entry.pin.is_some() {
+                let key = (marketplace.to_string(), name.to_string());
+                pinned_by.insert(key, collection.name.clone());
+            }
             plugins.push(ResolvedPlugin {
                 marketplace: marketplace.to_string(),
                 plugin: name.to_string(),
                 collection: collection.name.clone(),
+                pin: entry.pin,
                 ..Default::default()
             });
         }
@@ -229,6 +309,7 @@ pub(crate) fn resolve_plugins(
             source: m.source.clone(),
             install_location: None,
             head: None,
+            live_location: None,
         })
         .collect();
     if inject_builtin_marketplace {
@@ -237,6 +318,7 @@ pub(crate) fn resolve_plugins(
             source: crate::config::CONTEXT_MODE_SOURCE.to_string(),
             install_location: None,
             head: None,
+            live_location: None,
         });
     }
 

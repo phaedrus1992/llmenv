@@ -177,7 +177,8 @@ A plugin with no version shows its short commit.
 
 ## Tests
 
-Use the fake `GitBackend`, which gets one new method for the remote tags. Real git runs only against local repositories.
+The pin sync has its own two-call git trait, `PinGit`, with a fake in the tests, so the `GitBackend` fakes stay as they are.
+llmenv refuses the `file://` transport, so no test runs real git against a pinned marketplace.
 
 - Parser: each form, `6.1`, an empty pin, a leading `v`, two `@` signs, uppercase hex, a 6-digit major. Add a property test: parse and print give the same text.
 - Major pin: the highest of `5.9.2`, `5.10.0`, and `6.0.0-rc.1` for `@5` is `5.10.0`. A tag of another plugin with a similar name (`nbl-dev-extra--v5.0.0`) does not match.

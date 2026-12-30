@@ -22,7 +22,7 @@ pub(crate) fn assert_noticed(parts: &[&str]) {
 
 /// [`current`] after the notices that detached children spooled under the state folder are read
 /// in, for the hook output (#3398). A state folder that cannot be found leaves the spool unread.
-pub(crate) fn current_with_children() -> Option<String> {
+pub(crate) fn current_with_children(session: Option<&str>) -> Option<String> {
     match crate::paths::state_dir() {
         Ok(state_dir) => llmenv_util::agent_notice::collect_spool(&state_dir),
         Err(e) => no_state_folder("the notices of detached jobs are not read", &e),

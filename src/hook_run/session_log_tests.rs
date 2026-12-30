@@ -1,7 +1,4 @@
 use super::*;
-use std::time::Duration;
-use wiremock::matchers::{body_string_contains, method};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn ctx() -> ScopeContext {
     ScopeContext {
@@ -40,19 +37,11 @@ fn jsonl_lines(path: &std::path::Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-#[tokio::test]
-async fn session_start_file_only_writes_lifecycle_and_scope() {
+#[test]
+fn session_start_file_only_writes_lifecycle_and_scope() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-log.jsonl");
-    handle_session_log(
-        HookEvent::SessionStart,
-        &file_only_cfg(&path),
-        None,
-        None,
-        &ctx(),
-        None,
-    )
-    .await;
+    handle_session_log(HookEvent::SessionStart, &file_only_cfg(&path), None, &ctx());
     let lines = jsonl_lines(&path);
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["kind"], "lifecycle_start");
@@ -65,26 +54,18 @@ async fn session_start_file_only_writes_lifecycle_and_scope() {
     );
 }
 
-#[tokio::test]
-async fn session_end_file_only_writes_lifecycle_end() {
+#[test]
+fn session_end_file_only_writes_lifecycle_end() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-log.jsonl");
-    handle_session_log(
-        HookEvent::SessionEnd,
-        &file_only_cfg(&path),
-        None,
-        None,
-        &ctx(),
-        None,
-    )
-    .await;
+    handle_session_log(HookEvent::SessionEnd, &file_only_cfg(&path), None, &ctx());
     let lines = jsonl_lines(&path);
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0]["kind"], "lifecycle_end");
 }
 
-#[tokio::test]
-async fn disabled_sinks_write_nothing() {
+#[test]
+fn disabled_sinks_write_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session-log.jsonl");
     let cfg = SessionLog {
@@ -101,7 +82,7 @@ async fn disabled_sinks_write_nothing() {
         }),
         max_content_bytes: None,
     };
-    handle_session_log(HookEvent::SessionStart, &cfg, None, None, &ctx(), None).await;
+    handle_session_log(HookEvent::SessionStart, &cfg, None, &ctx());
     assert!(!path.exists());
 }
 

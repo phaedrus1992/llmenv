@@ -149,8 +149,10 @@ Run `claude --version` in the shell. If that fails, put `claude` on `PATH`.
 
 (added in v3.12.0)
 
-llmenv runs four jobs in a detached child: post-session consolidation, the ICM store of a web fetch,
-the transcript record of a session event, and the `codebase-memory-mcp` index.
+llmenv runs three jobs in a detached child: post-session consolidation, the ICM store of a web fetch,
+and the `codebase-memory-mcp` index.
+(changed in v3.16.0) The record jobs below are the ones that an older llmenv left.
+New transcript events use the [transcript queue](mcp.md#transcript-queue).
 Each job writes a checkpoint file to `<state dir>/checkpoints/` first, and deletes it when the job succeeds.
 A file that stays means the job did not finish, for example because the memory proxy was down.
 
@@ -400,7 +402,7 @@ See [`memory`](commands.md#memory).
   `bundle.yaml` was never read), or the only bundle supplying memory is turned
   off via `disable_bundles`. `llmenv doctor --all` flags that last case too.
 - **Web-fetch stores, consolidation, or transcript records go missing**
-  (added in v3.8.0) — those run in detached children with no terminal. Their
+  (added in v3.8.0) — those run in background processes with no terminal. Their
   stderr is captured to
   `${XDG_STATE_HOME:-$HOME/.local/state}/llmenv/detached-hook.log` (owner-only,
   rotated at 512 KiB), and their failures log at error level so the default
@@ -411,9 +413,12 @@ See [MCP & Memory](mcp.md) for the full topology and security model.
 ## Memory recall is skipped at session start (added in v3.15.0)
 
 A memory server that is slow or down costs each hook a timeout.
-After three failed recall calls in a row, hooks skip recall for five minutes, and one notice names the cause.
+After three failed recall calls in a row, hooks skip recall for five minutes.
+(changed in v3.16.0) A session gets one notice when recall fails or is slow, and one when the server answers again.
+The main agent and each subagent hear both separately.
+Single failed calls and budget cuts go to the log only, and `llmenv doctor` shows the failed calls of the last day.
 A session start also shares a five-second budget across its recall calls.
-A call past the budget is cut, and the agent sees a notice that says the budget ran out.
+A call past the budget is cut.
 (added in v3.15.0) A prompt and a subagent start share a three-second budget in the same way.
 A call that the budget cuts off counts as a failed call for the skip,
 so a server that is always too slow starts the skip too.
@@ -440,8 +445,6 @@ A host that curl reaches and llmenv does not gives a warning.
 
 To fix it, open System Settings > Privacy & Security > Local Network, and turn on the app that started the session.
 Then start the session again.
-
-A transcript start that fails is not tried again for 10 minutes, so one outage gives one notice and not one for each turn.
 
 ## The agent sees an llmenv notice
 
@@ -514,16 +517,10 @@ One hook run prints at most 32 of these notices, oldest first, and the rest wait
 A link or a folder in `notice_spool/` is removed unread.
 
 - `a memory was not stored in ICM` — a detached memory store failed. Run `llmenv doctor` to check the memory server.
-- `a session log record was not written` — a detached session log write to the ICM transcript failed.
+- `a session log record was not written` — a record job that an older llmenv left failed.
   Run `llmenv doctor` to check the memory server.
-  The notice names the installation, the config, and the state folder instead when the record job
-  cannot start, cannot read its input, or cannot load the config.
-  The file sink is not involved in any of these cases.
   (changed in v3.15.0) Each session gets the notice of each kind once, until one of its records succeeds.
-  Later failures of the same kind add no notice, and their cause stays in the llmenv log.
-  (changed in v3.15.0) A transcript that ICM no longer holds loses its link,
-  and the agent gets the notice `the ICM transcript of this session no longer exists`.
-  The next session start creates a new transcript.
+  (changed in v3.16.0) New events use the [transcript queue](mcp.md#transcript-queue), which has its own notices.
 - `memory consolidation failed`, `memory consolidation cannot start`, `memory consolidation cannot take its lock`,
   and `memory consolidation cannot start its runtime` — the consolidation job at session end failed.
   (changed in v3.15.0) Each notice names the part that failed and the fix for that part, and holds no error text.
@@ -542,6 +539,9 @@ A link or a folder in `notice_spool/` is removed unread.
   (changed in v3.15.0) A timeout, a refused connection, or a skip by the write breaker is not one of the three failures.
   llmenv removed it, and its work is lost.
   (added in v3.15.0) Run `llmenv doctor` to check the memory server and the state folder.
+- `the memory server does not accept transcript records` — (added in v3.16.0)
+  events wait in the [transcript queue](mcp.md#transcript-queue) on disk.
+  Run `llmenv doctor` to check the memory server.
 - `the code index job failed` — the codebase-memory-mcp index job failed, for example because the indexer is not installed.
 - `cannot read the detached job notice <path>` or `cannot remove the detached job notice <path>` —
   a file in `notice_spool/` is broken. Remove the file.

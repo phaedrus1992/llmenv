@@ -29,7 +29,7 @@ pub fn add_task_for_session_with(
             },
             match new.placement {
                 Placement::Child(p) => Some(p),
-                Placement::Queue | Placement::Parallel => None,
+                Placement::Queue | Placement::Parallel | Placement::Step => None,
             },
             new.after,
         ];
@@ -39,11 +39,10 @@ pub fn add_task_for_session_with(
             .try_for_each(|name| resolve::check_identifier(name))?;
         let ctx = NameContext {
             state_dir,
-            all_tasks: names
-                .iter()
-                .any(Option::is_some)
-                .then(|| list_tasks_strict(state_dir))
-                .transpose()?,
+            all_tasks: match names.iter().any(Option::is_some) {
+                true => Some(list_tasks_strict(state_dir)?),
+                false => tasks_for_step(state_dir, new.placement),
+            },
         };
         let (parent_slug, relation, parallel) = place(&ctx, parent, new.placement, session_id)?;
         let blocked_on = match new.after {
@@ -116,6 +115,14 @@ fn place(
         ParentSpec::Detached => None,
     };
     Ok(match placement {
+        // A step of a skill that runs inside another step is a part of it, so it does not wait
+        // behind it in the queue (#2902).
+        Placement::Step => {
+            match running_task(ctx, session_id).filter(|_| explicit_parent.is_none()) {
+                Some(slug) => (Some(slug), Relation::Child, false),
+                None => (explicit_parent, Relation::Queued, false),
+            }
+        }
         Placement::Queue => (explicit_parent, Relation::Queued, false),
         Placement::Parallel => (explicit_parent, Relation::Queued, true),
         Placement::Child(p) => {
@@ -124,6 +131,23 @@ fn place(
             (Some(slug), Relation::Child, false)
         }
     })
+}
+
+/// The tasks that a step looks for its parent in. A new task names no other one here, so a
+/// store that cannot be read gives a queued task, not an error.
+fn tasks_for_step(state_dir: &Path, placement: Placement<'_>) -> Option<StrictTasks> {
+    (placement == Placement::Step)
+        .then(|| list_tasks_strict(state_dir))?
+        .inspect_err(|e| tracing::warn!("cannot read the tasks, so the new one is queued: {e:#}"))
+        .ok()
+}
+
+/// The task of the session that is in progress. With several, the one changed last.
+fn running_task(ctx: &NameContext<'_>, session_id: &str) -> Option<String> {
+    let tasks = ctx.all_tasks.as_ref()?.as_slice().iter().filter(|t| {
+        t.state == TaskState::Wip && !t.is_settled() && t.session.as_deref() == Some(session_id)
+    });
+    super::recency::most_recently_updated(tasks).map(|t| t.slug.clone())
 }
 
 /// The slug that a title gives before the number that makes it unique. A title with no
