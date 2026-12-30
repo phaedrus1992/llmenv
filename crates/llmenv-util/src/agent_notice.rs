@@ -108,22 +108,31 @@ impl NoticeList {
 }
 
 /// Notices raised in this process.
-#[cfg(not(test))]
 static NOTICES: Mutex<NoticeList> = Mutex::new(NoticeList::new());
 
-// The tests of this crate share one process under `cargo test`, so each thread has its own list.
-// The tests of the root crate share one list and rely on the one process per test of nextest.
-#[cfg(test)]
-thread_local! {
-    static NOTICES: &'static Mutex<NoticeList> =
-        Box::leak(Box::new(Mutex::new(NoticeList::new())));
+/// The list of this thread. A release build has one list.
+#[cfg(not(any(test, feature = "test-util")))]
+fn notices() -> &'static Mutex<NoticeList> {
+    &NOTICES
 }
 
+/// The list of this thread. Tests share one process under `cargo test`, so each test thread has a
+/// list of its own. libtest names such a thread after the test path, which holds `::`. The other
+/// threads of a test build of the binary share one list.
+#[cfg(any(test, feature = "test-util"))]
 fn notices() -> &'static Mutex<NoticeList> {
-    #[cfg(not(test))]
-    return &NOTICES;
-    #[cfg(test)]
-    return NOTICES.with(|list| *list);
+    thread_local! {
+        static OWN: &'static Mutex<NoticeList> =
+            Box::leak(Box::new(Mutex::new(NoticeList::new())));
+    }
+    if std::thread::current()
+        .name()
+        .is_some_and(|n| n.contains("::"))
+    {
+        OWN.with(|list| *list)
+    } else {
+        &NOTICES
+    }
 }
 
 /// Add a notice for the agent. See `NoticeList::record`. A detached child that spools also writes

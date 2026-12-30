@@ -62,7 +62,7 @@ pub(crate) fn build_manifest(
 
 /// Merge the bundle refs, and chain the root-level lsp, skills, and output styles into the
 /// manifest capabilities (#661), as memory and throttle are.
-pub(crate) fn manifest_from_refs(
+fn manifest_from_refs(
     config: &Config,
     refs: &[crate::merge::BundleRef],
 ) -> anyhow::Result<MergedManifest> {

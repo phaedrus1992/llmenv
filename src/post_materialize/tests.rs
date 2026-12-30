@@ -91,8 +91,21 @@ fn every_engine_has_a_folder_variable_that_a_command_receives() {
 #[cfg(unix)]
 #[test]
 fn launch_keeps_a_signal_after_the_commands_ran() {
-    // Without the handover, SIGHUP has its default action and ends this test process.
-    super::process::hold_and_release_signals().unwrap();
-    super::leave_signals_to_caller();
-    signal_hook::low_level::raise(signal_hook::consts::SIGHUP).unwrap();
+    const NAME: &str = "post_materialize::tests::launch_keeps_a_signal_after_the_commands_ran";
+    const CHILD: &str = "LLMENV_TEST_SIGNAL_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // Without the handover, SIGHUP has its default action and ends this process.
+        super::process::hold_and_release_signals().unwrap();
+        super::leave_signals_to_caller();
+        signal_hook::low_level::raise(signal_hook::consts::SIGHUP).unwrap();
+        return;
+    }
+    // A signal reaches every test of a shared process, so it goes to a process of its own.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact"])
+        .env(CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
 }
