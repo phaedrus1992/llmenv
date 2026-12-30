@@ -147,7 +147,8 @@ proptest! {
     #[test]
     fn a_script_log_file_is_written_and_its_command_is_read(
         log in "/[a-z]{1,8}/[a-z]{1,8}",
-        name in "[a-z]{1,8}",
+        // The prefix keeps the name from being a wrapper such as `env`, which is skipped.
+        name in "zz[a-z]{1,6}",
     ) {
         let words: Vec<String> = ["script", "-q", log.as_str(), name.as_str()]
             .iter()
