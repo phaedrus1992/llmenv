@@ -2,9 +2,9 @@
 
 - Branch: `unattended/local-main`, from `release/3.x`.
 - Commits: 124 sprint commits with 37 merge commits, then the report and the review fixes.
-- The commits are not signed yet. Step 1 of the last section signs them.
-- Nothing is pushed, and no PR is open.
-- `origin/release/3.x` has 28 commits that this branch does not have. Merge it before a PR.
+- All commits are signed.
+- `origin/release/3.x` is merged into the branch, with no conflicts.
+- One PR from `unattended/local-main` to `release/3.x` carries the run.
 
 ## Rules of the run
 
@@ -196,7 +196,7 @@ Two of its analyzers ran directly on the source diff against `release/3.x`, with
 
 ## What the user must do
 
-1. Unlock the signer, so that the run can sign the commits.
-2. Say whether to push the branch and open one PR.
-3. Answer the blocked issues in the table above.
-4. Check the behavior changes above.
+1. Review and merge the PR.
+2. Answer the blocked issues in the table above.
+3. Check the behavior changes above.
+4. Delete `backup/unattended-local-main-unsigned` when you are sure of the signed branch.
