@@ -381,6 +381,6 @@ mod tests {
 
         let error = config.validate().unwrap_err().to_string();
 
-        assert!(error.contains("turn_start_budget_secs"), "{error}");
+        assert!(error.contains("turn_start_budget_secs"));
     }
 }

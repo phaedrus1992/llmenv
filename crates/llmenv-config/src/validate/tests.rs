@@ -3885,10 +3885,7 @@ fn a_pin_is_refused_on_a_reserved_marketplace_and_on_a_local_folder() {
     let official = "https://github.com/anthropics/claude-plugins-official";
     for (name, source) in [("claude-plugins-official", official), ("m", "/srv/m")] {
         let err = validate_with_entry(name, source, &format!("{name}:p@5")).unwrap_err();
-        assert!(
-            matches!(err, ValidateError::UnpinnablePlugin { .. }),
-            "{err}"
-        );
+        assert!(matches!(err, ValidateError::UnpinnablePlugin { .. }));
     }
 }
 
@@ -3896,8 +3893,8 @@ fn a_pin_is_refused_on_a_reserved_marketplace_and_on_a_local_folder() {
 fn a_pin_with_no_known_form_names_the_three_forms() {
     let err = validate_with_entry("m", "https://example.com/m.git", "m:p@6.1").unwrap_err();
     let text = err.to_string();
-    assert!(text.contains("m:p@6.1"), "{text}");
-    assert!(text.contains("40 or 64"), "{text}");
+    assert!(text.contains("m:p@6.1"));
+    assert!(text.contains("40 or 64"));
 }
 
 #[test]
@@ -3918,9 +3915,6 @@ fn a_recall_budget_is_accepted_from_1_to_20_seconds() {
     }
     for refused in [0, 21] {
         let error = validate(refused).unwrap_err().to_string();
-        assert!(
-            error.contains(&format!("session_start_budget_secs ({refused})")),
-            "{error}"
-        );
+        assert!(error.contains(&format!("session_start_budget_secs ({refused})")));
     }
 }
