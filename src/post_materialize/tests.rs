@@ -73,3 +73,26 @@ fn a_command_runs_in_the_folder_of_its_source_and_resolves_its_program_there() {
     run_one(&relative, out.path(), &[]).unwrap();
     assert!(source.path().join("ran").exists());
 }
+
+#[test]
+fn every_engine_has_a_folder_variable_that_a_command_receives() {
+    let folder = Path::new("/tmp/llmenv-folder");
+    for adapter in crate::adapter::registered_adapters() {
+        let vars = adapter.env_vars(folder, folder).unwrap();
+        assert!(
+            vars.iter()
+                .any(|(key, _)| FOLDER_VARS.contains(&key.as_str())),
+            "{} has no variable in FOLDER_VARS: {vars:?}",
+            adapter.name()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_keeps_a_signal_after_the_commands_ran() {
+    // Without the handover, SIGHUP has its default action and ends this test process.
+    super::process::hold_and_release_signals().unwrap();
+    super::leave_signals_to_caller();
+    signal_hook::low_level::raise(signal_hook::consts::SIGHUP).unwrap();
+}

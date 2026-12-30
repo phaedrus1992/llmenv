@@ -10,11 +10,13 @@ use crate::scope::ActiveScopes;
 use llmenv_config::PostMaterialize;
 
 mod process;
+pub(crate) use process::leave_signals_to_caller;
 use process::run_one;
 
 const MAX_TIMEOUT_SECS: u32 = 300;
 /// The variables that name the config folder of an engine.
-const FOLDER_VARS: [&str; 3] = [
+const FOLDER_VARS: [&str; 4] = [
+    "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
     "CRUSH_GLOBAL_CONFIG",
     "OPENCODE_CONFIG_DIR",

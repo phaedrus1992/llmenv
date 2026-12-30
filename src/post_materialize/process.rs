@@ -78,6 +78,21 @@ impl Signals {
     }
 }
 
+/// Keep every later signal from its default action. A caller that handles signals itself, such
+/// as `llmenv launch`, calls this after it installs its handlers.
+pub(crate) fn leave_signals_to_caller() {
+    if let Some(Ok(signals)) = SIGNALS.get() {
+        signals.idle.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Register the handlers as a finished command leaves them.
+#[cfg(test)]
+pub(super) fn hold_and_release_signals() -> anyhow::Result<()> {
+    Signals::hold()?.release();
+    Ok(())
+}
+
 /// A program with a path separator is relative to the folder of the file that declares it. A bare
 /// name comes from `PATH`.
 fn program(base: &Path, name: &str) -> PathBuf {
