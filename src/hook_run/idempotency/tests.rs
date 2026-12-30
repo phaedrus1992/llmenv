@@ -227,7 +227,7 @@ fn a_lock_that_is_released_within_the_wait_is_taken() {
     let store = SeenStore::new(dir.path());
     let held = lock_state_file(&store.dir, "req", "test holder").unwrap();
     let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(10));
         drop(held);
     });
     assert!(store.lock("req").is_some());

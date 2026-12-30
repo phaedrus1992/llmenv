@@ -49,9 +49,6 @@ exclude_re = [
   "outage\\.rs:\\d+:28: replace == with != in recovered",
   "delete ! in give_back_to",
   "replace == with != in now_secs",
-  # The breaker flags outside `cfg(test)` are compiled out of the unit tests, and no integration
-  # test trips the breaker. A survivor here gives a second notice.
-  "recall_breaker\\.rs.*replace flags::(flow_tells|tripped)",
   # A detached spawn with no in-process effect. Its command
   # (consolidation_run_command) and the decision to call it
   # (maybe_start_consolidation) are tested.

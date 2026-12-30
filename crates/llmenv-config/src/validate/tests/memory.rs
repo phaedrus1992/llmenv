@@ -2,9 +2,6 @@
 
 use super::*;
 
-// Coverage gap found during #365 research: Memory's own validate errors
-// had no dedicated unit tests, only proptest round-trip coverage. Filled
-// here alongside the new CodebaseMemory tests below.
 #[test]
 fn memory_without_when_tags_is_rejected() {
     let mut host = std::collections::BTreeMap::new();
