@@ -173,7 +173,7 @@ pub(in crate::hook_run) async fn tool_failure(
     outcome.push(fixes);
     let mut budget = RecallBudget::new(FAILURE_BUDGET_BYTES, sent);
     budget.add_records(std::mem::take(&mut outcome.records));
-    report(ctx, "post_tool_use_failure", &outcome, &budget);
+    report(ctx, &outcome, &budget);
     if record {
         let kept = budget.kept_keys();
         let (updated, timing) = ctx

@@ -840,6 +840,8 @@ pub(crate) async fn spawn_and_supervise(
     let mut sigterm =
         signal(SignalKind::terminate()).context("failed to install SIGTERM handler")?;
     let mut sighup = signal(SignalKind::hangup()).context("failed to install SIGHUP handler")?;
+    // A `post_materialize` command of this process left the signals with their default action.
+    crate::post_materialize::leave_signals_to_caller();
 
     let mut child = cmd
         .spawn()

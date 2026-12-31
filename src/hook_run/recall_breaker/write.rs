@@ -9,6 +9,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use crate::agent_notice;
+use llmenv_mcp::mcp_client::ToolError;
 
 use super::{FAILURE_THRESHOLD, OPEN_FOR, Skipped, State, after, is_open, load, save};
 
@@ -55,6 +56,23 @@ where
     }
 }
 
+/// The breaker of one server of the transcript queue, with a state file of its own. Every
+/// failure counts except a refusal by the server, which shows that the server answers.
+///
+/// # Errors
+/// Returns `Skipped` while the breaker is open. Otherwise returns the error from `call`.
+pub(crate) async fn guard_server<F, T>(
+    state_dir: &Path,
+    server_key: &str,
+    call: F,
+) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    let path = state_dir.join(format!("write-breaker-{server_key}.json"));
+    guard_with(&path, |e| !e.is::<ToolError>(), call).await
+}
+
 /// Runs one write call under the breaker. While the breaker is open, `call` does not run and the
 /// result is `Skipped`. A success closes the breaker, and a slow-server error counts as a failure.
 /// Any other error leaves the breaker as it is: the server answered, so it is not the cause.
@@ -65,6 +83,17 @@ where
 /// # Errors
 /// Returns `Skipped` while the breaker is open. Otherwise returns the error from `call`.
 async fn guard_write<F, T>(path: &Path, call: F) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    guard_with(path, is_server_slow, call).await
+}
+
+async fn guard_with<F, T>(
+    path: &Path,
+    counts: fn(&anyhow::Error) -> bool,
+    call: F,
+) -> anyhow::Result<T>
 where
     F: Future<Output = anyhow::Result<T>>,
 {
@@ -82,7 +111,7 @@ where
     let result = call.await;
     let ok = match &result {
         Ok(_) => true,
-        Err(e) if is_server_slow(e) => false,
+        Err(e) if counts(e) => false,
         Err(_) => return result,
     };
     let next = after(&before, ok, now);

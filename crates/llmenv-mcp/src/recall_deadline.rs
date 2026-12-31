@@ -14,12 +14,17 @@ mod cut;
 pub use cut::Cut;
 
 /// The budget of a session start. A healthy local server answers in milliseconds, so a few
-/// seconds covers a slow server. The value is fixed until a config key sets it (#4038).
+/// seconds covers a slow server. A config key can change it.
 const DEFAULT_SESSION_START_BUDGET: Duration = Duration::from_secs(5);
 
 /// The budget of a prompt and of a subagent start. The agent waits for these hooks, so the bound is
-/// shorter than the session start one. The value is fixed until a config key sets it (#4038).
+/// shorter than the session start one. A config key can change it.
 const DEFAULT_WAITING_BUDGET: Duration = Duration::from_secs(3);
+
+/// Per-call network timeout. Lifecycle hooks run on startup and every prompt, so
+/// a slow/dead remote ICM must not stall the agent. 2s balances real round-trips
+/// against not hanging the prompt.
+pub const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A hook flow that bounds the wall time of its recall calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,8 +43,8 @@ impl Flow {
         }
     }
 
-    /// The total wall time that the recall calls of one run of the flow may take.
-    fn budget(self) -> Duration {
+    /// The budget of the flow when no config key sets it.
+    fn default_budget(self) -> Duration {
         match self {
             Self::Session => DEFAULT_SESSION_START_BUDGET,
             Self::Turn | Self::Subagent => DEFAULT_WAITING_BUDGET,
@@ -52,29 +57,43 @@ impl Flow {
 pub struct Deadline {
     at: Instant,
     flow: Flow,
+    budget: Duration,
+    /// The timeout of one recall call, when a config key sets the budget.
+    call_timeout: Option<Duration>,
 }
 
 impl Deadline {
-    /// The deadline for a session start that begins now.
-    pub fn session_start() -> Self {
-        Self::new(Flow::Session)
+    /// The deadline for a session start that begins now. `secs` is the configured budget.
+    pub fn session_start(secs: Option<u32>) -> Self {
+        Self::new(Flow::Session, secs)
     }
 
     /// The deadline for a prompt that begins now.
-    pub fn turn_start() -> Self {
-        Self::new(Flow::Turn)
+    pub fn turn_start(secs: Option<u32>) -> Self {
+        Self::new(Flow::Turn, secs)
     }
 
     /// The deadline for a subagent start that begins now.
-    pub fn subagent_start() -> Self {
-        Self::new(Flow::Subagent)
+    pub fn subagent_start(secs: Option<u32>) -> Self {
+        Self::new(Flow::Subagent, secs)
     }
 
-    fn new(flow: Flow) -> Self {
+    fn new(flow: Flow, secs: Option<u32>) -> Self {
+        let configured = secs.map(|secs| Duration::from_secs(secs.into()));
+        let budget = configured.unwrap_or_else(|| flow.default_budget());
         Self {
-            at: Instant::now() + flow.budget(),
+            at: Instant::now() + budget,
             flow,
+            budget,
+            // A larger budget does not help a slow server while each call still ends at the
+            // default timeout.
+            call_timeout: configured.map(|budget| (budget / 2).max(HOOK_TIMEOUT)),
         }
+    }
+
+    /// The timeout of one recall call, when it differs from the client timeout.
+    pub fn call_timeout(self) -> Option<Duration> {
+        self.call_timeout
     }
 
     /// True once the deadline has passed.
@@ -99,6 +118,8 @@ impl Deadline {
         Self {
             at: Instant::now() + wait,
             flow: Flow::Session,
+            budget: Flow::Session.default_budget(),
+            call_timeout: None,
         }
     }
 
@@ -109,7 +130,7 @@ impl Deadline {
     }
 
     fn cut(self) -> Cut {
-        Cut::new(self.flow.name(), self.flow.budget().as_secs())
+        Cut::new(self.flow.name(), self.budget.as_secs())
     }
 }
 
@@ -140,6 +161,8 @@ mod tests {
         let deadline = Deadline {
             at: Instant::now() + Duration::from_millis(20),
             flow: Flow::Session,
+            budget: Flow::Session.default_budget(),
+            call_timeout: None,
         };
         let slow = async {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -159,7 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_that_finishes_in_time_keeps_its_value() -> anyhow::Result<()> {
-        let value = within(Some(Deadline::turn_start()), async {
+        let value = within(Some(Deadline::turn_start(None)), async {
             Ok::<_, anyhow::Error>(7)
         })
         .await?;
@@ -179,7 +202,7 @@ mod tests {
             let call = || async move {
                 if ok { Ok(n) } else { Err(anyhow::anyhow!("failed {n}")) }
             };
-            let bounded = runtime.block_on(within(Some(Deadline::turn_start()), call()));
+            let bounded = runtime.block_on(within(Some(Deadline::turn_start(None)), call()));
             let unbounded = runtime.block_on(within(None, call()));
             for result in [bounded, unbounded] {
                 match (ok, result) {
@@ -200,19 +223,42 @@ mod tests {
 
     #[test]
     fn each_flow_names_its_own_budget_in_the_notice() {
-        let start = Deadline::session_start().cut_notice();
+        let start = Deadline::session_start(None).cut_notice();
         assert!(
             start.contains("session start recall budget of 5 s"),
             "{start}"
         );
-        let turn = Deadline::turn_start().cut_notice();
+        let turn = Deadline::turn_start(None).cut_notice();
         assert!(turn.contains("turn start recall budget of 3 s"), "{turn}");
         assert!(turn.contains("llmenv doctor"), "{turn}");
     }
 
+    #[tokio::test]
+    async fn a_call_is_cut_at_a_configured_budget() {
+        let slow = || async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok::<_, anyhow::Error>(())
+        };
+        let error = within(Some(Deadline::turn_start(Some(1))), slow())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("budget of 1 s"), "{error}");
+    }
+
+    #[test]
+    fn a_configured_budget_sets_the_notice_and_the_call_timeout() {
+        let turn = Deadline::turn_start(Some(12));
+        assert!(turn.cut_notice().contains("budget of 12 s"));
+        assert_eq!(turn.call_timeout(), Some(Duration::from_secs(6)));
+        // A small budget keeps the default timeout of a call.
+        let small = Deadline::session_start(Some(1));
+        assert_eq!(small.call_timeout(), Some(HOOK_TIMEOUT));
+        assert_eq!(Deadline::turn_start(None).call_timeout(), None);
+    }
+
     #[test]
     fn the_subagent_start_notice_names_its_own_budget() {
-        let text = Deadline::subagent_start().cut_notice();
+        let text = Deadline::subagent_start(None).cut_notice();
         assert!(
             text.contains("subagent start recall budget of 3 s"),
             "{text}"
@@ -221,13 +267,15 @@ mod tests {
 
     #[test]
     fn a_deadline_in_the_past_has_passed_and_a_new_one_has_not() {
-        assert!(!Deadline::turn_start().has_passed());
+        assert!(!Deadline::turn_start(None).has_passed());
         let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(1)) else {
             return;
         };
         let past = Deadline {
             at: earlier,
             flow: Flow::Turn,
+            budget: Flow::Turn.default_budget(),
+            call_timeout: None,
         };
         assert!(past.has_passed());
     }

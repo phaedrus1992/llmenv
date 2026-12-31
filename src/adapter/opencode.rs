@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use std::collections::BTreeMap;
 
-use anyhow::Context as _;
 use schemars::JsonSchema;
 
 use super::AgentAdapter;
 use crate::merge::MergedManifest;
 use crate::paths::binary_on_path;
+#[cfg(test)]
 use llmenv_mcp::resolve::ResolvedKind;
 
 /// Adapter for opencode: writes `AGENTS.md` and `opencode.json` into the
@@ -20,15 +20,20 @@ pub struct OpencodeAdapter;
 
 mod hook_bridge;
 mod hook_entries;
+mod materialize;
 mod models;
 mod permissions;
+mod plugin_mcp;
 mod plugin_parse;
+mod plugins;
+mod registrations;
 mod tiers;
 mod translate;
 use hook_bridge::SUPPORTED_HOOK_EVENTS;
-use models::{render_opencode_default_models, render_opencode_providers};
+use registrations::registrations;
 #[cfg(test)]
 use translate::{OPENCODE_AGENT_KEYS, dropped_agent_keys, split_frontmatter};
+#[cfg(test)]
 use translate::{translate_agent_md, translate_command_md};
 
 const OPENCODE_JSON_FILE: &str = "opencode.json";
@@ -306,515 +311,7 @@ impl AgentAdapter for OpencodeAdapter {
     }
 
     fn materialize(&self, manifest: &MergedManifest, out: &Path) -> anyhow::Result<Vec<PathBuf>> {
-        super::skills::create_dir_owner_only(out)?;
-
-        let mut owned: Vec<PathBuf> = Vec::new();
-
-        // 1. AGENTS.md
-        // #1269: skip the file entirely when nothing resolved, rather than
-        // leaving a 0-byte AGENTS.md. Staying out of `owned` also means a copy
-        // written by an earlier render is reconciled away as a ghost.
-        super::skills::reject_hardcoded_config_path(&manifest.agents_md, "AGENTS.md")?;
-        if !manifest.agents_md.trim().is_empty() {
-            crate::paths::write_owner_only(&out.join("AGENTS.md"), manifest.agents_md.as_bytes())?;
-            owned.push(PathBuf::from("AGENTS.md"));
-        }
-
-        // 2. rules/*.md — written verbatim; paths collected for instructions[].
-        // opencode 2.x looks for a relative entry upward from the session folder, not in the
-        // config folder, so each entry is an absolute path (#2842).
-        let out_abs = std::path::absolute(out)?;
-        let mut instructions: Vec<String> = Vec::new();
-        for r in &manifest.rules {
-            if crate::paths::is_unsafe_join_target(r.rel.to_string_lossy().as_ref()) {
-                anyhow::bail!("path traversal in rules file: {}", r.rel.display());
-            }
-            super::skills::reject_hardcoded_config_path(&r.raw, &r.rel.to_string_lossy())?;
-            // `write_file_through_dirs`, not `create_dir_all` + `write_owner_only`: `out` persists
-            // across renders (the agent's live config dir), and a prior render's directory could have
-            // been replaced by a symlink between calls. `create_dir_all` would follow it (#1341-class
-            // TOCTOU, #1427).
-            crate::paths::dirfd::write_file_through_dirs(
-                out,
-                &r.rel,
-                r.raw.as_bytes(),
-                rustix::fs::Mode::from(0o600),
-            )
-            .with_context(|| format!("writing rules file {}", r.rel.display()))?;
-            instructions.push(out_abs.join(&r.rel).to_string_lossy().into_owned());
-            owned.push(r.rel.clone());
-        }
-
-        // 3. First-class skills (declared via `capabilities.skills`).
-        let skill_owned =
-            crate::adapter::skills::write_first_class_skills(out, &manifest.capabilities.skills)?;
-        owned.extend(skill_owned);
-
-        // Built-in `llmenv` skill: one reference file per enabled first-party
-        // feature. No-op when none are enabled.
-        owned.extend(crate::adapter::llmenv_skill::materialize_llmenv_skill(
-            out, manifest,
-        )?);
-
-        // #1130/#1333/#1335: opencode has no native output-style concept —
-        // render each declared output style as a generated skill instead.
-        // Resolve every plugin's payload dir and discover its skills *once*
-        // here (before writing anything), then reuse this same discovery
-        // both for the collision check below and for the actual skill
-        // write in the plugin loop (step 4d) — a second, separate directory
-        // walk there could observe a different result (TOCTOU).
-        // The plugin reference travels with its payload/skills in the same
-        // tuple (rather than a `Vec` zipped positionally against
-        // `manifest.plugins` afterwards) so the pairing can't silently drift
-        // if this construction ever grows a `filter`/skip step later
-        // (security-audit, #1335) — Crush already has exactly such a skip.
-        let plugin_payloads: Vec<(
-            &crate::plugins::resolve::ResolvedPlugin,
-            PathBuf,
-            Vec<crate::config::SkillSource>,
-        )> = manifest
-            .plugins
-            .iter()
-            .map(|plugin| {
-                let payload = super::resolve_plugin_payload(plugin, &manifest.marketplaces)?;
-                let skills = crate::adapter::skills::discover_plugin_skills(&payload)?;
-                anyhow::Ok((plugin, payload, skills))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let projected_plugin_skills: Vec<crate::adapter::output_styles::ProjectedPluginSkill> =
-            plugin_payloads
-                .iter()
-                .flat_map(|(plugin, _, skills)| {
-                    skills.iter().map(move |s| {
-                        crate::adapter::output_styles::ProjectedPluginSkill {
-                            skill_name: s.name.clone(),
-                            plugin_name: plugin.plugin.clone(),
-                        }
-                    })
-                })
-                .collect();
-        crate::adapter::output_styles::reject_plugin_skill_collisions(
-            &manifest.capabilities.output_styles,
-            &projected_plugin_skills,
-        )?;
-        for style in &manifest.capabilities.output_styles {
-            owned.extend(crate::adapter::output_styles::write_output_style_as_skill(
-                out, style,
-            )?);
-        }
-
-        // 4. Plugin content translation (commands, agents, MCP, skills, hooks).
-        let mut plugin_mcp_entries: std::collections::BTreeMap<String, serde_json::Value> =
-            std::collections::BTreeMap::new();
-        let mut plugin_skill_paths: Vec<PathBuf> = Vec::new();
-        let mut plugin_hooks: Vec<crate::config::Hook> = Vec::new();
-        // Hoisted: command/ dir needed by plugin and bundle sections below.
-        std::fs::create_dir_all(out.join("command"))?;
-
-        for (plugin, payload, plugin_skills) in &plugin_payloads {
-            // context-mode's native opencode plugin exports the 1.x shape, which opencode 2.0
-            // refuses to load (#2840), so it runs like any other plugin: its MCP server and its
-            // hooks go through the llmenv bridge.
-            if plugin.plugin == crate::config::CONTEXT_MODE_PLUGIN {
-                eprintln!(
-                    "warning: context-mode has no opencode 2.x plugin yet, so opencode gets its \
-                     MCP server and hooks only. Fix: none needed; this changes when context-mode \
-                     ships a 2.x build"
-                );
-            }
-            // 4a. Plugin-provided MCP (LLM_PROVIDER_MCP_JSON).
-            {
-                let mcp_json_path = payload.join("LLM_PROVIDER_MCP_JSON");
-                // #915: a missing file yields Ok(empty); only a real read/parse
-                // error warns, instead of an exists() guard masking permission
-                // errors as "no MCP config".
-                match parse_plugin_mcp_entries(&mcp_json_path, &plugin.plugin) {
-                    Ok(entries) => plugin_mcp_entries.extend(entries),
-                    Err(e) => eprintln!(
-                        "warning: {e} — skipping this plugin's MCP servers, other plugins \
-                         are unaffected."
-                    ),
-                }
-            }
-
-            // 4b. Translate commands/ from plugin
-            let cmd_dir = payload.join("commands");
-            if let Some(entries) = crate::paths::read_dir_optional(&cmd_dir)? {
-                for entry in entries {
-                    let entry = entry?;
-                    let path = entry.path();
-                    if path.extension().is_none_or(|e| e != "md") {
-                        continue;
-                    }
-                    let name = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "plugin '{}': command file '{}' has no valid file stem",
-                            plugin.plugin,
-                            path.display(),
-                        )
-                    })?;
-                    let source = crate::paths::bounded::asset_text(&path)?;
-                    let translated = translate_command_md(&source)?;
-                    let out_name = format!("command/__plugin_{name}.md");
-                    crate::paths::write_owner_only(&out.join(&out_name), translated.as_bytes())?;
-                    plugin_skill_paths.push(PathBuf::from(&out_name));
-                }
-            }
-
-            // 4c. Translate agents/ from plugin
-            let agent_dir = payload.join("agents");
-            if let Some(entries) = crate::paths::read_dir_optional(&agent_dir)? {
-                for entry in entries {
-                    let entry = entry?;
-                    let path = entry.path();
-                    if path.extension().is_none_or(|e| e != "md") {
-                        continue;
-                    }
-                    let name = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "plugin '{}': agent file '{}' has no valid file stem",
-                            plugin.plugin,
-                            path.display(),
-                        )
-                    })?;
-                    let source = crate::paths::bounded::asset_text(&path)?;
-                    let translated = translate_agent_md(&source)?;
-                    // opencode 2.x reads agents from `agents/`; a file in `command/` is a slash
-                    // command (#2844).
-                    let out_name = format!("agents/{name}.md");
-                    std::fs::create_dir_all(out.join("agents"))?;
-                    crate::paths::write_owner_only(&out.join(&out_name), translated.as_bytes())?;
-                    plugin_skill_paths.push(PathBuf::from(&out_name));
-                }
-            }
-
-            // 4d. Plugin-projected skills (skills dir inside a plugin payload).
-            // Reuses the `plugin_skills` discovered above (same walk the
-            // collision check used) instead of a second directory read.
-            let paths = crate::adapter::skills::write_first_class_skills(out, plugin_skills)?;
-            plugin_skill_paths.extend(paths);
-
-            // 4e. Plugin hooks from hooks/ dir — translate to top-level hooks.
-            {
-                let hooks_dir = payload.join("hooks");
-                for manifest_name in ["hooks.json", "claude-codex-hooks.json"] {
-                    let hooks_path = hooks_dir.join(manifest_name);
-                    // #915: parse_plugin_hooks returns Ok(empty) for a missing
-                    // manifest; a real read/parse error still warns + breaks.
-                    let mut parsed = match parse_plugin_hooks(&hooks_path, payload, &plugin.plugin)
-                    {
-                        Ok(Some(parsed)) => parsed,
-                        // Manifest of this name is absent — try the next candidate.
-                        Ok(None) => continue,
-                        Err(e) => {
-                            eprintln!(
-                                "warning: failed to parse '{}' for plugin '{}': {e} — \
-                                     skipping this plugin's hooks, other plugins are unaffected.",
-                                hooks_path.display(),
-                                plugin.plugin,
-                            );
-                            break;
-                        }
-                    };
-                    // Filter to supported events and command-only kinds at collection
-                    // time, same as §11 does for manifest hooks.
-                    parsed.retain(|hook| {
-                        if !SUPPORTED_HOOK_EVENTS.contains(&hook.event.as_str()) {
-                            eprintln!(
-                                "warning: opencode adapter does not support hook event \
-                             '{}' from plugin '{}' — skipping. Supported events: {}.",
-                                hook.event,
-                                plugin.plugin,
-                                SUPPORTED_HOOK_EVENTS.join(", ")
-                            );
-                            return false;
-                        }
-                        // Unreachable in practice: parse_plugin_hooks only ever
-                        // constructs HookHandlerKind::Command hooks (non-"command"
-                        // kinds are filtered out earlier, with their own warning).
-                        // Kept defensively in case that invariant ever changes.
-                        if matches!(hook.handler.kind, crate::config::HookHandlerKind::McpTool) {
-                            eprintln!(
-                                "warning: opencode adapter does not support mcp_tool hook \
-                             from plugin '{}' — skipping.",
-                                plugin.plugin,
-                            );
-                            return false;
-                        }
-                        true
-                    });
-                    plugin_hooks.extend(parsed);
-                    break; // only process one hooks manifest (no duplicates)
-                }
-            }
-        }
-
-        owned.extend(plugin_skill_paths);
-
-        // 5. Validate skills (frontmatter + hardcoded-path scan).
-        crate::adapter::skills::validate_written_skills(out, &owned)?;
-
-        // 6. Build opencode.json with what we have so far
-        // 7. MCP servers
-        let config_mcp = {
-            if !manifest.mcps.is_empty()
-                || manifest.capabilities.native_mcp.contains_key("opencode")
-            {
-                let mut mcp_obj = serde_json::Map::new();
-                for mcp in &manifest.mcps {
-                    let entry = match &mcp.kind {
-                        ResolvedKind::Stdio { command, args, env } => {
-                            let cmd: Vec<String> = std::iter::once(command.clone())
-                                .chain(args.iter().cloned())
-                                .collect();
-                            McpEntry::Local {
-                                command: cmd,
-                                environment: env.clone(),
-                                headers: mcp.headers.clone(),
-                                timeout: mcp.timeout,
-                            }
-                        }
-                        ResolvedKind::Remote { url, transport: _ } => McpEntry::Remote {
-                            url: url.clone(),
-                            headers: mcp.headers.clone(),
-                            timeout: mcp.timeout,
-                        },
-                    };
-                    let value = serde_json::to_value(&entry).map_err(|err| {
-                        anyhow::anyhow!(
-                            "MCP server '{}': failed to serialize entry: {err}",
-                            mcp.name
-                        )
-                    })?;
-                    mcp_obj.insert(mcp.name.clone(), value);
-                }
-                // Merge plugin-provided MCP entries (from LLM_PROVIDER_MCP_JSON).
-                for (k, v) in &plugin_mcp_entries {
-                    if mcp_obj.contains_key(k) {
-                        eprintln!(
-                            "warning: duplicate MCP server '{k}' from plugin — \
-                             last definition wins"
-                        );
-                    }
-                    mcp_obj.insert(k.clone(), v.clone());
-                }
-                // Overlay native_mcp.opencode
-                let mut mcp_value = serde_json::Value::Object(mcp_obj);
-                super::overlay_native_json(
-                    &mut mcp_value,
-                    manifest.capabilities.native_mcp.get("opencode"),
-                    "native_mcp.opencode",
-                )?;
-                if mcp_value.as_object().is_none_or(serde_json::Map::is_empty) {
-                    None
-                } else {
-                    Some(mcp_value)
-                }
-            } else {
-                None
-            }
-        };
-
-        // 8. LSP servers
-        let config_lsp = {
-            if !manifest.capabilities.lsp.is_empty() {
-                let mut lsp_entries: BTreeMap<String, LspServerEntry> = BTreeMap::new();
-                for srv in &manifest.capabilities.lsp {
-                    if srv.disabled {
-                        continue;
-                    }
-                    let cmd: Vec<String> = std::iter::once(srv.command.clone())
-                        .chain(srv.args.iter().cloned())
-                        .collect();
-                    let init_options = match &srv.init_options {
-                        Some(opts) => Some(serde_json::to_value(opts).map_err(|err| {
-                            anyhow::anyhow!(
-                                "LSP server '{}': failed to convert init_options to JSON: {err}",
-                                srv.name
-                            )
-                        })?),
-                        None => None,
-                    };
-                    lsp_entries.insert(
-                        srv.name.clone(),
-                        LspServerEntry {
-                            command: cmd,
-                            extensions: if srv.filetypes.is_empty() {
-                                None
-                            } else {
-                                Some(srv.filetypes.clone())
-                            },
-                            env: if srv.env.is_empty() {
-                                None
-                            } else {
-                                Some(srv.env.clone())
-                            },
-                            init_options,
-                        },
-                    );
-                }
-                if lsp_entries.is_empty() {
-                    None
-                } else {
-                    Some(lsp_entries)
-                }
-            } else {
-                None
-            }
-        };
-
-        let config_instructions = if !instructions.is_empty() {
-            Some(instructions)
-        } else {
-            None
-        };
-
-        // 9. Permissions — an ordered rule list; opencode applies the last rule that matches.
-        // Tier rules come first: opencode applies the last matching rule, so a user rule wins.
-        let config_permissions = {
-            let mut rules = tiers::tier_rules(manifest);
-            if let Some(user) = permissions::render(
-                &manifest.capabilities.permissions,
-                manifest.capabilities.native_permissions.get("opencode"),
-            )? {
-                rules.extend(user);
-            }
-            (!rules.is_empty()).then_some(rules)
-        };
-
-        // 9b. Model providers + default models.
-        let config_provider = {
-            let rendered = render_opencode_providers(&manifest.capabilities.model_providers);
-            let mut value = serde_json::to_value(&rendered)?;
-            super::overlay_native_json(
-                &mut value,
-                manifest.capabilities.native_model_providers.get("opencode"),
-                "native_model_providers.opencode",
-            )?;
-            value
-                .as_object()
-                .is_some_and(|o| !o.is_empty())
-                .then_some(value)
-        };
-        let (config_model, config_small_model) =
-            render_opencode_default_models(&manifest.capabilities);
-
-        // 10. Native overlay — reject modeled keys, then deep-merge
-        const OPENCODE_MODELED_KEYS: &[&str] = &[
-            "instructions",
-            "mcp",
-            "lsp",
-            "permission",
-            "permissions",
-            "provider",
-            "model",
-            "small_model",
-        ];
-        if let Some(native) = manifest.native.get("opencode") {
-            super::reject_modeled_native_keys(native, OPENCODE_MODELED_KEYS, "opencode")?;
-        }
-        let config = OpencodeConfig {
-            plugin: None,
-            mcp: config_mcp,
-            lsp: config_lsp,
-            schema: format!("./{OPENCODE_SCHEMA_FILE}"),
-            instructions: config_instructions,
-            permissions: config_permissions,
-            provider: config_provider,
-            model: config_model,
-            small_model: config_small_model,
-        };
-        let mut doc_value = serde_json::to_value(&config)?;
-        super::overlay_native_json(
-            &mut doc_value,
-            manifest.native.get("opencode"),
-            "native.opencode",
-        )?;
-        // #1270: a native null on a key already rendered must delete the key
-        // rather than persist an explicit JSON null (mirrors #1264's fix for
-        // the Claude Code adapter's settings.json). Runs after the last
-        // overlay so it catches every layer.
-        super::strip_json_nulls(&mut doc_value);
-        let json_bytes = serde_json::to_vec_pretty(&doc_value)?;
-        let out_path = out.join(OPENCODE_JSON_FILE);
-        crate::paths::write_owner_only(&out_path, &json_bytes)?;
-        owned.push(PathBuf::from(OPENCODE_JSON_FILE));
-
-        // opencode 2.x clients attach to one shared background server, which can run with the
-        // config folder of another scope. `disabled` makes each client start a private server
-        // that has this environment, as `--standalone` does (#2845).
-        crate::paths::write_owner_only(&out.join(OPENCODE_SERVICE_FILE), br#"{"disabled":true}"#)?;
-        owned.push(PathBuf::from(OPENCODE_SERVICE_FILE));
-
-        // Write JSON Schema sidecar.
-        if let Some(schema) = self.config_schema() {
-            let schema_bytes = serde_json::to_vec_pretty(&schema)?;
-            let schema_path = out.join(OPENCODE_SCHEMA_FILE);
-            crate::paths::write_owner_only(&schema_path, &schema_bytes)?;
-            owned.push(PathBuf::from(OPENCODE_SCHEMA_FILE));
-        }
-
-        // 11. Hook shim — merge manifest hooks + plugin hooks, generate JS plugin
-        let mut all_hooks: Vec<crate::config::Hook> = manifest
-            .capabilities
-            .hooks
-            .iter()
-            .filter(|hook| {
-                crate::adapter::hook_support::engine_can_run_hook(
-                    "opencode",
-                    SUPPORTED_HOOK_EVENTS,
-                    hook,
-                )
-            })
-            .cloned()
-            .collect();
-        all_hooks.extend(plugin_hooks);
-
-        let (pre_tools, lifecycle) = registrations(manifest)?;
-        let mcp_servers: Vec<&str> = manifest.mcps.iter().map(|m| m.name.as_str()).collect();
-        owned.extend(hook_bridge::write(
-            out,
-            &all_hooks,
-            &pre_tools,
-            &mcp_servers,
-            &lifecycle,
-            &manifest.capabilities.env,
-        )?);
-
-        // 12. Bundle-level commands/agents from manifest.files
-        for (rel, abs) in &manifest.files {
-            if crate::paths::is_unsafe_join_target(rel.to_string_lossy().as_ref()) {
-                anyhow::bail!("path traversal in bundle file: {}", rel.display());
-            }
-            let rel_str = rel.to_string_lossy();
-            if rel_str.starts_with("commands/") && rel_str.ends_with(".md") {
-                let source = crate::paths::bounded::asset_text(abs).map_err(|e| {
-                    anyhow::anyhow!("failed to read bundle file '{}': {e:#}", rel.display())
-                })?;
-                // The bundle copy at `rel` is already in a folder opencode reads, so the
-                // translation replaces it and the command is not listed two times (#2844).
-                let translated = translate_command_md(&source)?;
-                write_translated(out, rel, &translated)?;
-                owned.push(rel.clone());
-            }
-            if rel_str.starts_with("agents/") && rel_str.ends_with(".md") {
-                let source = crate::paths::bounded::asset_text(abs).map_err(|e| {
-                    anyhow::anyhow!("failed to read bundle file '{}': {e:#}", rel.display())
-                })?;
-                let translated = translate_agent_md(&source)?;
-                if owned.contains(rel) {
-                    eprintln!(
-                        "warning: bundle agent '{}' replaces the plugin agent of the same name \
-                         for opencode. Fix: rename one of the two agents",
-                        rel.display()
-                    );
-                }
-                write_translated(out, rel, &translated)?;
-                owned.push(rel.clone());
-            }
-        }
-
-        Ok(owned)
+        materialize::write_all(manifest, out)
     }
 
     fn config_schema(&self) -> Option<serde_json::Value> {
@@ -834,77 +331,8 @@ impl AgentAdapter for OpencodeAdapter {
     }
 }
 
-/// Write the translation of the bundle file `rel` over its copy in `out`.
-fn write_translated(out: &Path, rel: &Path, translated: &str) -> anyhow::Result<()> {
-    let dest = out.join(rel);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    crate::paths::write_owner_only(&dest, translated.as_bytes())
-        .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", dest.display()))
-}
-
-/// The gate and lifecycle registrations for `manifest`. The every-tool session-log entry runs the
-/// gate too, so when it is present the gate needs no entry of its own (#1442).
-fn registrations(
-    manifest: &MergedManifest,
-) -> anyhow::Result<(Vec<&'static str>, Vec<hook_bridge::LifecycleHook>)> {
-    let gate = hook_bridge::pre_tool_hook_tools(manifest);
-    let lifecycle = lifecycle_hooks(manifest, !gate.is_empty())?;
-    if lifecycle.iter().any(|h| h.event == "PreToolUse") {
-        Ok((Vec::new(), lifecycle))
-    } else {
-        Ok((gate, lifecycle))
-    }
-}
-
-/// The lifecycle registrations of the engine-neutral events that opencode can fire (#1439, #382,
-/// #499, #317, #231). `gate_needed` says that the `pre_tool_use` gate names tools. A session-log
-/// entry for `pre_tool_use` runs on every tool call, so it carries the gate's fail-closed run and
-/// replaces the gate's own entry (#1442).
-fn lifecycle_hooks(
-    manifest: &MergedManifest,
-    gate_needed: bool,
-) -> anyhow::Result<Vec<hook_bridge::LifecycleHook>> {
-    let hook = |event: &'static str, neutral: &str, fail_closed: bool| {
-        Ok::<_, anyhow::Error>(hook_bridge::LifecycleHook {
-            event,
-            command: super::hook_program::hook_command(&format!(
-                "hook-run {neutral} --engine opencode"
-            ))?,
-            fail_closed,
-        })
-    };
-    let mut out = vec![
-        hook("SessionStart", "session_start", false)?,
-        hook("SessionEnd", "session_end", false)?,
-    ];
-    let turn_start = super::lifecycle_event_registered(manifest, "turn_start");
-    // #317: the rules digest runs on UserPromptSubmit, so the layer registers the event itself.
-    if super::slippage_rule_reinjection_enabled(manifest)
-        && !manifest.session_log.any_sink_enabled()
-        && !turn_start
-    {
-        out.push(hook("UserPromptSubmit", "user_prompt_submit", false)?);
-    }
-    // #499: continuous per-prompt memory recall, gated because it runs on every prompt.
-    if turn_start {
-        out.push(hook("UserPromptSubmit", "turn_start", false)?);
-    }
-    if manifest.session_log.any_sink_enabled() {
-        out.push(hook("UserPromptSubmit", "user_prompt_submit", false)?);
-        out.push(hook("PreToolUse", "pre_tool_use", gate_needed)?);
-        out.push(hook("PostToolUse", "post_tool_use", false)?);
-        out.push(hook("Stop", "stop", false)?);
-    } else if super::lifecycle_event_registered(manifest, "stop") {
-        // #231/#317: the task tracker's Stop reminder and the self-critique layer each need their
-        // own registration. The `else` keeps a session-log setup from registering `Stop` twice.
-        out.push(hook("Stop", "stop", false)?);
-    }
-    Ok(out)
-}
-
-use plugin_parse::{parse_plugin_hooks, parse_plugin_mcp_entries};
+#[cfg(test)]
+use plugin_parse::parse_plugin_hooks;
 
 #[cfg(test)]
 mod tests {
@@ -1142,12 +570,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -1182,12 +612,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -2753,12 +2185,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
         )
     }
@@ -2844,30 +2278,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_plugin_mcp_entries_reads_valid_mapping() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, r#"{"srv": {"type": "local", "command": ["x"]}}"#).unwrap();
-        let entries = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap();
-        assert!(entries.contains_key("srv"));
-    }
-
-    #[test]
-    fn parse_plugin_mcp_entries_rejects_non_mapping() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, "- not\n- a\n- mapping\n").unwrap();
-        let err = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap_err();
-        assert!(err.to_string().contains("must be a mapping"));
-    }
-
-    #[test]
     fn materialize_plugin_mcp_entries_written_and_deduped() {
         let out = tempfile::tempdir().unwrap();
         let plugin_dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            plugin_dir.path().join("LLM_PROVIDER_MCP_JSON"),
-            r#"{"shared": {"type": "local", "command": ["from-plugin"]}}"#,
+            plugin_dir.path().join(".mcp.json"),
+            r#"{"shared": {"command": "from-plugin"}, "extra": {"command": "from-plugin"}}"#,
         )
         .unwrap();
         let (plugins, marketplaces) = plugin_manifest(plugin_dir.path());
@@ -2892,11 +2308,14 @@ mod tests {
         OpencodeAdapter.materialize(&manifest, out.path()).unwrap();
         let raw = std::fs::read_to_string(out.path().join(OPENCODE_JSON_FILE)).unwrap();
         let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        // Plugin entry (last-write-wins) must have overridden the manifest MCP.
+        // The manifest server keeps its name, and the other plugin server is added.
+        assert_eq!(doc["mcp"]["shared"]["url"], "http://example.com");
         assert_eq!(
-            doc["mcp"]["shared"]["command"],
+            doc["mcp"]["extra"]["command"],
             serde_json::json!(["from-plugin"])
         );
+        let bridge = std::fs::read_to_string(out.path().join("plugin/llmenv-hooks.json"));
+        assert!(bridge.is_ok_and(|table| table.contains("extra")));
     }
 
     #[test]
@@ -2904,7 +2323,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let plugin_dir = tempfile::tempdir().unwrap();
         std::fs::write(
-            plugin_dir.path().join("LLM_PROVIDER_MCP_JSON"),
+            plugin_dir.path().join(".mcp.json"),
             "- not\n- a\n- mapping\n",
         )
         .unwrap();
@@ -2941,6 +2360,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(bad_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
                 crate::plugins::resolve::ResolvedPlugin {
                     marketplace: "test".into(),
@@ -2948,6 +2368,7 @@ mod tests {
                     collection: String::new(),
                     install_path: Some(good_dir.path().to_str().unwrap().into()),
                     git_commit_sha: None,
+                    pin: None,
                 },
             ],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
@@ -2955,6 +2376,7 @@ mod tests {
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -3021,46 +2443,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_plugin_mcp_entries_missing_file_is_empty() {
-        // #915: a missing MCP file means the plugin ships no MCP config — empty,
-        // not an error (the caller no longer guards with exists()).
-        let tmp = tempfile::tempdir().unwrap();
-        let entries =
-            parse_plugin_mcp_entries(&tmp.path().join("does-not-exist"), "my-plugin").unwrap();
-        assert!(entries.is_empty());
-    }
-
-    // #915: a non-NotFound read error (EACCES) still errors, so it isn't
-    // silently dropped now that the exists() guard is gone.
-    #[cfg(unix)]
-    #[test]
-    fn parse_plugin_mcp_entries_unreadable_file_errors() {
-        use std::os::unix::fs::PermissionsExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("d");
-        std::fs::create_dir(&dir).unwrap();
-        let mcp_path = dir.join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, "{}").unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let result = parse_plugin_mcp_entries(&mcp_path, "my-plugin");
-        let readable_anyway = std::fs::read_dir(&dir).is_ok();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        if readable_anyway {
-            return; // running as root / FS ignores perms — can't exercise EACCES
-        }
-        assert!(result.unwrap_err().to_string().contains("failed to read"));
-    }
-
-    #[test]
-    fn parse_plugin_mcp_entries_invalid_yaml_errors() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-        std::fs::write(&mcp_path, ": invalid yaml :::").unwrap();
-        let err = parse_plugin_mcp_entries(&mcp_path, "my-plugin").unwrap_err();
-        assert!(err.to_string().contains("failed to parse"));
-    }
-
-    #[test]
     fn parse_plugin_hooks_missing_file_is_none() {
         // #915: a missing hooks manifest of this name yields Ok(None) — the
         // caller tries the next candidate name — not an error.
@@ -3097,6 +2479,7 @@ mod tests {
                 collection: String::new(),
                 install_path: None,
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![],
             ..Default::default()
@@ -3118,12 +2501,14 @@ mod tests {
                 collection: String::new(),
                 install_path: Some(plugin_dir.path().to_str().unwrap().into()),
                 git_commit_sha: None,
+                pin: None,
             }],
             marketplaces: vec![crate::plugins::resolve::ResolvedMarketplace {
                 name: "test".into(),
                 source: String::new(),
                 install_location: None,
                 head: None,
+                live_location: None,
             }],
             ..Default::default()
         };
@@ -3737,17 +3122,6 @@ mod tests {
             let _ = parse_plugin_hooks(&hooks_path, tmp.path(), "test-plugin");
         }
 
-        /// #1017: `parse_plugin_mcp_entries` deserializes a plugin-provided
-        /// `LLM_PROVIDER_MCP_JSON` file — genuinely untrusted input, unlike
-        /// the adapter's own `McpEntry` construction path — and must never
-        /// panic regardless of content.
-        #[test]
-        fn parse_plugin_mcp_entries_never_panics_on_arbitrary_content(content in ".{0,200}") {
-            let tmp = tempfile::tempdir().unwrap();
-            let mcp_path = tmp.path().join("LLM_PROVIDER_MCP_JSON");
-            std::fs::write(&mcp_path, &content).unwrap();
-            let _ = parse_plugin_mcp_entries(&mcp_path, "test-plugin");
-        }
     }
 
     #[test]
@@ -4149,49 +3523,9 @@ mod tests {
 
     // -- property-based tests: plugin-supplied config parsing (#1282) --
     //
-    // The no-panic property over arbitrary content already exists above
-    // (`parse_plugin_hooks_never_panics_on_arbitrary_content` /
-    // `parse_plugin_mcp_entries_never_panics_on_arbitrary_content`, #1017).
-    // What's missing is a round-trip property for *valid* manifests — added
-    // below, reusing the shared `arb_yaml_value` generator (`skills.rs`)
-    // rather than hand-rolling a new arbitrary-JSON generator for this file.
-
-    use crate::adapter::skills::arb_yaml_value;
-
-    /// A top-level YAML mapping of `name -> arbitrary value`, matching the
-    /// shape `parse_plugin_mcp_entries` actually expects (a mapping of MCP
-    /// server name to its config).
-    fn arb_mcp_entries_mapping() -> impl Strategy<Value = serde_yaml::Mapping> {
-        proptest::collection::vec(("[a-z][a-z0-9_-]{0,10}", arb_yaml_value(2)), 0..4).prop_map(
-            |pairs| {
-                let mut m = serde_yaml::Mapping::new();
-                for (k, v) in pairs {
-                    m.insert(serde_yaml::Value::String(k), v);
-                }
-                m
-            },
-        )
-    }
+    // The round-trip property for a valid manifest. The no-panic property is above.
 
     proptest! {
-        /// A valid top-level mapping round-trips: every key survives, and
-        /// each value converts to the same JSON shape production already
-        /// asserts (`serde_json::to_value` over the YAML mapping).
-        #[test]
-        fn parse_plugin_mcp_entries_roundtrips_valid_mapping(mapping in arb_mcp_entries_mapping()) {
-            let tmp = tempfile::tempdir().unwrap();
-            let path = tmp.path().join("mcp.yaml");
-            let yaml_value = serde_yaml::Value::Mapping(mapping.clone());
-            std::fs::write(&path, serde_yaml::to_string(&yaml_value).unwrap()).unwrap();
-            let parsed = parse_plugin_mcp_entries(&path, "test-plugin").unwrap();
-            let expected = serde_json::to_value(&mapping)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone();
-            prop_assert_eq!(parsed, expected);
-        }
-
         /// A valid manifest with one event/group and 1..4 command hooks
         /// round-trips: every command hook is emitted in order, with its
         /// matcher preserved and `${CLAUDE_PLUGIN_ROOT}` resolved to the

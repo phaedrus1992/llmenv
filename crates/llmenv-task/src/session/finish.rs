@@ -74,7 +74,29 @@ pub struct FinishOutcome {
     pub abandoned: Vec<Task>,
 }
 
-fn unfinished_error(id: &str, unfinished: &[&Task]) -> anyhow::Error {
+/// The line that names the unfinished sub-tasks of a done task, or an empty text.
+fn orphan_hint(unfinished: &[&Task], tasks: &[Task]) -> String {
+    let done = |slug: &str| {
+        tasks
+            .iter()
+            .any(|t| t.slug == slug && t.state == crate::TaskState::Done)
+    };
+    let orphans: Vec<&str> = unfinished
+        .iter()
+        .filter(|t| t.parent.as_deref().is_some_and(done))
+        .map(|t| t.slug.as_str())
+        .collect();
+    if orphans.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nThese are open sub-tasks of done tasks: {}. Close each one with `llmenv task done \
+         <slug> --force`.",
+        orphans.join(", ")
+    )
+}
+
+fn unfinished_error(id: &str, unfinished: &[&Task], tasks: &[Task]) -> anyhow::Error {
     let list: String = unfinished
         .iter()
         .map(|t| format!("\n  {} {} {}", t.state.as_str(), t.slug, t.title))
@@ -82,9 +104,10 @@ fn unfinished_error(id: &str, unfinished: &[&Task]) -> anyhow::Error {
     anyhow::anyhow!(
         "session '{session}' has {n} unfinished task(s):{list}\nFinish them with `llmenv task done \
          <slug>`, drop one with `llmenv task clear <slug>`, or pass --abandon-open to mark \
-         them abandoned and finish the session anyway.",
+         them abandoned and finish the session anyway.{hint}",
         session = id,
-        n = unfinished.len()
+        n = unfinished.len(),
+        hint = orphan_hint(unfinished, tasks)
     )
 }
 
@@ -111,7 +134,7 @@ pub fn finish_session(
         // (#2416).
         let unfinished: Vec<&Task> = tasks.iter().filter(|t| !t.is_settled()).collect();
         if !unfinished.is_empty() && !abandon_open {
-            return Err(unfinished_error(id, &unfinished));
+            return Err(unfinished_error(id, &unfinished, &tasks));
         }
         let total = tasks.len() as u64;
         let done = tasks

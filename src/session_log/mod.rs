@@ -26,9 +26,12 @@ pub(crate) mod reaper;
 pub(crate) mod redact;
 pub(crate) mod rotation;
 pub mod scope_header;
+mod shrink;
 pub(crate) mod state;
 pub mod tracing_layer;
 pub(crate) mod transcript;
+pub(crate) mod transcript_queue;
+pub(crate) mod unseen;
 
 pub(crate) use detached_log::{
     detached_child_log_path, redirect_stderr_to_bounded_log, redirect_stderr_to_detached_log,

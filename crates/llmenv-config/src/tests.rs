@@ -346,3 +346,24 @@ proptest! {
         prop_assert!(Config::load(&p).is_ok());
     }
 }
+
+#[test]
+fn load_expands_tilde_in_an_index_path_of_the_capabilities_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("config.yaml");
+    let yaml = "capabilities:\n  features:\n    codebase_memory:\n      - when: [proj]\n        \
+                    index_path: ~/cache/cbm\n";
+    std::fs::write(&p, yaml).unwrap();
+    let entry = Config::load(&p).unwrap().own_codebase_memory().remove(0);
+    assert!(!entry.index_path.unwrap().starts_with('~'));
+}
+
+#[test]
+fn context_mode_of_the_capabilities_table_is_enabled_unless_the_root_block_says_no() {
+    let on = "capabilities:\n  features:\n    context_mode:\n      enabled: true\n";
+    let config: Config = serde_yaml::from_str(on).unwrap();
+    assert!(config.context_mode_enabled());
+    let off = format!("features:\n  context_mode:\n    enabled: false\n{on}");
+    let config: Config = serde_yaml::from_str(&off).unwrap();
+    assert!(!config.context_mode_enabled());
+}

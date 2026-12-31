@@ -214,6 +214,42 @@ llmenv doesn't model, but cannot loosen what the renderer produced. `hooks`
 keeps the hard error because it is an array of matcher groups, where "additive"
 has no unambiguous meaning; use `native_hooks` for those.
 
+## Claude Code sandbox
+
+(the `native:` block was added in v1.0.0)
+
+llmenv has no typed config for the Claude Code `sandbox` setting.
+Set it in the `native:` block, and llmenv writes it into `settings.json`:
+
+```yaml
+native:
+  claude_code:
+    sandbox:
+      enabled: true
+      filesystem:
+        allowRead:
+          - ~/.ssh/known_hosts
+      credentials:
+        preset: standard
+      allowNewRepositories: true
+```
+
+| Key | Claude Code version | Effect |
+| ----- | ----- | ----- |
+| `sandbox.credentials.preset` | 2.1.341 | `standard`, the default, hides common credential locations from sandboxed commands. `none` leaves them readable. |
+| `sandbox.filesystem.allowRead` | 2.1.77 | Allows reads inside a denied region. From 2.1.341 it also opens a location that is hidden by default. |
+| `sandbox.allowNewRepositories` | 2.1.346 | macOS: sandboxed commands can create or clone a repository in a new folder, up to two levels inside the working directory. It weakens the sandbox. |
+| `sandbox.bwrapPath`, `sandbox.socatPath` | 2.1.133 | Linux: the `bwrap` and `socat` programs to start. Managed settings only. |
+| `sandbox.allowManagedExcludedCommandsOnly` | 2.1.345 | Only an administrator can exclude a command from the sandbox. Managed settings only. |
+
+With the sandbox on, a command that needs a saved login can fail from 2.1.341.
+This affects `git` over SSH, SSH commit signing, `gh`, and cloud command-line tools.
+Open the one location that the command needs with `filesystem.allowRead`, or set `credentials.preset` to `none`.
+From 2.1.345, a managed `sandbox` value that is not valid can restrict commands or stop startup.
+
+A key that you remove from `native:` can stay in a `settings.json` that exists already ([#4700](https://github.com/phaedrus1992/llmenv/issues/4700)).
+After you remove a sandbox key, check `settings.json` and delete the key there.
+
 ## What the Claude Code adapter emits
 
 For each materialized environment, the adapter writes (all with `0600`
@@ -276,6 +312,19 @@ See [Agent config](commands.md#agent-config).
 No other engine has this event, so only Claude Code sessions keep an agent-config document.
 
 See [Which hooks each engine supports](#which-hooks-each-engine-supports) for the other events.
+
+## Claude Code instructions in your home folder
+
+(added in v3.16.0)
+
+llmenv sets `CLAUDE_CONFIG_DIR` for each Claude Code session.
+From version 2.1.347, Claude Code then reads no instructions from `~/.claude`, so a `~/.claude/CLAUDE.md` or `~/.claude/rules/` that you wrote yourself has no effect in a llmenv session.
+`llmenv doctor` warns when Claude Code is that new and one of them holds text.
+It does not warn about a file or folder that the config folder of the current shell already imports or links.
+
+Claude Code documents two manual steps: add the line `@~/.claude/CLAUDE.md` to the `CLAUDE.md` in the config folder, and make its `rules` folder a link to `~/.claude/rules`.
+llmenv renders that folder again, so a hand edit there does not last.
+Move the text into a llmenv bundle instead, as `AGENTS.md` and files under `rules/`.
 
 ## Which hooks each engine supports
 
@@ -453,6 +502,11 @@ Claude Code adapter. The events and their opencode sources are listed under
 The llmenv plugin uses the opencode 2.0 plugin API, which opencode 1.x cannot load.
 `llmenv doctor` reports an installed opencode older than 2.0 as unsupported, with `opencode upgrade` as the fix.
 context-mode has no opencode 2.x plugin yet, so opencode gets its MCP server and its hooks, and not its native plugin.
+
+(changed in v3.16.0) opencode gets the MCP servers that a plugin declares in `.mcp.json` or in `.claude-plugin/plugin.json`.
+llmenv translates them to the opencode form, and writes `${NAME}` as `{env:NAME}`.
+A server that opencode cannot read is left out with a warning that names the plugin.
+A server of yours in `mcp:` wins over a plugin server of the same name.
 
 The plugin gives every hook the payload that Claude Code sends: a Claude Code tool name (`shell` arrives as `Bash`, `read` as `Read`), Claude Code argument keys (`path` arrives as `file_path`), the session id of the call, and the project folder as `cwd`.
 An MCP tool arrives as `mcp__<server>__<tool>`.

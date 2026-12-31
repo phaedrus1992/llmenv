@@ -1,4 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+mod hash_parts;
+use hash_parts::{hash_native_capability_map, hash_post_materialize};
+
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -209,24 +212,8 @@ pub fn hash_manifest(m: &MergedManifest) -> anyhow::Result<String> {
     hash_native_capability_map(&mut h, &m.capabilities.native_plugins)?;
     hash_native_capability_map(&mut h, &m.capabilities.native_mcp)?;
     hash_native_capability_map(&mut h, &m.capabilities.native_model_providers)?;
+    hash_post_materialize(&mut h, &m.capabilities.post_materialize)?;
     Ok(hex::encode(h.finalize()))
-}
-
-/// Hash a per-engine YAML map (e.g. `capabilities.native_hooks`) into `h`.
-/// Uses the same length-prefix encoding as `m.native` so the two are domain-
-/// separated by the call order rather than a prefix byte.
-fn hash_native_capability_map(
-    h: &mut Sha256,
-    map: &std::collections::BTreeMap<String, serde_yaml::Value>,
-) -> anyhow::Result<()> {
-    h.update((map.len() as u64).to_le_bytes());
-    for (key, value) in map {
-        update_len_prefixed(h, key.as_bytes());
-        let serialized = serde_yaml::to_string(value)
-            .map_err(|e| anyhow::anyhow!("serializing native capability key '{key}': {e}"))?;
-        update_len_prefixed(h, serialized.as_bytes());
-    }
-    Ok(())
 }
 
 /// Selects which cache folders `prune` targets.
@@ -1417,6 +1404,7 @@ mod tests {
                         collection: "c".into(),
                         install_path: None,
                         git_commit_sha: None,
+                        pin: None,
                     }],
                     vec![],
                 );
@@ -1435,6 +1423,7 @@ mod tests {
                     source: "https://example.com/x.git".into(),
                     install_location: None,
                     head: Some(head.into()),
+                    live_location: None,
                 };
                 let ha = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h1)])).unwrap();
                 let hb = hash_manifest(&manifest("x", vec![], vec![], vec![mk(&h2)])).unwrap();

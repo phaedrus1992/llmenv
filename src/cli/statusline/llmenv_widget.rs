@@ -770,6 +770,7 @@ mod tests {
                 total: 12,
                 errors: 1,
             }),
+            context_mode: false,
             mcps: Some(CountData {
                 total: 7,
                 errors: 0,

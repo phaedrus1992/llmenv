@@ -505,9 +505,9 @@ Its `MCP servers:` section prints one line for each managed server: a pass, or a
 
 ### Background work: request ids and checkpoints (added in v3.12.0)
 
-Four jobs run in a detached child so a hook returns at once:
-post-session consolidation, the ICM store of a web fetch, the transcript record of a session event,
-and the `codebase-memory-mcp` index.
+Three jobs run in a detached child so a hook returns at once:
+post-session consolidation, the ICM store of a web fetch, and the `codebase-memory-mcp` index.
+(changed in v3.16.0) Transcript events go to the [transcript queue](#transcript-queue) and have no job file.
 Each job writes a checkpoint file under `<state dir>/checkpoints/` before it starts,
 and deletes the file when it succeeds.
 If the child dies, or ICM is down, the file stays.
@@ -524,7 +524,7 @@ See [Background work](troubleshooting.md#background-work-that-did-not-finish).
 (added in v3.14.0) If llmenv cannot save a checkpoint, it shows a notice at every session start until the state folder is fixed.
 The save is what fails, so llmenv cannot store a count of failed starts toward the 3-attempt cap.
 
-A resumed memory store or transcript record must not store the same thing twice.
+A resumed memory store must not store the same thing twice.
 llmenv derives a request id from the event, so a resume sends the same id.
 The child records each stored id in `<state dir>/idempotency/<session>.json` (the last 1000 ids)
 and skips an id that is already there.
@@ -676,6 +676,8 @@ details.
 By default, llmenv sends each memory once per model context.
 It chooses memories from the prompt, the recent tool calls, the newest tool error, and the task of a new subagent.
 A compaction or `/clear` resets the state, so the scope-tagged memories go out again.
+(changed in v3.16.0) The query of a prompt or a subagent has 200 characters at most, because the time of a recall follows the length of its query.
+An error recall keeps 600 characters.
 Set `features.memory[].adaptive_recall: false` to send the same scope-tagged memories on every prompt.
 See [`memory:`](configuration.md#featuresmemory) and [`hook-run`](commands.md#hook-run).
 
@@ -683,19 +685,70 @@ See [`memory:`](configuration.md#featuresmemory) and [`hook-run`](commands.md#ho
 The keyword and topic fanouts run only when those recalls leave room in the 8,000-byte budget, because fanout memories only fill the bytes that are left.
 A recall skipped for the budget counts in the "recall queries skipped" notice.
 When the budget is already full before the first recall, no recall runs for that prompt.
-When the first recalls take more than 1.5 seconds, the fanouts do not run, and the llmenv log records the skip.
+When the first recalls take more than half of the turn budget, 1.5 seconds by default, the fanouts do not run, and the llmenv log records the skip.
 
 (added in v3.15.0) The recall calls of one hook run share a time budget.
-A session start has 5 seconds, and a prompt and a subagent start have 3 seconds each.
+By default, a session start has 5 seconds, and a prompt and a subagent start have 3 seconds each.
 A call that runs past the budget is cut, and the agent gets a notice that names the budget.
 A slow memory server therefore cannot hold a prompt or a subagent start for longer than the budget.
 A cut call is not a failed recall, and a scope set with a cut call is not marked as sent.
 The recall circuit breaker counts a call that started in time and was cut as a failed call.
 A call that the budget cut before it started is not counted.
-After three failed recall calls in a row, the breaker skips recall for five minutes and prints one notice.
-The budgets are fixed, and no config key sets them.
+After three failed recall calls in a row, the breaker skips recall for five minutes.
+(changed in v3.16.0) Each agent hears about an outage one time in a session, and one time when recall works again.
+(changed in v3.16.0) Set `session_start_budget_secs` and `turn_start_budget_secs` on the
+`features.memory` entry to change the two budgets, from 1 to 20 seconds.
+With a key set, each recall call of that flow can take half of the budget, and 2 seconds at least.
+The keys do not change the recall of a failed tool call, which keeps a timeout of 2 seconds.
+They have no effect with `adaptive_recall: false`.
+
+### Saved session start
+
+(added in v3.16.0)
+
+The saved copy needs `adaptive_recall`, which is on by default.
+llmenv keeps a copy of the last good session-start memories in the state directory, readable by your user only.
+When the memory server gives no answer at session start, llmenv sends the saved copy and tells the agent how old it is.
+Each part has its own copy: the wake-up pack, the project memories, and each scope recall.
+Set `recall_cache_max_age_hours` on the `features.memory` entry to change the age limit of 24 hours.
+The value `0` turns the copy off and deletes the copy of the current project.
+
+When the circuit breaker skips the scope recalls of a prompt, a later prompt runs them.
+
+### Transcript queue
+
+(added in v3.16.0)
+
+Each hook appends its event to a file in `<state dir>/transcript-queue/`, one file for each session and memory server.
+The hook does not call the memory server, so a slow or dead server cannot delay or fail it.
+One background sender records the events in order, and starts the transcript of a session when it sends the first one.
+Tool events that follow each other become one record with the role `tool`, 16 KB at most.
+Such a group is ready when the next event does not fit, when a prompt or a reply follows, or after 60 seconds.
+A ready group goes out the next time the sender runs.
+An event of any session, or `llmenv drain`, starts the sender.
+The text names the time, tool, and kind of each event.
+(changed in v3.16.0) A record of a tool result holds no image data and no content that the model never saw.
+The result of an edit tool does not repeat the input of the call or the old file.
+A record over the size limit keeps valid JSON: llmenv cuts its long strings.
+When the server does not answer, the events wait on disk for up to 7 days.
+The queue holds 1 GB at most. When it is full, llmenv drops new tool events and keeps all other events.
+The agent gets one notice at the start of an outage, one each hour while events wait, and one when the queue is empty again.
+`llmenv doctor` shows the number of waiting events, the age of the oldest one, and the server that they wait for.
+A record that the server refuses 3 times, at least 1 hour apart, is skipped with a notice.
+A crash or a timeout can store one record two times. Both copies have the same `request_id`.
+
+When an `icm_memory_store` call of the agent does not reach the server, llmenv saves it (added in v3.16.0).
+A session start stores it, and with the transcript on, the sender does also after it reaches the server.
+The sender starts a failed job again one time each hour at most.
+This needs `adaptive_recall`, which registers the hook for a failed tool call.
+A call that ICM refused is not saved.
+A call that timed out or lost its connection can be in ICM already, so ICM can get one memory two times.
 
 ### Write breaker
+
+(changed in v3.16.0) The transcript queue has one breaker for each server, in `write-breaker-<key>.json`.
+There, every failure counts, also an HTTP error such as 401, but not a record that the server refuses.
+The rest of this section covers the other memory writes.
 
 (added in v3.15.0) Memory writes have their own circuit breaker, which keeps a slow server from costing one timeout for each queued write.
 The writes are the transcript records, the stores of web memories, and the rules that a consolidation run stores.
@@ -754,7 +807,7 @@ ICM has no setting that removes old data, and it gets slower as its data grows.
 
 | Check | Warns when | What to do |
 | --- | --- | --- |
-| Transcript size | ICM holds more than 400,000 transcript messages, or it does not answer in 10 seconds. Its writes time out near 500,000. Doctor checks this only while `session_log.transcript` is on. | Delete old transcripts. |
+| Transcript size | ICM holds more than 400,000 transcript messages, or it does not answer in 10 seconds. Its writes time out near 500,000. Doctor checks this only while `session_log.transcript` is on. | Delete old transcripts, such as with `icm transcript prune` on the server host. |
 | Transcript age | The oldest message is older than 97 days. Doctor checks this only for a memory server that other hosts use, and only while `session_log.transcript` is on. | Check the cleanup job on the server. |
 | Large topics | A topic holds more than 100 memories. | Run [`llmenv memory consolidate <topic>`](commands.md#memory). |
 
@@ -763,9 +816,11 @@ Three kinds of data grow, and each one has its own cleanup:
 - **Memories.** Use [`llmenv memory prune`](commands.md#memory) for old memories of low importance, and `llmenv memory consolidate` for a large topic.
 - **ICM transcripts.** ICM has no call that deletes them over MCP, so llmenv cannot do it.
   On the server host, `icm transcript forget <session>` deletes one session.
+  Make a backup of the database before you delete.
+  With icm 0.11.12 or later, `icm transcript prune --older-than <DAYS>` deletes old messages and empty sessions there, and `--dry-run` only counts them.
+  It also rebuilds the search index and runs `VACUUM`, which needs free disk space of up to two times the size of the database.
   For a daily cleanup, run a job on that host that deletes old rows of the `messages` table in small transactions.
   Tool messages are about 90% of the rows, so a shorter age for them saves the most.
-  Make a backup of the database first.
 - **Session files of Claude Code.** Claude Code deletes them itself, after the number of days in its `cleanupPeriodDays` setting.
   The default is 30. A lower number saves disk space, and a higher number keeps old sessions available for `claude --resume`.
   Set it in the native Claude Code settings:

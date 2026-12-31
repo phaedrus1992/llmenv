@@ -380,7 +380,7 @@ fn github_clone_url(name: &str, repo: &str) -> Result<String> {
 }
 
 /// True for a full git commit id: 40 hex digits (SHA-1) or 64 (SHA-256).
-fn is_commit_sha(text: &str) -> bool {
+pub(super) fn is_commit_sha(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -474,7 +474,7 @@ pub(super) fn git_subdir_source(name: &str, raw: &serde_json::Value) -> Result<(
 
 /// `path` as a relative directory inside a clone: no leading `./` or trailing `/`, no `..`, no
 /// empty or control-character parts.
-fn clean_subdir(name: &str, path: &str) -> Result<String> {
+pub(super) fn clean_subdir(name: &str, path: &str) -> Result<String> {
     let trimmed = path.trim_start_matches("./").trim_end_matches('/');
     let bad = trimmed.is_empty()
         || trimmed.starts_with('/')
@@ -665,7 +665,7 @@ pub(crate) fn sync_plugin_entry(
 
 /// Where Claude Code reads a plugin's manifest: `.claude-plugin/plugin.json`, or `plugin.json` at
 /// the plugin root.
-fn plugin_manifest(root: &Path) -> Option<PathBuf> {
+pub(super) fn plugin_manifest(root: &Path) -> Option<PathBuf> {
     [
         root.join(".claude-plugin/plugin.json"),
         root.join("plugin.json"),
@@ -727,7 +727,7 @@ pub(crate) fn split_source_ref(source: &str) -> (&str, Option<&str>) {
 /// Also validates a pinned `#<ref>` suffix (#496) with the same rules, since
 /// it flows into `git clone --branch <ref>` the same way the source flows
 /// into the clone URL argument.
-fn reject_unsafe_source(source: &str) -> Result<()> {
+pub(super) fn reject_unsafe_source(source: &str) -> Result<()> {
     if source.starts_with('-') {
         return Err(anyhow::anyhow!(
             "marketplace source may not start with '-': {source}"
@@ -792,10 +792,40 @@ fn run_git(args: &[&str], cwd: &Path, source: &str) -> Result<()> {
     Ok(())
 }
 
+/// The output of `git ls-remote --tags` for `url`.
+///
+/// # Errors
+/// git cannot run, or the remote cannot be read.
+pub(super) fn ls_remote_tags(url: &str) -> Result<String> {
+    let output = ls_remote_command(url)
+        .output()
+        .context("spawning git ls-remote")?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "git ls-remote failed for {}: {}",
+            git::sanitize_git_url(url),
+            git::git_failure_detail(&output.stderr, &output.stdout, output.status)
+        );
+    }
+    String::from_utf8(output.stdout).context("git ls-remote printed text that is not UTF-8")
+}
+
+/// `git ls-remote` reads the config of the repository that holds its folder, and that config can
+/// name a program to run. It therefore runs in the root folder, which is in no repository.
+fn ls_remote_command(url: &str) -> std::process::Command {
+    let mut cmd = git::secure_git();
+    git::apply_git_timeout(&mut cmd, git::DEFAULT_GIT_PLUGIN_TIMEOUT_SECS)
+        .args(["ls-remote", "--tags", "--", url])
+        .current_dir(Path::new("/"))
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR");
+    cmd
+}
+
 /// Clone `url` at the exact commit `sha` into `dest` (#2441). A branch clone cannot reach an
 /// arbitrary commit, so this fetches the one commit and checks it out. A failure removes the
 /// partial clone, so a retry starts clean.
-fn git_clone_commit(url: &str, sha: &str, dest: &Path, source: &str) -> Result<()> {
+pub(super) fn git_clone_commit(url: &str, sha: &str, dest: &Path, source: &str) -> Result<()> {
     std::fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
     let occupied = std::fs::read_dir(dest)
         .with_context(|| format!("reading {}", dest.display()))?
@@ -1106,6 +1136,16 @@ mod tests {
         // leading dash could be misread as a flag, same rationale as the
         // existing whole-source leading-dash guard.
         assert!(reject_unsafe_source("https://github.com/example/repo.git#-evil").is_err());
+    }
+
+    #[test]
+    fn ls_remote_reads_no_repository_of_the_caller() {
+        let cmd = ls_remote_command("https://example.com/m.git");
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("/")));
+        assert!(
+            cmd.get_envs()
+                .any(|(key, value)| key == "GIT_DIR" && value.is_none())
+        );
     }
 
     #[test]

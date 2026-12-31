@@ -718,24 +718,11 @@ fn memory_url_uses_persisted_cache_when_key_matches() {
     let key = crate::merge::merge_signature(&config.capabilities, &config.native, &bundle_refs)
         .expect("test");
     let persisted_memory = vec![crate::config::Memory {
-        always_load: None,
         server_host: "still".into(),
         port: 7878,
         listen_host: "127.0.0.1".into(),
         when: vec!["network-home".into()],
-        default_topics: vec![],
-        default_type: None,
-        default_importance: None,
-        type_importance: std::collections::BTreeMap::new(),
-        retention: None,
-        prune_after: None,
-        auto_prune: false,
-        consolidation: None,
-        mcp_permissions: None,
-        wakeup_max_tokens: None,
-        adaptive_recall: true,
-        failure_recall: true,
-        global_topics: crate::config::Memory::default().global_topics,
+        ..Default::default()
     }];
     let mut persisted_host = std::collections::BTreeMap::new();
     persisted_host.insert(
@@ -2405,7 +2392,8 @@ async fn run_memory_actions_joins_deduplicated_recall_records() {
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .mount(&server)
         .await;
-    let client = McpHttpClient::test_new(server.uri(), Duration::from_secs(2)).expect("URL");
+    let client =
+        McpHttpClient::test_new(server.uri(), std::time::Duration::from_secs(2)).expect("URL");
 
     let text = run_memory_actions(
         &client,

@@ -67,22 +67,22 @@ async fn a_failed_topic_beside_an_answer_is_noticed() {
         .await;
     let client = McpHttpClient::test_new(server.uri(), std::time::Duration::from_secs(2)).unwrap();
 
-    let found = recall(
+    let (found, partial) = recall(
         &client,
         "q",
         &topics(&["preferences", "errors-resolved"]),
         4,
     )
-    .await
-    .unwrap()
-    .unwrap()
-    .into_text();
+    .await;
+    let found = found.unwrap().unwrap().into_text();
     assert!(found.contains("be terse"), "{found}");
-    let notice = crate::agent_notice::current().unwrap_or_default();
-    assert!(notice.contains("`errors-resolved`"), "{notice}");
+    // The flow counts the failed topic, and gives the one outage notice (#4648).
+    let partial = partial.unwrap_or_default();
+    assert!(partial.contains("errors-resolved"), "{partial}");
 
     let err = recall(&client, "q", &topics(&["errors-resolved"]), 4)
         .await
+        .0
         .unwrap()
         .unwrap_err();
     assert!(format!("{err:#}").contains("errors-resolved"), "{err:#}");

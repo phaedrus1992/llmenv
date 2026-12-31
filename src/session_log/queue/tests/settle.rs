@@ -35,7 +35,7 @@ fn an_open_breaker_stops_the_drain_quietly_and_keeps_every_attempt() {
         assert_eq!(result.unwrap(), 0);
     }
 
-    let jobs = pending_records(dir.path()).unwrap();
+    let jobs = pending_counted(dir.path()).unwrap().jobs;
     assert_eq!(jobs.len(), 1, "a skipped record must keep its job");
     assert_eq!(jobs[0].1.attempts, 1, "a skip must not use an attempt");
 }
@@ -61,7 +61,7 @@ async fn a_slow_server_never_uses_up_the_attempts_of_a_queued_record() {
         );
     }
 
-    let jobs = pending_records(dir.path()).unwrap();
+    let jobs = pending_counted(dir.path()).unwrap().jobs;
     assert_eq!(jobs.len(), 1, "a slow server must not drop the job");
     assert_eq!(jobs[0].1.attempts, 1);
 }
@@ -90,7 +90,7 @@ async fn an_aged_record_counts_one_slow_failure_each_hour_and_ends_at_three_atte
     };
 
     assert!(fail_once().await.is_err());
-    let attempts = |dir: &Path| pending_records(dir).unwrap()[0].1.attempts;
+    let attempts = |dir: &Path| pending_counted(dir).unwrap().jobs[0].1.attempts;
     assert_eq!(
         attempts(dir.path()),
         2,
@@ -159,7 +159,7 @@ mod settle_properties {
             let dir = tempfile::tempdir().unwrap();
             let path = queue_at(dir.path(), "2026-12-04T04:00:01Z");
             checkpoint::update(&path, |c| c.attempts = start).unwrap();
-            let checkpoint = pending_records(dir.path()).unwrap().remove(0).1;
+            let checkpoint = pending_counted(dir.path()).unwrap().jobs.remove(0).1;
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let mut error = match kind {
                 0 => anyhow::Error::new(Skipped),
@@ -350,7 +350,7 @@ fn a_failed_record_keeps_its_job_and_stops_the_drain() {
 
     assert!(result.is_err(), "a failed record must stop the drain");
     assert_eq!(
-        pending_records(dir.path()).unwrap().len(),
+        pending_counted(dir.path()).unwrap().jobs.len(),
         2,
         "a failed record must keep its job, and the job after it"
     );

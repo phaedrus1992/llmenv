@@ -1,4 +1,5 @@
 use super::*;
+use crate::hook_run::checkpoint::JobKind;
 use crate::session_log::event::{EventKind, EventScope};
 
 fn ev() -> SessionLogEvent {
@@ -13,28 +14,6 @@ fn ev() -> SessionLogEvent {
         content: "hi".into(),
         fields: serde_json::json!({}),
         trace_fields: None,
-    }
-}
-
-#[test]
-fn spawn_record_writes_a_checkpoint_and_passes_its_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let child = spawn_record_in(Some(dir.path()), "sess-1", &ev());
-    let listed = checkpoint::list(dir.path());
-    let [checkpoint::Entry::Ready(path, cp)] = &listed[..] else {
-        panic!("expected one checkpoint: {listed:?}");
-    };
-    assert_eq!(cp.kind, JobKind::SessionLogRecord);
-    assert_eq!(cp.inputs["session_id"], "sess-1");
-    assert!(!cp.inputs["request_id"].as_str().unwrap().is_empty());
-    let cmd = record_command("llmenv".into(), Some(path));
-    let args: Vec<_> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(args[..2], ["session-log-record", "--checkpoint"]);
-    if let Some(mut child) = child {
-        reap(&mut child, std::time::Duration::from_secs(5));
     }
 }
 
@@ -59,49 +38,6 @@ fn a_failed_record_keeps_its_checkpoint_and_a_successful_one_deletes_it() {
     let file = checkpoint::write(dir.path(), &cp).unwrap().unwrap();
     run_record_with("not json", Some(&file), |_| Ok(())).unwrap_err();
     assert!(!file.exists(), "an unparseable payload cannot be retried");
-}
-
-#[test]
-fn spawn_record_returns_immediately_without_panicking() {
-    // The child (re-invoking the current, test-harness executable with
-    // args it doesn't understand) is expected to exit non-zero almost
-    // instantly; spawn_record never waits on it, so this call itself must
-    // return promptly regardless of what the child does. Use a generous
-    // 5-second timeout to tolerate high parallel test load while still
-    // catching any actual blocking behavior.
-    let start = std::time::Instant::now();
-    let child = spawn_record("sess-1", &ev());
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(5),
-        "spawn_record must not block on the child"
-    );
-    // Reap: production deliberately never waits (the child is
-    // process-group-detached), but this test process is still its OS
-    // parent — leaving it un-waited leaks a zombie for the rest of the
-    // cargo-test run (#1095).
-    if let Some(mut child) = child {
-        reap(&mut child, std::time::Duration::from_secs(5));
-    }
-}
-
-/// Wait for `child` to exit, bounded by `timeout`; force-kill and wait
-/// again if it doesn't exit in time. Used only to keep test-spawned
-/// children from outliving the test run (#1095).
-fn reap(child: &mut std::process::Child, timeout: std::time::Duration) {
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return,
-            Ok(None) if start.elapsed() < timeout => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return;
-            }
-        }
-    }
 }
 
 // #1133: this child's only report channel is its (now log-redirected)
@@ -153,17 +89,6 @@ fn an_unreadable_record_tells_the_agent_where_to_look() {
     assert!(notices.contains(RECORD_STATE_NOTICE), "{notices}");
 }
 
-/// A record that cannot start is a failure of the installation, not of the memory server.
-#[test]
-fn a_record_that_cannot_start_names_the_installation() {
-    super::record_lost("the record job cannot start");
-    let notices = crate::agent_notice::current().unwrap_or_default();
-    assert!(
-        notices.contains("check the llmenv installation"),
-        "{notices}"
-    );
-}
-
 #[test]
 fn record_payload_roundtrips_session_id_and_event() {
     let payload = RecordPayload {
@@ -199,24 +124,6 @@ fn a_payload_from_an_older_llmenv_parses_with_an_empty_request_id() {
     let json = serde_json::json!({"session_id": "s", "event": ev()}).to_string();
     let back: RecordPayload = serde_json::from_str(&json).unwrap();
     assert!(back.request_id.is_empty());
-}
-
-#[test]
-fn record_request_id_follows_session_time_kind_and_content() {
-    let base = record_request_id("s1", &ev(), "n");
-    assert_eq!(base, record_request_id("s1", &ev(), "n"));
-    assert_ne!(base, record_request_id("s2", &ev(), "n"));
-    let mut later = ev();
-    later.ts = "t2".into();
-    assert_ne!(base, record_request_id("s1", &later, "n"));
-    let mut other = ev();
-    other.content = "bye".into();
-    assert_ne!(base, record_request_id("s1", &other, "n"));
-    assert_ne!(
-        base,
-        record_request_id("s1", &ev(), "m"),
-        "two identical events in one second are two records"
-    );
 }
 
 #[test]

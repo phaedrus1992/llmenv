@@ -16,6 +16,7 @@ pub(crate) mod status_data;
 pub(crate) mod tmp_sweep;
 
 pub(crate) use build_manifest::build_manifest;
+pub(crate) use build_manifest::root_features;
 pub use stale::{StaleStatus, stale_status};
 pub(crate) use status_data::{ConfigStaleInputs, collect_plugins, collect_status_data};
 

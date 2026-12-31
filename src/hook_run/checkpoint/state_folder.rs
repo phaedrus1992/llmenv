@@ -161,7 +161,7 @@ mod tests {
             cmd.env("LLMENV_STATE_DIR", &folder);
             pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
             let first = pinned(&cmd).unwrap();
-            proptest::prop_assert!(first.is_absolute(), "{}", first.display());
+            proptest::prop_assert_eq!(&first, &std::env::current_dir().unwrap().join(&folder));
 
             pin_to(&mut cmd, Ok(PathBuf::from("/the/parent/folder")));
             proptest::prop_assert_eq!(pinned(&cmd).unwrap(), first);

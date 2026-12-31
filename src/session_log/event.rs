@@ -119,16 +119,10 @@ impl SessionLogEvent {
             .unwrap_or_else(|e| fallback_line(&self.ts, &e))
     }
 
-    /// Cap `content` to `max` bytes (on a char boundary), returning self.
+    /// Cap `content` to `max` bytes (on a char boundary), returning self. JSON stays valid.
     #[must_use]
     pub(crate) fn truncated(mut self, max: usize) -> Self {
-        if self.content.len() > max {
-            let mut end = max;
-            while !self.content.is_char_boundary(end) {
-                end -= 1;
-            }
-            self.content.truncate(end);
-        }
+        self.content = super::shrink::to_max(self.content, max);
         self
     }
 }
@@ -293,8 +287,12 @@ mod tests {
             let t = ev.truncated(max);
             prop_assert!(std::str::from_utf8(t.content.as_bytes()).is_ok());
             prop_assert!(t.content.len() <= max);
-            if let Some(c) = original[t.content.len()..].chars().next() {
-                prop_assert!(t.content.len() + c.len_utf8() > max);
+            // A JSON record is cut inside its strings (#2908), so only other text keeps a prefix.
+            if serde_json::from_str::<serde_json::Value>(&original).is_err() {
+                prop_assert!(original.starts_with(&t.content));
+                if let Some(c) = original[t.content.len()..].chars().next() {
+                    prop_assert!(t.content.len() + c.len_utf8() > max);
+                }
             }
         }
 

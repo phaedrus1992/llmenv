@@ -96,6 +96,10 @@ pub(super) fn sync_plugin_payloads(
                 );
                 return None;
             }
+            // A pinned plugin comes from its pin record, so the live manifest need not list it.
+            if p.pin.is_some() {
+                return Some(p);
+            }
             let Some(entry) = entries.iter().find(|e| e.name == p.plugin) else {
                 tracing::warn!(
                     "plugin '{}' not found in marketplace '{}' manifest — verify plugin name, \
@@ -149,6 +153,19 @@ pub(super) fn sync_plugin_payloads(
         .collect()
 }
 
+/// Replaces each pinned plugin and its marketplace with the pinned copy, and notes each plugin
+/// that has none.
+pub(super) fn put_pins_in_place(cache_root: &Path, manifest: &mut crate::merge::MergedManifest) {
+    let dropped = crate::plugins::pins::apply_pins(
+        cache_root,
+        &mut manifest.marketplaces,
+        &mut manifest.plugins,
+    );
+    for (plugin, marketplace, cause) in dropped {
+        note_unloaded_plugin(&plugin, &marketplace, &cause);
+    }
+}
+
 #[cfg(test)]
 #[expect(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
 mod tests {
@@ -173,12 +190,39 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }];
         let kept = super::sync_plugin_payloads(cache.path(), plugins);
         assert!(
             kept.is_empty(),
             "a plugin absent from its manifest must be dropped: {kept:?}"
         );
+    }
+
+    #[test]
+    fn a_pinned_plugin_with_no_record_leaves_the_manifest() {
+        #![expect(clippy::unwrap_used, reason = "test code")]
+        let cache = tempfile::tempdir().unwrap();
+        let plugin = crate::plugins::resolve::ResolvedPlugin {
+            marketplace: "m".to_owned(),
+            plugin: "tool".to_owned(),
+            pin: Some(crate::config::Pin::Major(5)),
+            ..Default::default()
+        };
+        let marketplace = crate::plugins::resolve::ResolvedMarketplace {
+            name: "m".to_owned(),
+            source: "https://example.com/m.git".to_owned(),
+            install_location: Some(cache.path().to_string_lossy().into_owned()),
+            head: None,
+            live_location: None,
+        };
+        let mut manifest = crate::merge::MergedManifest {
+            plugins: vec![plugin],
+            marketplaces: vec![marketplace],
+            ..Default::default()
+        };
+        super::put_pins_in_place(cache.path(), &mut manifest);
+        assert!(manifest.plugins.is_empty(), "{:?}", manifest.plugins);
     }
 
     #[test]
@@ -199,6 +243,7 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }];
 
         let kept = super::sync_plugin_payloads(cache.path(), plugins);
@@ -216,6 +261,7 @@ mod tests {
             collection: "c".to_string(),
             install_path: None,
             git_commit_sha: None,
+            pin: None,
         }
     }
 

@@ -4,9 +4,7 @@
 use serde_json::Value;
 
 use crate::session_log::event::SessionLogEvent;
-use crate::session_log::transcript::{
-    RECORD_TOOL, SHOW_TOOL, START_TOOL, record_args, show_session_args, start_session_args,
-};
+use crate::session_log::transcript::{RECORD_TOOL, START_TOOL, record_args, start_session_args};
 use llmenv_mcp::mcp_client::McpHttpClient;
 
 /// Start a transcript session; returns its id (the tool's text result, trimmed).
@@ -74,49 +72,11 @@ fn session_id_from_reply(raw: &str) -> anyhow::Result<String> {
     }
 }
 
-/// The text ICM puts in its tool error when `session_id` is unknown. ICM has no typed
-/// not-found code, so this text is the only signal. The id is part of the text: ICM
-/// sends `session <id> not found` (icm-mcp `tool_transcript_show`).
-fn session_gone_text(session_id: &str) -> String {
-    format!("session {session_id} not found")
-}
-
 /// The text ICM puts in the error of `icm_transcript_record` for an unknown session:
 /// `memory not found: session <id> does not exist`. The show tool words it differently, so each
 /// tool has its own text (#4304).
 pub(crate) fn record_gone_text(session_id: &str) -> String {
     format!("session {session_id} does not exist")
-}
-
-/// Whether ICM still holds a recorded transcript session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Liveness {
-    /// ICM returned the session.
-    Live,
-    /// ICM answered that the session does not exist.
-    Gone,
-}
-
-/// Ask ICM whether `session_id` still exists.
-///
-/// A recorded session id is a cache, not proof of liveness (#1090). ICM may
-/// have pruned or restarted since it was recorded.
-///
-/// # Errors
-/// A transport failure, or any reply that is not "session <id> not found". ICM being
-/// unreachable says nothing about the session, so the caller keeps its link then (#2667).
-pub(crate) async fn verify_session(
-    client: &McpHttpClient,
-    session_id: &str,
-) -> anyhow::Result<Liveness> {
-    match client
-        .call_tool(SHOW_TOOL, show_session_args(session_id))
-        .await
-    {
-        Ok(_) => Ok(Liveness::Live),
-        Err(e) if format!("{e:#}").contains(&session_gone_text(session_id)) => Ok(Liveness::Gone),
-        Err(e) => Err(e),
-    }
 }
 
 /// Record one event into `session_id`.

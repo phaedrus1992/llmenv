@@ -6,6 +6,7 @@
 //! and its start time into the file, so a second job can tell the agent about a holder that hangs.
 //! The index job and the store jobs lock a file beside the checkpoint. The consolidation job locks
 //! a file of its project, because each run has its own checkpoint.
+//! llmenv ships for Linux and macOS, so this module uses the Unix file calls.
 
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -35,6 +36,35 @@ pub(crate) fn of_project(
     kind: JobKind,
     cwd: &Path,
 ) -> anyhow::Result<PathBuf> {
+    of_key(checkpoint_path, kind, &project_key(cwd))
+}
+
+/// The lock key that a new `checkpoint` stores. Only a consolidation job has one, and only when
+/// its project can be read. A stored folder path would give a second job of the project another
+/// lock (#4792).
+pub(crate) fn key_of(checkpoint: &crate::hook_run::checkpoint::Checkpoint) -> Option<String> {
+    let cwd = checkpoint.cwd.as_deref()?;
+    if checkpoint.kind != JobKind::Consolidation {
+        return None;
+    }
+    crate::memory::project::session_project(Path::new(cwd))
+        .inspect_err(|e| tracing::warn!("no project name for the lock of a job in {cwd}: {e:#}"))
+        .ok()
+}
+
+/// The project name is the same from a subfolder and from a linked worktree. A name that cannot
+/// be read falls back to the folder, and the job itself reports the cause.
+fn project_key(cwd: &Path) -> String {
+    crate::memory::project::session_project(cwd).unwrap_or_else(|e| {
+        tracing::warn!(
+            "no project name for {}, so the folder names the lock: {e:#}",
+            cwd.display()
+        );
+        cwd.display().to_string()
+    })
+}
+
+fn of_key(checkpoint_path: &Path, kind: JobKind, key: &str) -> anyhow::Result<PathBuf> {
     use sha2::{Digest, Sha256};
     let folder = checkpoint_path.parent().ok_or_else(|| {
         anyhow::anyhow!(
@@ -44,18 +74,14 @@ pub(crate) fn of_project(
             kind.as_str()
         )
     })?;
-    // The project name is the same from a subfolder and from a linked worktree. A name that cannot
-    // be read falls back to the folder, and the job itself reports the cause.
-    let key =
-        crate::memory::project::session_project(cwd).unwrap_or_else(|_| cwd.display().to_string());
     let digest = Sha256::digest(key.as_bytes());
     let short = hex::encode(digest);
     Ok(folder.join(format!("{}-{}.lock", kind.as_str(), &short[..16])))
 }
 
 /// The lock that a job of the checkpoint at `path` takes while it runs, so a resume takes the same
-/// one. A consolidation job locks its project, taken from the folder that the checkpoint
-/// recorded. Every other job locks a file beside its checkpoint.
+/// one. A consolidation job locks its project: the key that the checkpoint stored, or for an older
+/// checkpoint the folder that it recorded. Every other job locks a file beside its checkpoint.
 ///
 /// # Errors
 /// The checkpoint folder is unknown.
@@ -63,52 +89,91 @@ pub(crate) fn of_checkpoint(
     path: &Path,
     checkpoint: &crate::hook_run::checkpoint::Checkpoint,
 ) -> anyhow::Result<PathBuf> {
+    if let Some(key) = &checkpoint.lock_key {
+        return of_key(path, JobKind::Consolidation, key);
+    }
     match (checkpoint.kind, checkpoint.cwd.as_deref()) {
         (JobKind::Consolidation, Some(cwd)) => {
             of_project(path, JobKind::Consolidation, Path::new(cwd))
+        }
+        (JobKind::Consolidation, None) => {
+            tracing::warn!(
+                "the checkpoint {} records no working directory, so its lock covers this \
+                 checkpoint only and not the project",
+                path.display()
+            );
+            Ok(beside(path))
         }
         _ => Ok(beside(path)),
     }
 }
 
-/// The lock at `lock` for a job of `kind`, or `None` when another job holds it, or when a finished
-/// job removed or replaced the lock file after this call opened it. The lock is the system lock
-/// on the open file, which the system releases when the job exits, even after a crash. The file
-/// keeps the text of the last holder until the next holder writes its own.
+/// How often [`take`] opens the lock file again after a finished job removed or replaced it.
+const TAKE_TRIES: usize = 3;
+
+/// A job lock that this process holds. A drop clears the holder text, so no later notice names
+/// this process.
+#[derive(Debug)]
+pub(crate) struct Held(File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // The lock is still held here, so no other holder can lose its text.
+        if let Err(e) = self.0.set_len(0) {
+            tracing::warn!("cannot clear the holder text of a job lock: {e}");
+        }
+    }
+}
+
+/// The lock at `lock` for a job of `kind`, or `None` when another job holds it. The lock is the
+/// system lock on the open file, which the system releases when the job exits, even after a
+/// crash. A job that crashed leaves its holder text until the next holder writes its own.
 ///
 /// # Errors
 /// The lock file cannot be opened, the system refuses the lock for a reason other than a holder,
 /// or the lock file cannot be compared with the open file.
-pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
+pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<Held>> {
+    take_after_open(lock, kind, || {})
+}
+
+/// [`take`] with a step between the open and the lock, so a test can remove the file there.
+fn take_after_open(
+    lock: &Path,
+    kind: JobKind,
+    mut after_open: impl FnMut(),
+) -> anyhow::Result<Option<Held>> {
     let job = kind.as_str();
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     crate::paths::refuse_symlink(&mut options);
-    let file = options.open(lock).map_err(|e| {
-        anyhow::anyhow!(
-            "the {job} lock {} cannot be opened: {e}. Fix: check that the state folder is writable.",
-            lock.display()
-        )
-    })?;
-    match file.try_lock() {
-        Ok(()) => {
-            if !is_the_file_at(&file, lock)? {
-                return Ok(None);
+    for _ in 0..TAKE_TRIES {
+        let file = options.open(lock).map_err(|e| {
+            anyhow::anyhow!(
+                "the {job} lock {} cannot be opened: {e}. Fix: check that the state folder is \
+                 writable.",
+                lock.display()
+            )
+        })?;
+        after_open();
+        match file.try_lock() {
+            Ok(()) if is_the_file_at(&file, lock)? => {
+                record_holder(&file, lock, job)?;
+                return Ok(Some(Held(file)));
             }
-            record_holder(&file, lock, job);
-            Ok(Some(file))
+            // A finished job removed this file, so the next open gets the file that counts.
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => {
+                return Err(anyhow::anyhow!(
+                    "the {job} lock {} cannot be taken: {e}. Fix: check that the state folder is \
+                     writable.",
+                    lock.display()
+                ));
+            }
         }
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(anyhow::anyhow!(
-            "the {job} lock {} cannot be taken: {e}. Fix: check that the state folder is writable.",
-            lock.display()
-        )),
     }
+    Ok(None)
 }
 
 /// Whether `lock` still names the open `file`. A finished job removes its lock file, and a job that
@@ -117,7 +182,7 @@ pub(crate) fn take(lock: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
 /// # Errors
 /// The lock file cannot be checked for a reason other than its absence. The job is not held by
 /// another job then, so the caller must not report it as held.
-fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
+pub(crate) fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
     use std::os::unix::fs::MetadataExt as _;
     match (file.metadata(), std::fs::metadata(lock)) {
         (Ok(open), Ok(named)) => Ok(open.dev() == named.dev() && open.ino() == named.ino()),
@@ -135,7 +200,11 @@ fn is_the_file_at(file: &File, lock: &Path) -> anyhow::Result<bool> {
 
 /// Writes the process id and the start time into the lock file. A failed write only costs the
 /// hung-holder notice, so it is logged and the job goes on.
-fn record_holder(mut file: &File, lock: &Path, job: &str) {
+///
+/// # Errors
+/// The text of an earlier holder cannot be cleared. The notice would tell the agent to stop that
+/// process.
+fn record_holder(mut file: &File, lock: &Path, job: &str) -> anyhow::Result<()> {
     use std::io::Write as _;
     let written = file
         .set_len(0)
@@ -145,12 +214,15 @@ fn record_holder(mut file: &File, lock: &Path, job: &str) {
             "cannot record the holder in the {job} lock {}: {e}",
             lock.display()
         );
-        // A stale process id from an earlier holder must not stay in the file, because the
-        // hung-holder notice tells the agent to stop that process.
-        if let Err(e) = file.set_len(0) {
-            tracing::warn!("cannot clear the {job} lock {}: {e}", lock.display());
-        }
+        file.set_len(0).map_err(|e| {
+            anyhow::anyhow!(
+                "cannot clear the {job} lock {}: {e}. Fix: check that the state folder is \
+                 writable.",
+                lock.display()
+            )
+        })?;
     }
+    Ok(())
 }
 
 /// Logs that a job holds the lock at `lock`, so this job stops. A holder that has run longer than
@@ -217,7 +289,7 @@ pub(crate) fn run_locked<T>(
 ///
 /// # Errors
 /// The lock cannot be opened or taken.
-pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Result<Option<File>> {
+pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Result<Option<Held>> {
     let lock = beside(checkpoint);
     let Some(held) = take(&lock, kind)? else {
         note_busy(&lock, kind);
@@ -230,6 +302,15 @@ pub(crate) fn take_unfinished(checkpoint: &Path, kind: JobKind) -> anyhow::Resul
     remove_if_finished(checkpoint);
     drop(held);
     Ok(None)
+}
+
+/// True when no process can hold `lock`, so a failed [`take`] of it hides no holder: there is no
+/// lock file, or the entry is not a file. A stat error is not a confirmed absence.
+pub(crate) fn no_holder(lock: &Path) -> bool {
+    match lock.symlink_metadata() {
+        Ok(entry) => !entry.is_file(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Remove the lock file beside `checkpoint` when the checkpoint is gone. The caller may hold the
@@ -249,20 +330,39 @@ pub(crate) fn remove_if_finished(checkpoint: &Path) {
 /// lock for minutes, so a file this old has no holder. Fail-soft: an entry that cannot be read or
 /// removed is logged and skipped.
 pub(crate) fn prune(dir: &Path, max_age_days: u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            tracing::error!("cannot list {} to prune job locks: {e}", dir.display());
+            return;
+        }
     };
     let max_age = std::time::Duration::from_secs(max_age_days.saturating_mul(86_400));
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tracing::error!("cannot read an entry of {}: {e}", dir.display());
+                continue;
+            }
+        };
         let path = entry.path();
         if !is_job_lock_name(&entry.file_name()) {
             continue;
         }
-        let age = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok());
+        // A time in the future gives no age, so the file stays.
+        let age = match entry.metadata().and_then(|meta| meta.modified()) {
+            Ok(modified) => modified.elapsed().ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                tracing::error!(
+                    "cannot read the age of the job lock {}: {e}",
+                    path.display()
+                );
+                None
+            }
+        };
         if age.is_some_and(|age| age > max_age)
             && let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
@@ -274,20 +374,10 @@ pub(crate) fn prune(dir: &Path, max_age_days: u64) {
 
 /// Whether `name` is a lock file of a job: `<job>-<key>.lock`.
 fn is_job_lock_name(name: &std::ffi::OsStr) -> bool {
-    let Some(name) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else {
-        return false;
-    };
-    [
-        JobKind::Consolidation,
-        JobKind::IcmStore,
-        JobKind::SessionLogRecord,
-        JobKind::CbmIndex,
-    ]
-    .iter()
-    .any(|kind| {
-        name.strip_prefix(kind.as_str())
-            .is_some_and(|rest| rest.starts_with('-'))
-    })
+    name.to_str()
+        .and_then(|n| n.strip_suffix(".lock"))
+        .and_then(JobKind::split_stem)
+        .is_some()
 }
 
 /// The text of the lock file. A link is refused, as in [`take`].
@@ -322,329 +412,7 @@ fn hung_notice(held: &str, now: u64, kind: JobKind) -> Option<String> {
 mod run_locked_tests;
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
-mod tests {
-    use super::*;
+mod take_tests;
 
-    const KIND: JobKind = JobKind::CbmIndex;
-
-    fn lock_of(dir: &Path, name: &str) -> PathBuf {
-        beside(&dir.join(name))
-    }
-
-    #[test]
-    fn a_stat_error_on_the_lock_file_is_an_error_and_not_a_held_lock() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-abc.json");
-        let file = File::create(&lock).unwrap();
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o000)).unwrap();
-        let cannot_stat = std::fs::metadata(&lock).is_err();
-
-        let outcome = is_the_file_at(&file, &lock);
-
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(cannot_stat, "this test cannot run as root");
-        let text = format!("{:#}", outcome.unwrap_err());
-        assert!(text.contains("cannot be compared"), "{text}");
-        assert!(text.contains("Fix:"), "{text}");
-    }
-
-    #[test]
-    fn a_lock_file_removed_while_held_gives_the_next_job_a_new_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let job = dir.path().join("cbm-index-abc.json");
-        let held = take_unfinished(&job, KIND).unwrap();
-        assert!(held.is_none(), "a job file that is gone gives no lock");
-        let lock = beside(&job);
-        let first = take(&lock, KIND).unwrap().unwrap();
-
-        remove_if_finished(&job);
-
-        // The checkpoint is gone, so the lock file is gone too, and the next job gets a new file.
-        assert!(!lock.exists());
-        let second = take(&lock, KIND).unwrap();
-        assert!(second.is_some(), "the new file is free");
-        drop(first);
-    }
-
-    #[test]
-    fn a_second_job_cannot_take_the_lock_until_the_first_ends() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-abc.json");
-        let first = take(&lock, KIND).unwrap();
-        assert!(first.is_some());
-        assert!(
-            take(&lock, KIND).unwrap().is_none(),
-            "held by the first job"
-        );
-        drop(first);
-        assert!(
-            take(&lock, KIND).unwrap().is_some(),
-            "free after the first job"
-        );
-    }
-
-    #[test]
-    fn the_holder_writes_its_process_id_and_start_time() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-abc.json");
-        let _held = take(&lock, KIND).unwrap().unwrap();
-        let text = std::fs::read_to_string(&lock).unwrap();
-        let (pid, since) = text.trim().split_once(' ').unwrap();
-        assert_eq!(pid, std::process::id().to_string());
-        assert!(since.parse::<u64>().unwrap() <= now_secs());
-    }
-
-    #[test]
-    fn only_a_holder_past_the_deadline_is_called_hung() {
-        let deadline = KIND.deadline_secs();
-        assert_eq!(hung_notice("42 1000", 1_000 + deadline - 1, KIND), None);
-        assert_eq!(
-            hung_notice("42 1000", 1_000 + deadline, KIND),
-            None,
-            "exactly at the deadline"
-        );
-        let text = hung_notice("42 1000", 1_000 + deadline + 61, KIND).unwrap();
-        assert!(
-            text.contains("process 42") && text.contains("cbm-index job"),
-            "{text}"
-        );
-        assert!(text.contains("Fix:"), "{text}");
-    }
-
-    #[test]
-    fn a_file_with_no_holder_or_a_future_start_gives_no_notice() {
-        for held in ["", "garbage", "x 1", "1 y", "42 9999999"] {
-            assert_eq!(hung_notice(held, 100, KIND), None, "{held:?}");
-        }
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn hung_notice_never_panics_on_any_text(held in ".*", now: u64) {
-            let _ = hung_notice(&held, now, KIND);
-        }
-
-        #[test]
-        fn a_holder_is_hung_exactly_when_it_ran_past_the_deadline(
-            pid: u32, since: u64, now: u64,
-        ) {
-            let notice = hung_notice(&format!("{pid} {since}"), now, KIND);
-            let hung = now >= since && now - since > KIND.deadline_secs();
-            proptest::prop_assert_eq!(notice.is_some(), hung);
-            if let Some(text) = notice {
-                proptest::prop_assert!(text.contains(&format!("process {pid}")), "{}", text);
-            }
-        }
-    }
-
-    #[test]
-    fn a_second_job_names_a_holder_that_ran_past_the_deadline() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-hung.json");
-        std::fs::write(&lock, "4242 1000").unwrap();
-        note_busy(&lock, KIND);
-        let notices = crate::agent_notice::current().unwrap_or_default();
-        assert!(notices.contains("stop process 4242"), "{notices}");
-    }
-
-    #[test]
-    fn the_holder_text_is_read_from_the_lock_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = dir.path().join("a.lock");
-        std::fs::write(&lock, "7 8").unwrap();
-        assert_eq!(read_holder(&lock).unwrap(), "7 8");
-        assert!(read_holder(&dir.path().join("missing.lock")).is_err());
-    }
-
-    #[test]
-    fn two_checkpoints_do_not_share_a_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = take(&lock_of(dir.path(), "cbm-index-a.json"), KIND).unwrap();
-        let b = take(&lock_of(dir.path(), "cbm-index-b.json"), KIND).unwrap();
-        assert!(a.is_some() && b.is_some());
-    }
-
-    #[test]
-    fn a_lock_path_that_is_a_folder_fails_with_the_job_and_the_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = lock_of(dir.path(), "cbm-index-abc.json");
-        std::fs::create_dir(&lock).unwrap();
-        let err = take(&lock, KIND).unwrap_err().to_string();
-        assert!(err.contains("cbm-index lock"), "{err}");
-        assert!(err.contains(&lock.display().to_string()), "{err}");
-    }
-
-    /// #4040: a respawn that starts while the first job runs stops, and the first job settles the
-    /// checkpoint.
-    #[test]
-    fn a_job_stops_while_another_holds_the_lock_and_runs_after_it_ends() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkpoint = dir.path().join("icm-store-1.json");
-        std::fs::write(&checkpoint, "{}").unwrap();
-        let lock = beside(&checkpoint);
-        let first = take(&lock, JobKind::IcmStore).unwrap().unwrap();
-        let ran = std::cell::Cell::new(false);
-        let blocked = run_locked(&lock, JobKind::IcmStore, Some(&checkpoint), || {
-            ran.set(true)
-        });
-        assert!(blocked.unwrap().is_none());
-        assert!(!ran.get(), "the job must not run beside the holder");
-        assert!(
-            checkpoint.exists(),
-            "a stopped job leaves the checkpoint alone"
-        );
-        drop(first);
-        let after = run_locked(&lock, JobKind::IcmStore, Some(&checkpoint), || {
-            ran.set(true)
-        });
-        assert!(after.unwrap().is_some());
-        assert!(ran.get());
-    }
-
-    /// #3913: two runs of one project have two checkpoints and one lock.
-    #[test]
-    fn two_checkpoints_of_one_project_share_the_consolidation_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = of_project(
-            &dir.path().join("consolidation-a.json"),
-            JobKind::Consolidation,
-            dir.path(),
-        );
-        let b = of_project(
-            &dir.path().join("consolidation-b.json"),
-            JobKind::Consolidation,
-            dir.path(),
-        );
-        assert_eq!(a.unwrap(), b.unwrap());
-    }
-
-    #[test]
-    fn the_project_lock_sits_in_the_checkpoint_folder_and_names_the_job() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = of_project(
-            &dir.path().join("c.json"),
-            JobKind::Consolidation,
-            dir.path(),
-        )
-        .unwrap();
-        assert_eq!(lock.parent().unwrap(), dir.path());
-        let name = lock.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(
-            name.starts_with("consolidation-") && name.ends_with(".lock"),
-            "{name}"
-        );
-    }
-
-    #[test]
-    fn a_checkpoint_with_no_folder_has_no_project_lock() {
-        let err = of_project(Path::new(""), JobKind::Consolidation, Path::new("/"))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("Fix:"), "{err}");
-    }
-
-    /// A job that finishes its checkpoint removes its own lock file with it.
-    #[test]
-    fn a_job_that_finishes_its_checkpoint_removes_its_lock_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkpoint = dir.path().join("icm-store-4.json");
-        std::fs::write(&checkpoint, "{}").unwrap();
-        let lock = beside(&checkpoint);
-        run_locked(&lock, JobKind::IcmStore, Some(&checkpoint), || {
-            crate::hook_run::checkpoint::complete(&checkpoint).unwrap();
-        })
-        .unwrap();
-        assert!(!lock.exists());
-    }
-
-    /// A job that fails keeps its checkpoint, so it keeps its lock file too.
-    #[test]
-    fn a_job_that_keeps_its_checkpoint_keeps_its_lock_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkpoint = dir.path().join("icm-store-5.json");
-        std::fs::write(&checkpoint, "{}").unwrap();
-        let lock = beside(&checkpoint);
-        run_locked(&lock, JobKind::IcmStore, Some(&checkpoint), || ()).unwrap();
-        assert!(lock.exists());
-    }
-
-    /// A lock file that was replaced while a job opened it is not a lock.
-    #[test]
-    fn a_lock_file_that_was_replaced_after_the_open_is_not_taken() {
-        let dir = tempfile::tempdir().unwrap();
-        let lock = dir.path().join("icm-store-6.lock");
-        let file = std::fs::File::create(&lock).unwrap();
-        assert!(is_the_file_at(&file, &lock).unwrap());
-        std::fs::remove_file(&lock).unwrap();
-        std::fs::File::create(&lock).unwrap();
-        assert!(!is_the_file_at(&file, &lock).unwrap());
-        std::fs::remove_file(&lock).unwrap();
-        assert!(
-            !is_the_file_at(&file, &lock).unwrap(),
-            "a removed file is not the lock"
-        );
-    }
-
-    #[test]
-    fn prune_removes_only_old_job_locks() {
-        let dir = tempfile::tempdir().unwrap();
-        let old = dir.path().join("consolidation-aaaa.lock");
-        let fresh = dir.path().join("icm-store-bbbb.lock");
-        let other = dir.path().join("resume.lock");
-        let checkpoint = dir.path().join("icm-store-cccc.json");
-        for path in [&old, &fresh, &other, &checkpoint] {
-            std::fs::write(path, "").unwrap();
-        }
-        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(10 * 86_400);
-        for path in [&old, &other] {
-            std::fs::File::open(path)
-                .unwrap()
-                .set_modified(long_ago)
-                .unwrap();
-        }
-        prune(dir.path(), 7);
-        assert!(!old.exists(), "an old job lock goes");
-        assert!(fresh.exists(), "a new job lock stays");
-        assert!(other.exists(), "a lock of another kind stays");
-        assert!(checkpoint.exists(), "a checkpoint is not a lock");
-    }
-
-    /// A caller that runs the job itself gets the lock, or `None` when another job holds it or
-    /// the checkpoint is gone (#4231).
-    #[test]
-    fn take_unfinished_stops_on_a_held_lock_and_on_a_gone_checkpoint() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkpoint = dir.path().join("session-log-record-1.json");
-        std::fs::write(&checkpoint, "{}").unwrap();
-        let kind = JobKind::SessionLogRecord;
-        let first = take_unfinished(&checkpoint, kind).unwrap();
-        assert!(first.is_some());
-        assert!(
-            take_unfinished(&checkpoint, kind).unwrap().is_none(),
-            "held"
-        );
-        drop(first);
-        std::fs::remove_file(&checkpoint).unwrap();
-        assert!(
-            take_unfinished(&checkpoint, kind).unwrap().is_none(),
-            "gone"
-        );
-        assert!(
-            !beside(&checkpoint).exists(),
-            "no lock file stays for a gone checkpoint"
-        );
-        remove_if_finished(&checkpoint);
-    }
-
-    #[test]
-    fn remove_if_finished_keeps_the_lock_file_of_a_live_checkpoint() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkpoint = dir.path().join("session-log-record-2.json");
-        std::fs::write(&checkpoint, "{}").unwrap();
-        std::fs::write(beside(&checkpoint), "").unwrap();
-        remove_if_finished(&checkpoint);
-        assert!(beside(&checkpoint).exists());
-    }
-}
+#[cfg(test)]
+mod tests;

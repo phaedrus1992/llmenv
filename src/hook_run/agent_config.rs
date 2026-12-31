@@ -136,7 +136,8 @@ impl AgentConfig {
 fn booted_hash_in(config_dir: Option<&std::ffi::OsStr>) -> Option<String> {
     let dir = config_dir.filter(|d| !d.is_empty())?;
     match crate::materialize::manifest::CacheManifest::read(Path::new(dir)) {
-        Ok(manifest) => manifest.map(|m| m.content_hash),
+        // Empty while commands run, and after a failed one: no baseline.
+        Ok(manifest) => manifest.map(|m| m.content_hash).filter(|h| !h.is_empty()),
         Err(e) => {
             crate::agent_notice::record_logged(format!(
                 "llmenv: cannot read the booted config manifest, so the session document shows \

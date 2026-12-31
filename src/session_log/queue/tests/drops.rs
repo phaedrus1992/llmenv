@@ -96,5 +96,5 @@ fn a_local_fault_never_uses_up_the_attempts_of_a_job() {
 
     assert!(path.exists(), "the job stays queued");
     // A new job starts at one attempt.
-    assert_eq!(pending_records(dir.path()).unwrap()[0].1.attempts, 1);
+    assert_eq!(pending_counted(dir.path()).unwrap().jobs[0].1.attempts, 1);
 }

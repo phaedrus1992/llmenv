@@ -148,7 +148,7 @@ proptest::proptest! {
     fn prop_cleartext_safe_matches_std_classification_for_ipv4(octets in proptest::array::uniform4(0u8..)) {
         let ip = std::net::Ipv4Addr::from(octets);
         let cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
-        let expected = ip.is_loopback() || ip.is_private() || cgnat;
+        let expected = ip.is_loopback() || ip.is_private() || ip.is_link_local() || cgnat;
         proptest::prop_assert_eq!(is_cleartext_safe(&IpAddr::V4(ip)), expected);
     }
 

@@ -3,18 +3,25 @@
 //! It takes the same lock as the detached drainer, so the two never run together. It records the
 //! whole queue in one run, because the person who runs it wants an empty queue.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context as _;
 
+use super::corrupt::Tally;
 use super::pending::{Scan, pending_counted};
 use super::{DRAIN_INTERVAL, DRAIN_LOCK, Drained, Recorder, Stopped, drain_reporting};
 use crate::hook_run::checkpoint::Checkpoint;
 use crate::hook_run::session_state::try_lock_state_file;
 use crate::session_log::Failure;
 use crate::session_log::detached::RecordPayload;
-use leftover::{Files, leftover, unremovable};
+use crate::session_log::transcript_queue::backlog::Backlog;
+use crate::session_log::transcript_queue::drain;
+use leftover::{leftover, unremovable};
 
 /// Records between two progress lines. A queue of thousands then gives hundreds of lines, not one
 /// line for each record.
@@ -61,12 +68,38 @@ impl Report<'_> {
 /// queued.
 pub(crate) fn run_on_demand(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
     let mut recorder = Recorder::new(state_dir)?;
-    run_on_demand_with(
+    let old_jobs = run_on_demand_with(
         state_dir,
         out,
         &mut |checkpoint, payload| recorder.record(checkpoint, payload),
         &mut || std::thread::sleep(DRAIN_INTERVAL),
+    );
+    let queue = send_queue(state_dir, out);
+    old_jobs.and(queue)
+}
+
+/// Send the transcript queue of this llmenv, and report what went out and what still waits.
+fn send_queue(state_dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
+    let Some(_lock) = try_lock_state_file(state_dir, DRAIN_LOCK, "transcript queue drain")
+        .map_err(anyhow::Error::msg)
+        .context("checking the drain lock")?
+    else {
+        writeln!(
+            out,
+            "Another drain holds the lock, so the transcript queue is not sent here."
+        )
+        .context("cannot write the drain report")?;
+        return Ok(());
+    };
+    let sent = drain::run(state_dir, Duration::MAX, Duration::ZERO)?;
+    let waiting = Backlog::read(state_dir).total();
+    writeln!(
+        out,
+        "Transcript records sent: {sent}. Still waiting: {waiting}."
     )
+    .context("cannot write the drain report")?;
+    anyhow::ensure!(waiting == 0, "{waiting} transcript events stay queued");
+    Ok(())
 }
 
 /// [`run_on_demand`] with the record and the pause passed in, so a test needs no memory backend
@@ -97,7 +130,7 @@ fn run_on_demand_with(
     });
     // The queue is read again after the drain. A failed read must not hide the result of the drain.
     let last = pending_counted(state_dir);
-    let ended = conclude(&mut report, result, last, Files::of(&first));
+    let ended = conclude(&mut report, result, last, first.files);
     match (ended, report.finish()) {
         (Ok(()), written) => written,
         (Err(error), Err(written)) => Err(error.context(format!(
@@ -116,7 +149,7 @@ fn conclude(
     report: &mut Report<'_>,
     result: Result<Drained, Stopped>,
     last: anyhow::Result<Scan>,
-    first: Files,
+    first: Tally,
 ) -> anyhow::Result<()> {
     // The read after the drain sees a stuck or kept file again, so its counts replace the first
     // ones. A failed read leaves the first counts as the best answer. A file that the read removed
@@ -127,24 +160,26 @@ fn conclude(
     };
     let (counted, mut files) = match last {
         Ok(scan) => {
-            let files = Files {
-                lost: first.lost + scan.removed,
-                ..Files::of(&scan)
+            let files = Tally {
+                removed: first.removed + scan.files.removed,
+                ..scan.files
             };
-            (Ok(scan.jobs.len()), files)
+            // `unrecorded` takes each file that stays off this count, so a file that is gone
+            // by now goes back on.
+            (Ok(scan.jobs.len() + gone(ran, &scan.jobs)), files)
         }
         // The run met some files that it could not remove, and the read that would count them
         // again failed, so the run's own count is the best answer.
         Err(e) => {
-            let files = Files {
-                stuck: first.stuck.max(ran.listed_stuck) + ran.unreadable_stuck,
-                kept: first.kept.max(ran.listed_kept) + ran.unreadable_kept,
+            let files = Tally {
+                stuck: first.stuck.max(ran.listed.stuck) + ran.unreadable.stuck,
+                kept: first.kept.max(ran.listed.kept) + ran.unreadable.kept,
                 ..first
             };
             (Err(e), files)
         }
     };
-    files.lost += ran.unreadable;
+    files.removed += ran.unreadable.removed;
     let left = counted.as_ref().ok().copied();
     match result {
         Err(stopped) => {
@@ -176,6 +211,15 @@ fn conclude(
     }
 }
 
+/// The files that the run could not remove and that are not in `jobs`.
+fn gone(done: &Drained, jobs: &[(PathBuf, Checkpoint)]) -> usize {
+    let listed: HashSet<&PathBuf> = jobs.iter().map(|(path, _)| path).collect();
+    done.left_behind
+        .iter()
+        .filter(|path| !listed.contains(path))
+        .count()
+}
+
 /// The jobs in the queue that no record has settled: the jobs left, less the jobs that a drain
 /// recorded or removed and whose job file stays.
 fn unrecorded(done: &Drained, left: usize) -> usize {
@@ -197,12 +241,18 @@ fn waiting(done: &Drained) -> String {
             done.lock_faults
         ));
     }
+    if done.unchecked > 0 {
+        text.push_str(&format!(
+            " Jobs whose file cannot be checked: {}. Run `llmenv doctor` to check the state folder.",
+            done.unchecked
+        ));
+    }
     text
 }
 
 /// The lines about what a drain did. `left` is `None` when the drain ended on an error or the
 /// queue cannot be counted.
-fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option<usize>) {
+fn summarize(report: &mut Report<'_>, done: &Drained, files: Tally, left: Option<usize>) {
     // A record that the server accepted counts as written, whether or not its job file could be
     // removed.
     let written = done.written();
@@ -217,23 +267,23 @@ fn summarize(report: &mut Report<'_>, done: &Drained, files: Files, left: Option
             done.removed
         ));
     }
-    if files.lost > 0 {
+    if files.removed > 0 {
         report.line(&format!(
             "Job files removed because they cannot be read: {}. The records are lost.",
-            files.lost
+            files.removed
         ));
     }
     let unremovable = unremovable(done, files);
     if unremovable > 0 {
         report.line(&format!(
-            "Job files that cannot be removed: {unremovable}. Run `llmenv doctor` to check the \
-             state folder."
+            "Job files that cannot be removed: {unremovable}. The llmenv log names each one. Run \
+             `llmenv doctor` to check the state folder."
         ));
     }
     if files.kept > 0 {
         report.line(&format!(
-            "Job files that cannot be read now and stay queued: {}. Run `llmenv doctor` to check \
-             the permissions of the state folder.",
+            "Job files that cannot be read now and stay queued: {}. The llmenv log names each one. \
+             Run `llmenv doctor` to check the state folder.",
             files.kept
         ));
     }

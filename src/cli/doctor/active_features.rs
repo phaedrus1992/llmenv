@@ -40,11 +40,10 @@ impl ActiveFeatures {
 
     /// The root entries only, for a config whose bundles cannot be read.
     pub(super) fn root_only(config: &Config, active: &ActiveScopes) -> Self {
-        let features = config.features.clone().unwrap_or_default();
         Self::active_only(
-            features.memory,
-            config.host.clone(),
-            features.codebase_memory,
+            config.own_memory(),
+            config.top_capabilities().host,
+            config.own_codebase_memory(),
             active,
         )
     }

@@ -16,7 +16,9 @@ use crate::merge::MergedManifest;
 use crate::scope::ActiveScopes;
 
 mod plugin_payloads;
-use plugin_payloads::sync_plugin_payloads;
+pub(crate) mod root_features;
+use plugin_payloads::{put_pins_in_place, sync_plugin_payloads};
+use root_features::{context_mode_with, fold_root_features};
 
 /// Build the merged manifest for the firing bundles, resolving MCP servers and
 /// plugins exactly as `cli::build_and_materialize` does — but without writing
@@ -65,7 +67,8 @@ fn manifest_from_refs(
     refs: &[crate::merge::BundleRef],
 ) -> anyhow::Result<MergedManifest> {
     let mut manifest: MergedManifest =
-        crate::merge::merge(&config.capabilities, &config.native, refs)?;
+        crate::merge::merge(&config.top_capabilities(), &config.native, refs)?;
+    crate::post_materialize::add_from_config(config, &mut manifest)?;
     manifest.capabilities.lsp.extend(config.lsp.iter().cloned());
     manifest
         .capabilities
@@ -98,7 +101,7 @@ fn resolve_manifest_mcps(
 
     // Bundle host contributions first; a top-level entry wins on collision.
     let mut all_host = manifest.capabilities.host.clone();
-    for (k, v) in &config.host {
+    for (k, v) in &config.top_capabilities().host {
         all_host.insert(k.clone(), v.clone());
     }
 
@@ -181,7 +184,8 @@ fn write_bundle_merge_cache(
         .as_ref()
         .map(|f| f.memory.as_slice())
         .unwrap_or_default();
-    let key = match crate::merge::merge_signature(&config.capabilities, &config.native, refs) {
+    let key = match crate::merge::merge_signature(&config.top_capabilities(), &config.native, refs)
+    {
         Ok(key) => key,
         Err(e) => {
             tracing::error!("failed to compute merge signature for cache: {e}");
@@ -208,11 +212,14 @@ fn resolve_manifest_plugins(
     host_tags: &BTreeSet<String>,
     refresh_marketplaces: bool,
 ) -> anyhow::Result<()> {
-    let resolved = crate::plugins::resolve::resolve_plugins(config, host_tags, true)
-        .context("resolving plugins")?;
+    let context_mode = context_mode_with(config, manifest.capabilities.features.as_ref());
+    let resolved =
+        crate::plugins::resolve::resolve_plugins_with(config, host_tags, context_mode, true)
+            .context("resolving plugins")?;
     manifest.plugins = sync_plugin_payloads(cache_root, resolved.plugins);
     let refresh = refresh_marketplaces && config.cache.remote_sync;
     manifest.marketplaces = sync_marketplaces(config, cache_root, resolved.marketplaces, refresh)?;
+    put_pins_in_place(cache_root, manifest);
     Ok(())
 }
 
@@ -309,64 +316,10 @@ fn sync_marketplaces(
     Ok(out)
 }
 
-/// Fold `root`'s scalars/lists into `merged` (the bundle-merged features),
-/// with `root` as the highest-precedence contributor, so its scalars win and
-/// its list entries lead.
-///
-/// The `root` struct is destructured exhaustively on purpose: adding a
-/// `Features` field fails to compile here until it's folded, so the manifest
-/// can't silently fall back out of sync.
-fn fold_root_features(
-    root: Option<&crate::config::Features>,
-    merged: Option<crate::config::Features>,
-) -> Option<crate::config::Features> {
-    let Some(root) = root else {
-        return merged;
-    };
-    let crate::config::Features {
-        memory,
-        throttle,
-        codebase_memory,
-        context_mode,
-        upgrade,
-        read_once,
-        repeat_detect,
-        slippage,
-        task_tracker,
-        cd_guard,
-        launch_proxy,
-        sandbox,
-    } = root.clone();
-    let mut out = merged.unwrap_or_default();
-
-    // Lists: root entries lead, then the merged ones, deduped.
-    out.memory = concat_dedup(memory, out.memory);
-    out.throttle = concat_dedup(throttle, out.throttle);
-    out.codebase_memory = concat_dedup(codebase_memory, out.codebase_memory);
-    // Scalars: the root value wins when set, else keep the merged one.
-    out.context_mode = context_mode.or(out.context_mode);
-    out.upgrade = upgrade.or(out.upgrade);
-    out.read_once = read_once.or(out.read_once);
-    out.repeat_detect = repeat_detect.or(out.repeat_detect);
-    out.slippage = slippage.or(out.slippage);
-    out.task_tracker = task_tracker.or(out.task_tracker);
-    out.cd_guard = cd_guard.or(out.cd_guard);
-    out.launch_proxy = launch_proxy.or(out.launch_proxy);
-    out.sandbox = sandbox.or(out.sandbox);
-
-    Some(out)
-}
-
-/// Concatenate `lead` before `rest`, then dedup (first-seen order preserved).
-fn concat_dedup<T: PartialEq + Clone>(mut lead: Vec<T>, rest: Vec<T>) -> Vec<T> {
-    lead.extend(rest);
-    crate::util::dedup(&mut lead);
-    lead
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::root_features::concat_dedup;
     use super::*;
 
     // #987: root `config.features` must reach `manifest.capabilities.features`.
@@ -577,6 +530,7 @@ mod tests {
             source: String::new(),
             install_location: None,
             head: None,
+            live_location: None,
         }
     }
 
@@ -684,6 +638,7 @@ mod tests {
             source: src.to_string_lossy().into_owned(),
             install_location: None,
             head: None,
+            live_location: None,
         };
 
         let result = sync_marketplaces(&config, cache.path(), vec![rm], false);

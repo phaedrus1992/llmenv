@@ -33,6 +33,9 @@ async fn run_with_keywords(
         state_dir: dir.path(),
         // No reply of a test is slow, so a large cutoff means the second wave always runs.
         wave2_cutoff: Duration::from_secs(3_600),
+        session_budget_secs: None,
+        cache_max_age_hours: None,
+        turn_budget_secs: None,
     };
     let mut budget = RecallBudget::default();
     let (outcome, ok) = waves(&ctx, "q", keywords, project, &mut budget).await;
@@ -286,6 +289,9 @@ async fn a_budget_full_before_the_waves_runs_no_recall() {
         failure_recall: true,
         state_dir: dir.path(),
         wave2_cutoff: super::super::WAVE2_CUTOFF,
+        session_budget_secs: None,
+        cache_max_age_hours: None,
+        turn_budget_secs: None,
     };
     let mut budget = RecallBudget::default();
     budget.add_text(&format!("[scope] {}", "z".repeat(RECALL_BUDGET_BYTES - 50)));
@@ -304,4 +310,19 @@ async fn a_budget_full_before_the_waves_runs_no_recall() {
                 || !String::from_utf8_lossy(&r.body).contains("icm_memory_recall")),
         "no recall request"
     );
+}
+
+#[tokio::test]
+async fn a_failed_topic_beside_an_answer_counts_as_one_failed_call() {
+    let server = MockServer::start().await;
+    mount(&server, "initialize", "").await;
+    Mock::given(body_string_contains(r#""topic":"errors-resolved""#))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mount(&server, r#""topic":"preferences""#, "[preferences] a fact").await;
+    let topics = topics(&["preferences", "errors-resolved"]);
+    let (outcome, _) = run(&server, None, &topics).await;
+    assert_eq!((outcome.calls, outcome.failed), (2, 1));
+    assert!(outcome.cause.is_some());
 }

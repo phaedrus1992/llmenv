@@ -30,6 +30,7 @@ pub(crate) mod log_content;
 mod log_content_redaction_tests;
 mod memory_call;
 mod memory_client;
+use llmenv_mcp::recall_deadline::HOOK_TIMEOUT;
 use memory_call::MemoryCallContext;
 mod notice;
 use bundle_names::recall_bundle_names;
@@ -43,9 +44,9 @@ use memory_client::resolve_memory_client;
 use notice::{
     log_memory_without_channel, log_notice_without_channel, write_hook_line, write_notice_only,
 };
-use transcript_link::ensure_transcript_session;
 mod cbm_index_cmd;
 mod consolidation_spawn;
+use consolidation_spawn::starts_consolidation;
 pub(crate) mod features_scope;
 pub(crate) mod idempotency;
 mod launch_client;
@@ -58,13 +59,14 @@ mod recall;
 pub(crate) mod recall_breaker;
 mod recall_deadline;
 pub(crate) mod recall_health;
-mod record_hash;
+pub(crate) mod record_hash;
 mod relevance;
 pub(crate) mod repeat_detect;
 pub(crate) mod respawn;
 mod resume_cache;
 mod text_join;
 use text_join::{append_section, join_notes};
+mod session_call;
 mod session_emit;
 mod session_ledger;
 mod session_notices;
@@ -86,8 +88,8 @@ pub(crate) mod task_nudge;
 pub(crate) mod task_tools;
 pub(crate) mod tmp_guard;
 pub(crate) mod transcript;
-mod transcript_link;
 use respawn::respawn_job;
+use session_call::SessionLogCall;
 use session_emit::emit_session_log;
 use stop_reminder::resolve_stop_reminder;
 mod global_topics;
@@ -110,7 +112,6 @@ use std::io::Write;
 use std::str::FromStr;
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -122,7 +123,8 @@ use crate::config::SessionLog;
 use crate::hook_run::action::WakeUpArgs;
 use crate::mcp::resolve::MemoryHookSettings;
 use crate::session_log::event::{EventKind, EventScope, SessionLogEvent, now_rfc3339};
-use crate::session_log::{ScopeContext, scope_header_content, scope_metadata_json, state};
+use crate::session_log::transcript_queue::target::Target;
+use crate::session_log::{ScopeContext, scope_header_content, scope_metadata_json};
 use llmenv_config::LogLevel;
 use web_fetch::{handle_web_fetch_post_tool_use, icm_store_command};
 
@@ -214,11 +216,6 @@ pub fn bundle_recall_queries(bundles: &[String]) -> anyhow::Result<Vec<BundleRec
         })
         .collect()
 }
-
-/// Per-call network timeout. Lifecycle hooks run on startup and every prompt, so
-/// a slow/dead remote ICM must not stall the agent. 2s balances real round-trips
-/// against not hanging the prompt.
-const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The ordered actions to run for an event, given the active tags' and bundles'
 /// recall queries (built by [`tag_recall_queries`] and [`bundle_recall_queries`],
@@ -477,16 +474,14 @@ async fn run_event_memory(mut call: MemoryCall<'_>) -> anyhow::Result<HookText> 
         );
     }
     let store = session_ledger::LedgerStore::new(state_dir);
-    let ctx = adaptive::AdaptiveCtx {
-        client: call.client,
-        store: &store,
+    let ctx = adaptive::AdaptiveCtx::new(
+        call.client,
+        &store,
         session_id,
-        payload: call.payload,
-        global_topics: call.settings.map_or(&[], |s| &s.global_topics),
-        failure_recall: call.settings.is_none_or(|s| s.failure_recall),
+        call.payload,
         state_dir,
-        wave2_cutoff: adaptive::WAVE2_CUTOFF,
-    };
+        call.settings,
+    );
     match call.event {
         HookEvent::SessionStart => {
             adaptive::session_start(&ctx, Action::WakeUp(call.wake), call.scope).await
@@ -652,6 +647,7 @@ pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
     // must not take down memory wake-up or session logging with it.
     timing::check_stale_with_timing(parsed, adapter.name());
 
+    detached_store::save_failed_store(payload, checkpoint::spawner_state_dir);
     let result = run_inner(
         parsed,
         claude_session_id,
@@ -673,7 +669,7 @@ pub(crate) fn run(event: &str, engine: &str) -> anyhow::Result<HookExit> {
         );
     }
     // Read after `run_inner`, so every output path below carries it to the agent (#2658).
-    let notice = crate::agent_notice::current_with_children();
+    let notice = crate::agent_notice::current_with_children(claude_session_id);
     match result {
         Ok(text) => {
             // #318: deny envelope detected — write a proper deny JSON envelope
@@ -1311,11 +1307,8 @@ fn run_inner(
         let mut roots_notice: Option<String> = None;
         let mut cbm_roots_took: Option<std::time::Duration> = None;
         if event == HookEvent::SessionStart {
-            let active_codebase_memory: Vec<&crate::config::CodebaseMemory> = config
-                .features
-                .as_ref()
-                .map(|f| f.codebase_memory.as_slice())
-                .unwrap_or_default()
+            let own = config.own_codebase_memory();
+            let active_codebase_memory: Vec<&crate::config::CodebaseMemory> = own
                 .iter()
                 .filter(|cm| cm.when.iter().any(|t| active.tags.contains(t)))
                 .collect();
@@ -1439,15 +1432,7 @@ fn run_inner(
         };
         let memory_skipped = memory_notice.is_some();
         let client = resolved_client.map(|r| r.client);
-        let state_path = state::state_path()
-            .inspect_err(|e| {
-                error!(error = %e, "no ICM transcript state: the session map is unavailable");
-                crate::agent_notice::record(format!(
-                    "llmenv could not open the ICM transcript state, so this session's transcript link is \
-                     not recorded: {e:#}. Fix: run `llmenv doctor` to check the state directory."
-                ));
-            })
-            .ok();
+        let server_url = session_call::server_url(client.as_ref(), &config, config_dir, &active);
         let ctx = build_scope_context(
             &active,
             tags,
@@ -1520,10 +1505,9 @@ fn run_inner(
         };
         let session_log = SessionLogCall {
             log_cfg: &log_cfg,
-            client: client.as_ref(),
+            server_url: server_url.as_deref(),
             claude_session_id,
             ctx: &ctx,
-            state_path: state_path.as_deref(),
         };
         let agent_line = agent_config::record_for_event(
             event,
@@ -1552,6 +1536,7 @@ fn run_inner(
             // After the notice, so the proxy it may restart is up (#2396).
             let t_start = std::time::Instant::now();
             resume_checkpoints(checkpoint::spawner_state_dir().as_deref());
+            session_call::prune_queue(checkpoint::spawner_state_dir().as_deref());
             Some(u64::try_from(t_start.elapsed().as_micros()).unwrap_or(u64::MAX))
         } else {
             None
@@ -1827,16 +1812,6 @@ async fn run_memory_actions(
     }
 }
 
-/// Borrowed inputs `run_session_log` needs, grouped to keep the function under
-/// the project's positional-parameter limit.
-struct SessionLogCall<'a> {
-    log_cfg: &'a SessionLog,
-    client: Option<&'a McpHttpClient>,
-    claude_session_id: Option<&'a str>,
-    ctx: &'a ScopeContext,
-    state_path: Option<&'a std::path::Path>,
-}
-
 /// Dispatch the event's session-log handling: baseline lifecycle/scope events
 /// for `SessionStart`/`SessionEnd`, or the per-hook capture event for every
 /// other mapped event when any sink is enabled. No-op for unmapped events or
@@ -1847,15 +1822,7 @@ async fn run_session_log(
     stdin_payload: &serde_json::Value,
 ) {
     if matches!(event, HookEvent::SessionStart | HookEvent::SessionEnd) {
-        handle_session_log(
-            event,
-            call.log_cfg,
-            call.client,
-            call.claude_session_id,
-            call.ctx,
-            call.state_path,
-        )
-        .await;
+        handle_session_log(event, call.log_cfg, call.target().as_ref(), call.ctx);
         return;
     }
     let Some((kind, role)) = event_to_log_kind(event) else {
@@ -1865,25 +1832,6 @@ async fn run_session_log(
     if !call.log_cfg.any_sink_wants(level) {
         return;
     }
-    let session_id = match call.claude_session_id {
-        Some(csid) => {
-            // Per-event: no verification, matching this path's pre-#1090
-            // cost — see ensure_transcript_session's `verify` doc.
-            ensure_transcript_session(
-                call.log_cfg,
-                call.client,
-                csid,
-                call.ctx,
-                call.state_path,
-                false,
-            )
-            .await
-        }
-        None => {
-            debug!("event captured without claude_session_id — transcript record skipped");
-            None
-        }
-    };
     let (tool_name, content) = event_content(event, stdin_payload);
     let trace_fields = if level == LogLevel::Trace {
         let mut tf = serde_json::json!({});
@@ -1910,7 +1858,7 @@ async fn run_session_log(
         event_fields(event, stdin_payload),
     );
     ev.trace_fields = trace_fields;
-    emit_session_log(ev, call.log_cfg, session_id.as_deref());
+    emit_session_log(ev, call.log_cfg, call.target().as_ref());
 }
 
 /// Build the active-scope context a session's lifecycle/scope-header events
@@ -1940,63 +1888,32 @@ fn build_scope_context(
     }
 }
 
-/// Emit the baseline session-log events for `event`: `SessionStart` creates or
-/// reuses the correlated transcript session, then emits `lifecycle_start` and
-/// the scope-header `scope` event; `SessionEnd` emits `lifecycle_end` against
-/// the previously-correlated session. No-op when both sinks are disabled, or
-/// for any event other than session start/end. Fully fail-soft. Returns the
-/// transcript session id this call resolved/used, if any (mainly for tests).
-async fn handle_session_log(
+/// Emit the baseline session-log events for `event`: `SessionStart` emits `lifecycle_start`
+/// and the scope-header `scope` event, and `SessionEnd` emits `lifecycle_end`. No-op when both
+/// sinks are disabled. Fully fail-soft.
+fn handle_session_log(
     event: HookEvent,
     cfg: &SessionLog,
-    client: Option<&McpHttpClient>,
-    claude_session_id: Option<&str>,
+    target: Option<&Target>,
     ctx: &ScopeContext,
-    state_path: Option<&std::path::Path>,
-) -> Option<String> {
+) {
     if !cfg.any_sink_enabled() {
-        return None;
+        return;
     }
-    let session_id = match (event, claude_session_id) {
-        (HookEvent::SessionStart, Some(csid)) => {
+    let lifecycle_kind = match event {
+        HookEvent::SessionStart => {
             // Best-effort reaping before any session-log activity.
             session_emit::reap_at_session_start(cfg);
-            // SessionStart: once per launch, worth revalidating (#1090).
-            ensure_transcript_session(cfg, client, csid, ctx, state_path, true).await
+            EventKind::LifecycleStart
         }
-        (_, Some(csid)) => state_path.and_then(|p| {
-            let now = session_state::unix_now();
-            match state::link_at(p, csid, now) {
-                Ok(state::Link::Linked(id)) => Some(id),
-                Ok(state::Link::Pending { since }) => {
-                    transcript_link::note_pending(since, now);
-                    None
-                }
-                Ok(state::Link::Missing | state::Link::Failed { .. }) => None,
-                Err(e) => {
-                    // The engine drops a hook's stderr, so the agent hears it here (#2834).
-                    tracing::error!("ICM transcript skipped for this event: {e:#}");
-                    crate::agent_notice::record(notice::session_map_unreadable_notice(&e));
-                    None
-                }
-            }
-        }),
-        (_, None) => None,
-    };
-    let lifecycle_kind = match event {
-        HookEvent::SessionStart => EventKind::LifecycleStart,
         HookEvent::SessionEnd => EventKind::LifecycleEnd,
-        _ => return session_id,
+        _ => return,
     };
-    emit_session_log(
-        lifecycle_session_event(lifecycle_kind, &event.to_string()),
-        cfg,
-        session_id.as_deref(),
-    );
+    let lifecycle = lifecycle_session_event(lifecycle_kind, &event.to_string());
+    emit_session_log(lifecycle, cfg, target);
     if event == HookEvent::SessionStart {
-        emit_session_log(scope_session_event(ctx), cfg, session_id.as_deref());
+        emit_session_log(scope_session_event(ctx), cfg, target);
     }
-    session_id
 }
 
 /// Shared defaults for every agent-session-scoped `SessionLogEvent`: current
@@ -2312,14 +2229,6 @@ fn resume_checkpoints_with(
     let resumed = checkpoint::resume_pending(state_dir, checkpoint::now_secs(), spawn);
     tracing::debug!("resumed {resumed} unfinished background job(s)");
     resumed
-}
-
-/// True for the event that ends a session and so starts consolidation.
-/// Claude Code's `SessionEnd` arrives as `session_end`, and no adapter emits
-/// `post_session`, so consolidation keyed on `PostSession` alone never ran
-/// (#2355). One event per session end means one child per session end.
-fn starts_consolidation(event: HookEvent) -> bool {
-    matches!(event, HookEvent::SessionEnd | HookEvent::PostSession)
 }
 
 /// Start the detached consolidation child when `event` ends the session and

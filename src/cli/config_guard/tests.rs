@@ -192,6 +192,7 @@ fn a_patch_call_names_each_file_against_its_cwd() {
 #[test]
 fn the_crush_config_folder_is_read_from_its_own_variable() {
     assert_eq!(engine_config_var("crush"), ("CRUSH_GLOBAL_CONFIG", "crush"));
+    assert_eq!(engine_config_var("codex"), ("CODEX_HOME", "codex"));
 }
 
 #[test]

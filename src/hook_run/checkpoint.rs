@@ -49,6 +49,21 @@ impl JobKind {
         }
     }
 
+    const ALL: [Self; 4] = [
+        Self::Consolidation,
+        Self::IcmStore,
+        Self::SessionLogRecord,
+        Self::CbmIndex,
+    ];
+
+    /// The kind and the key of a job file stem, `<kind>-<key>`.
+    pub(crate) fn split_stem(stem: &str) -> Option<(Self, &str)> {
+        Self::ALL.into_iter().find_map(|kind| {
+            let key = stem.strip_prefix(kind.as_str())?.strip_prefix('-')?;
+            Some((kind, key))
+        })
+    }
+
     /// Whether a stale checkpoint of this kind is run again from a later `SessionStart`. The index
     /// job is not: every `SessionStart` starts the indexer itself and rewrites its checkpoint.
     fn resumable(self) -> bool {
@@ -89,13 +104,17 @@ pub(crate) struct Checkpoint {
     /// so a resumed job starts there and never in the directory of the session that resumes it.
     #[serde(default)]
     pub(crate) cwd: Option<String>,
+    /// The project that names the lock of a consolidation job. It is stored because the folder
+    /// can be deleted while the job runs (#4699).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lock_key: Option<String>,
 }
 
 impl Checkpoint {
     /// A new checkpoint for `kind` with `inputs`, at attempt 1. The key is a hash of the inputs,
     /// so the same job maps to the same file.
     pub(crate) fn new(kind: JobKind, inputs: serde_json::Value, session_id: Option<&str>) -> Self {
-        Self {
+        let mut checkpoint = Self {
             kind,
             key: key_for(kind, &inputs),
             phase: "started".to_string(),
@@ -110,7 +129,10 @@ impl Checkpoint {
                 })
                 .ok()
                 .map(|d| d.display().to_string()),
-        }
+            lock_key: None,
+        };
+        checkpoint.lock_key = crate::hook_run::job_lock::key_of(&checkpoint);
+        checkpoint
     }
 
     /// Whether the job has no try left. A resumed job counts its runs from 1, so it ends at
@@ -155,7 +177,11 @@ fn dir(state_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn now_secs() -> u64 {
-    u64::try_from(unix_now()).unwrap_or(0)
+    let now = u64::try_from(unix_now()).unwrap_or(0);
+    if now == 0 {
+        tracing::error!("the system clock is not after 1970, so job times are wrong. Fix: set it.");
+    }
+    now
 }
 
 /// The first 16 hex characters of the SHA-256 over the kind and the inputs.
@@ -207,9 +233,11 @@ pub(crate) fn load(path: &Path) -> anyhow::Result<Checkpoint> {
 /// # Errors
 /// The file cannot be read, parsed, or written.
 pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyhow::Result<()> {
-    let mut checkpoint = load(path)?;
-    change(&mut checkpoint);
-    save(path, &checkpoint)
+    entry_lock::locked(path, || {
+        let mut checkpoint = load(path)?;
+        change(&mut checkpoint);
+        save(path, &checkpoint)
+    })
 }
 
 /// Delete a checkpoint, and the lock file beside it. A missing file is not an error: the job may
@@ -222,11 +250,12 @@ pub(crate) fn update(path: &Path, change: impl FnOnce(&mut Checkpoint)) -> anyho
 /// # Errors
 /// The file exists and cannot be removed.
 pub(crate) fn complete(path: &Path) -> anyhow::Result<()> {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(e).with_context(|| format!("removing checkpoint {}", path.display()));
-    }
+    entry_lock::locked(path, || match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing checkpoint {}", path.display()))
+        }
+        _ => Ok(()),
+    })?;
     super::job_lock::remove_if_finished(path);
     Ok(())
 }
@@ -267,78 +296,19 @@ pub(crate) fn list(state_dir: &Path) -> Vec<Entry> {
         }
     }
     paths.sort();
-    let mut entries: Vec<Entry> = paths
-        .into_iter()
-        .map(|path| match load(&path) {
-            Ok(checkpoint) => Entry::Ready(path, checkpoint),
-            Err(e) => Entry::Unreadable(path, format!("{e:#}")),
-        })
-        .collect();
+    let mut entries: Vec<Entry> = paths.into_iter().filter_map(entry_of).collect();
     entries.extend(unreadable);
     entries
 }
 
-/// Run every stale checkpoint again: bump its attempt count, restart its clock, and hand it to
-/// `spawn`. A checkpoint at [`MAX_ATTEMPTS`] stays for doctor, a fresh one is left alone because
-/// its child may still be running, a kind that is not resumable is skipped, and one that can never
-/// run again is deleted with a notice. At most
-/// [`MAX_RESUMED_PER_START`] jobs start. A lock keeps two sessions that start together from
-/// running the same job twice. A failure to start uses up an attempt. Old files are pruned first. Returns the number
-/// of jobs handed to `spawn`.
-pub(crate) fn resume_pending(
-    state_dir: &Path,
-    now: u64,
-    mut spawn: impl FnMut(&Checkpoint, &Path) -> anyhow::Result<()>,
-) -> usize {
-    prune_stale_json_files(&dir(state_dir), PRUNE_DAYS);
-    crate::hook_run::job_lock::prune(&dir(state_dir), PRUNE_DAYS);
-    let Some(_lock) = lock_state_file(&dir(state_dir), "resume", "checkpoint resume") else {
-        return 0;
-    };
-    let mut resumed = 0;
-    let mut drain_started = false;
-    let (mut gave_up, mut waiting) = (Vec::new(), 0);
-    let mut dropped = DroppedJobs::new();
-    let mut failed = RestartFailures::new();
-    for entry in list(state_dir) {
-        let Entry::Ready(path, checkpoint) = entry else {
-            continue;
-        };
-        if !checkpoint.kind.resumable() || !checkpoint.is_stale(now) {
-            continue;
-        }
-        if let Some(reason) = unrunnable_reason(&checkpoint) {
-            // The notice of the pass reports the removal, so this caller keeps no count.
-            let _removed = dropped.drop_job(&path, &checkpoint, &reason);
-            continue;
-        }
-        if checkpoint.kind == JobKind::SessionLogRecord {
-            // The transcript drainer owns these jobs: it paces them, counts their failures, and
-            // keeps a job whose failure is a slow server, so a resume neither starts nor counts
-            // them (#4338). One start serves the whole queue, and a second drainer exits at once
-            // on the lock.
-            if !drain_started {
-                drain_started = spawn(&checkpoint, &path)
-                    .inspect_err(|e| tracing::error!("the queue drainer did not start: {e:#}"))
-                    .is_ok();
-            }
-            continue;
-        }
-        if checkpoint.is_exhausted() {
-            gave_up.push(checkpoint.kind);
-            continue;
-        }
-        // The loop goes on after the cap, so a job that gave up later in the list is counted too.
-        if resumed >= MAX_RESUMED_PER_START {
-            waiting += 1;
-            continue;
-        }
-        if restart(&path, &checkpoint, now, &mut spawn, &mut failed) {
-            resumed += 1;
-        }
+/// The entry of the job file at `path`. `None` when another process finished the job after the
+/// folder was listed, so its file is not unreadable and nothing is lost (#4666).
+fn entry_of(path: PathBuf) -> Option<Entry> {
+    match load(&path) {
+        Ok(checkpoint) => Some(Entry::Ready(path, checkpoint)),
+        Err(_) if crate::hook_run::job_lock::finished(&path) => None,
+        Err(e) => Some(Entry::Unreadable(path, format!("{e:#}"))),
     }
-    record_unrun_notices(&gave_up, waiting, &dir(state_dir));
-    resumed + usize::from(drain_started)
 }
 
 /// A value no two jobs share, for the part of a job's id that must tell two runs of the same
@@ -446,7 +416,10 @@ pub(crate) fn begin(
         .flatten()
 }
 
+mod resume_pass;
+pub(crate) use resume_pass::{resume_pending, resume_saved_stores};
 mod describe;
+mod entry_lock;
 pub(crate) use describe::describe;
 use describe::record_unrun_notices;
 mod failure;
@@ -503,3 +476,7 @@ mod notice_tests;
 
 #[cfg(test)]
 mod describe_tests;
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod property_tests;

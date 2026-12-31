@@ -1,6 +1,7 @@
 mod advisor;
 mod effort;
 mod nested_keys;
+mod plugin_ref;
 mod proxy_path;
 mod schema;
 mod template;
@@ -33,6 +34,7 @@ pub const CONTEXT_MODE_STATE_SUBDIR: &str = "context-mode";
 pub use advisor::validate_advisor;
 pub use effort::validate_effort;
 pub use nested_keys::{unknown_nested_key_message, unknown_nested_keys};
+pub use plugin_ref::{Pin, PluginRef, PluginRefError, parse_plugin_ref};
 pub use proxy_path::{PathParseError, PathSegment, get_path, parse_path, remove_path, set_path};
 pub use schema::{
     Bundle, Cache, Capabilities, CdGuard, CodebaseMemory, Config, ConsolidationBackend,
@@ -43,30 +45,34 @@ pub use schema::{
     McpServer, McpTransport, Memory, MemoryType, ModelCost, ModelEffort, ModelProvider, ModelRef,
     ModelSource, NativePermissionRules, NetworkMatch, NetworkScope, OFFICIAL_MARKETPLACE_OWNER,
     OutputStyle, PermissionMode, PermissionPreset, PermissionRule, Permissions, PluginCollection,
-    ProxyCheck, ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule, ProxyTarget, PruneAfter,
-    PruneAfterError, PruneAges, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
+    PostMaterialize, ProxyCheck, ProxyCondition, ProxyConditionTarget, ProxyOp, ProxyRule,
+    ProxyTarget, PruneAfter, PruneAfterError, PruneAges, RECALL_BUDGET_SECS_RANGE,
+    RECALL_CACHE_MAX_AGE_HOURS_RANGE, RESERVED_OFFICIAL_MARKETPLACES, ReadOnce, ReadOnceMode,
     RepeatDetect, Sandbox, SandboxRuntime, Scopes, SessionLog, SkillSource, SlippageControl,
     StateConfig, StateTool, StatuslineConfig, StatuslineStyle, TaskRetention, TaskTracker,
     Throttle, TranscriptSinkConfig, UpgradeConfig, UpgradeTrack, UserMatch, UserScope,
     WAKEUP_MAX_TOKENS_RANGE, WidgetConfig, classify_source, dedup_hooks, github_owner_repo,
-    is_reserved_official_marketplace, split_plugin_ref,
+    is_reserved_official_marketplace,
 };
 pub use template::generate_template;
 pub use unknown_keys::{unknown_key_message, unknown_top_level_keys};
 pub use validate::{
-    ValidateError, validate_capabilities_env_key, validate_hooks, validate_permission_rule,
-    validate_permission_string,
+    ValidateError, validate_capabilities_env_key, validate_hooks, validate_native_model_settings,
+    validate_permission_rule, validate_permission_string,
 };
 
 use anyhow::Context;
 use std::path::Path;
 
 impl Config {
-    /// Returns `true` when `features.context_mode.enabled` is set.
+    /// Returns `true` when `context_mode.enabled` is set in `features:` or in
+    /// `capabilities.features:`. The root block wins.
     pub fn context_mode_enabled(&self) -> bool {
-        self.features
-            .as_ref()
-            .and_then(|f| f.context_mode.as_ref())
+        let tables = [self.features.as_ref(), self.capabilities.features.as_ref()];
+        tables
+            .into_iter()
+            .flatten()
+            .find_map(|f| f.context_mode.as_ref())
             .is_some_and(|c| c.enabled)
     }
 
@@ -98,11 +104,14 @@ impl Config {
         let s = read_config_text(path)?;
         let mut cfg: Self = serde_yaml::from_str(&s)
             .with_context(|| format!("failed to parse config file: {}", path.display()))?;
-        if let Some(features) = cfg.features.as_mut() {
-            for cm in &mut features.codebase_memory {
-                cm.expand_index_path()
-                    .with_context(|| format!("config file: {}", path.display()))?;
-            }
+        let tables = [cfg.features.as_mut(), cfg.capabilities.features.as_mut()];
+        for cm in tables
+            .into_iter()
+            .flatten()
+            .flat_map(|f| &mut f.codebase_memory)
+        {
+            cm.expand_index_path()
+                .with_context(|| format!("config file: {}", path.display()))?;
         }
         cfg.validate()
             .with_context(|| format!("config validation failed: {}", path.display()))?;

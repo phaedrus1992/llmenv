@@ -123,6 +123,7 @@ fn arb_status_data() -> impl Strategy<Value = StatusData> {
             )| StatusData {
                 scopes: tags.map(|tags| ScopesData { tags }),
                 plugins: plugins.map(|(total, errors)| CountData { total, errors }),
+                context_mode: false,
                 mcps: None,
                 icm: None,
                 icm_failed: false,

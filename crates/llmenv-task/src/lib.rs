@@ -164,6 +164,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// The slug of the task that this one is a part of.
+    pub fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+
     /// Whether the task is finished for the work in hand: `done`, or abandoned.
     #[must_use]
     fn is_settled(&self) -> bool {
@@ -472,6 +477,21 @@ pub fn add_task(
     add_task_with(state_dir, &new, parent, session, project)
 }
 
+/// Adds a task for a step that comes up during work (#2902).
+pub fn add_step(
+    state_dir: &Path,
+    title: &str,
+    session: SessionChoice<'_>,
+    project: &str,
+) -> anyhow::Result<Task> {
+    let new = NewTask {
+        title,
+        placement: Placement::Step,
+        ..NewTask::default()
+    };
+    add_task_with(state_dir, &new, ParentSpec::Detached, session, project)
+}
+
 /// What a new task starts with.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NewTask<'a> {
@@ -653,11 +673,7 @@ fn touch_task_session(state_dir: &Path, task: &Task) {
     }
 }
 
-/// Delete a task outright (#905) — for a task that's being deliberately
-/// abandoned, not just reshuffled. Returns the deleted task. Doesn't touch
-/// other tasks' `parent`/`blocked_on` references to it, which already
-/// tolerate a dangling target the same way a deleted blocker does (see
-/// `start_task`'s warning path).
+/// Deletes one task. Its sub-tasks move to the queue, and a `blocked_on` that names it stays.
 pub fn delete_task<'a>(
     state_dir: &Path,
     target: impl Into<TaskTarget<'a>>,
@@ -668,6 +684,7 @@ pub fn delete_task<'a>(
         let task = load_task(state_dir, &slug)?;
         std::fs::remove_file(task_path(state_dir, &slug))?;
         StrictTasks::record_write();
+        edit::release_children(state_dir, &slug);
         Ok(task)
     })
 }

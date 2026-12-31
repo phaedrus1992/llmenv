@@ -116,7 +116,8 @@ fn shell_reason(input: Option<&serde_json::Value>) -> Option<String> {
 fn reason_for(found: &str) -> String {
     format!(
         "llmenv blocked this call, because it writes to {found}. \
-         Use \"$LLMENV_TMPDIR\" for scratch files. /tmp is not cleaned up."
+         Use \"$LLMENV_TMPDIR\" for scratch files, or a `.tmp` folder of the project when \
+         it is empty. /tmp is not cleaned up."
     )
 }
 

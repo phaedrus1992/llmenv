@@ -12,6 +12,7 @@ members = [
 resolver = "2"
 
 [workspace.dependencies]
+semver = "=1.0.28"
 # Time text for stored timestamps and ages (#3790).
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 anyhow = "=1.0.105"
@@ -107,7 +108,7 @@ walkdir = { workspace = true }
 directories = "=6.0.0"
 sha2 = { workspace = true }
 shell-words = "=1.1.1"
-semver = "=1.0.28"
+semver = { workspace = true }
 hex = "=0.4.3"
 jiff = { workspace = true }
 anstyle = { workspace = true }
@@ -123,6 +124,7 @@ http-body-util = { workspace = true }
 http = { workspace = true }
 futures-util = { workspace = true }
 regex = { workspace = true }
+signal-hook = { version = "=0.4.7", default-features = false }
 tempfile = "=3.27.0"
 pulldown-cmark = { workspace = true }
 dialoguer = "=0.12.1"

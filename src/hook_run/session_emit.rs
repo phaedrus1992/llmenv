@@ -6,13 +6,14 @@ use llmenv_config::LogLevel;
 use crate::config::SessionLog;
 use crate::session_log::SinkPathError;
 use crate::session_log::event::{EventScope, SessionLogEvent};
+use crate::session_log::transcript_queue::target::Target;
 
 /// Append `ev` to the configured sinks: the JSONL file (if enabled and
 /// `ev.log_level() <= file.level`, written synchronously) and, for
 /// agent-session-scoped events, the ICM transcript (if enabled and
-/// `ev.log_level() <= transcript.level` — dispatched via a detached child, see
-/// `session_log::detached`, so this never blocks on the network). Fail-soft.
-pub(super) fn emit_session_log(ev: SessionLogEvent, cfg: &SessionLog, session_id: Option<&str>) {
+/// `ev.log_level() <= transcript.level`). The event goes to the queue on disk, so this never
+/// waits for the memory server. Fail-soft.
+pub(super) fn emit_session_log(ev: SessionLogEvent, cfg: &SessionLog, target: Option<&Target>) {
     let max = cfg.max_content_bytes.unwrap_or(16_384);
     let ev = ev.truncated(max);
     let level = ev.log_level();
@@ -22,9 +23,8 @@ pub(super) fn emit_session_log(ev: SessionLogEvent, cfg: &SessionLog, session_id
             crate::session_log::FileSink::new(p).append(&ev.to_jsonl());
         }
     }
-    if let Some(sid) = session_id.filter(|_| wants_transcript(cfg, ev.scope, level)) {
-        // Detached: process-group-detached and outlives us regardless.
-        crate::session_log::detached::dispatch(sid, &ev, cfg.transcript_queue());
+    if let Some(target) = target.filter(|_| wants_transcript(cfg, ev.scope, level)) {
+        target.push(&ev);
     }
 }
 

@@ -6,6 +6,19 @@
 use super::*;
 use tempfile::TempDir;
 
+/// A write as an older llmenv made it, through the lock and the corrupt-file rule.
+fn record_at(path: &std::path::Path, session: &str, id: &str) -> anyhow::Result<()> {
+    let _lock = lock_map(path)?;
+    let mut map = load_for_write(path)?;
+    map.insert(session.to_string(), id.to_string());
+    llmenv_paths::write_owner_only_atomic(path, serde_json::to_string(&map)?.as_bytes())?;
+    Ok(())
+}
+
+fn lookup_session_at(path: &std::path::Path, session: &str) -> anyhow::Result<Option<String>> {
+    linked_id_at(path, session)
+}
+
 #[test]
 fn record_then_lookup_roundtrips() {
     let dir = tempfile::tempdir().unwrap();
@@ -17,17 +30,6 @@ fn record_then_lookup_roundtrips() {
     assert_eq!(map.get("claude-1").map(String::as_str), Some("icm-aaa"));
     assert_eq!(map.get("claude-2").map(String::as_str), Some("icm-bbb"));
     assert_eq!(map.get("missing"), None);
-}
-
-#[test]
-fn record_at_caps_correlation_map_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("transcript-sessions.json");
-    for i in 0..MAX_CORRELATION_ENTRIES + 10 {
-        record_at(&path, &format!("claude-{i:05}"), "icm-x").unwrap();
-    }
-    let map = load_at(&path).unwrap();
-    assert_eq!(map.len(), MAX_CORRELATION_ENTRIES);
 }
 
 #[test]
@@ -119,22 +121,6 @@ fn a_corrupt_map_is_moved_aside_before_the_write() {
 }
 
 #[test]
-fn a_new_key_that_sorts_first_survives_a_full_map() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("transcript-sessions.json");
-    for i in 0..MAX_CORRELATION_ENTRIES {
-        record_at(&path, &format!("claude-{i:05}"), "icm-old").unwrap();
-    }
-    // "aaa" sorts before every "claude-" key, so pop_first would have dropped it at once.
-    record_at(&path, "aaa", "icm-new").unwrap();
-    assert_eq!(
-        lookup_session_at(&path, "aaa").unwrap().as_deref(),
-        Some("icm-new")
-    );
-    assert_eq!(load_at(&path).unwrap().len(), MAX_CORRELATION_ENTRIES);
-}
-
-#[test]
 fn record_fails_while_another_writer_holds_the_map_lock() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("transcript-sessions.json");
@@ -147,18 +133,6 @@ fn record_fails_while_another_writer_holds_the_map_lock() {
         "{err:#}"
     );
     assert!(!path.exists(), "a write under a busy lock must not happen");
-}
-
-#[test]
-fn a_bare_file_name_is_refused_before_anything_is_created() {
-    // A bare name has no parent. The lock must not fall back to the working directory.
-    let err = record_at(Path::new("transcript-sessions.json"), "claude-1", "icm-a").unwrap_err();
-    assert!(
-        format!("{err:#}").contains("has no parent directory"),
-        "{err:#}"
-    );
-    assert!(!Path::new("transcript-sessions.json").exists());
-    assert!(!Path::new("transcript-sessions.lock").exists());
 }
 
 use proptest::prelude::*;

@@ -11,6 +11,7 @@ fn engine_config_var(engine: &str) -> (&'static str, &'static str) {
     match engine {
         "opencode" => ("OPENCODE_CONFIG_DIR", "opencode"),
         "crush" => ("CRUSH_GLOBAL_CONFIG", "crush"),
+        "codex" => ("CODEX_HOME", "codex"),
         _ => ("CLAUDE_CONFIG_DIR", "claude-code"),
     }
 }

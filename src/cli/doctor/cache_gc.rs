@@ -235,28 +235,51 @@ fn sweep_state_tmp(
     in_use: Result<&[PathBuf], &str>,
     out: GcOutput<'_>,
 ) -> usize {
-    let swept = in_use.map_err(str::to_string).and_then(|in_use| {
-        let dirs = crate::adapter::temp_dir::sweep_dirs(state_dir).map_err(|e| format!("{e:#}"))?;
-        dirs.iter()
-            .map(|dir| {
-                tmp_sweep::sweep(dir, cutoff.rule(), in_use, out.dry_run, cutoff.now)
-                    .map_err(|e| format!("{e:#}"))
-            })
-            .collect::<Result<Vec<_>, _>>()
-    });
-    match swept {
-        Ok(reports) => reports
-            .iter()
-            .map(|report| {
-                out.report(" for state/tmp", report);
-                report.failed.len()
-            })
-            .sum(),
+    let dirs = match crate::adapter::temp_dir::sweep_dirs(state_dir) {
+        Ok(dirs) => dirs,
         Err(e) => {
-            eprintln!("{} GC of state/tmp skipped: {e}", out.warn);
-            1
+            eprintln!("{} GC of state/tmp skipped: {e:#}", out.warn);
+            return 1;
+        }
+    };
+    sweep_tmp_folders(state_dir, &dirs, cutoff, in_use, out)
+}
+
+/// Sweep each folder of `dirs` on its own, so an error in one does not hide the others (#4668).
+/// Returns the number of failures.
+fn sweep_tmp_folders(
+    state_dir: &Path,
+    dirs: &[PathBuf],
+    cutoff: Cutoff,
+    in_use: Result<&[PathBuf], &str>,
+    out: GcOutput<'_>,
+) -> usize {
+    let own = state_dir.join("tmp");
+    let name = |dir: &PathBuf| {
+        if *dir == own {
+            "state/tmp".to_string()
+        } else {
+            dir.display().to_string()
+        }
+    };
+    let mut failures = 0;
+    for dir in dirs {
+        let swept = in_use.map_err(str::to_string).and_then(|in_use| {
+            tmp_sweep::sweep(dir, cutoff.rule(), in_use, out.dry_run, cutoff.now)
+                .map_err(|e| format!("{e:#}"))
+        });
+        match swept {
+            Ok(report) => {
+                out.report(&format!(" for {}", name(dir)), &report);
+                failures += report.failed.len();
+            }
+            Err(e) => {
+                eprintln!("{} GC of {} skipped: {e}", out.warn, name(dir));
+                failures += 1;
+            }
         }
     }
+    failures
 }
 
 /// Remove old index databases from `state/codebase-memory`, unless a configured `index_path`
