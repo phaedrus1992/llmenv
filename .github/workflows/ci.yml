@@ -124,7 +124,7 @@ jobs:
           path: *rustup-cache-path
           key: *rustup-cache-key
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3  # zizmor: ignore[cache-poisoning] -- this workflow publishes nothing
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b  # v2.91.7
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786  # v2.91.11
         with:
           tool: cargo-nextest
       - name: Detect CPU count
@@ -202,7 +202,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8  # master at 683b588
         id: toolchain
         with:
-          toolchain: "1.100.1"
+          toolchain: "1.101.0"
           components: rust-src, rustc-dev, llvm-tools-preview
       # Hawk uses rustc_private and must build against the exact toolchain
       # above (with rust-src/rustc-dev/llvm-tools-preview, per its install
